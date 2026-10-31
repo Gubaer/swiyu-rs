@@ -1,5 +1,7 @@
 /target
 .env
+.env.*
+!.env.example
 did.jsonl
 
 # Git worktrees checked out under the repo root. The convention is
