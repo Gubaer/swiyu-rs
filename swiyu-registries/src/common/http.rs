@@ -14,3 +14,20 @@ pub(crate) fn default_http_client(user_agent: &str) -> Result<reqwest::Client, R
         .build()
         .map_err(RegistryError::Transport)
 }
+
+// Records the HTTP status as the `status` field of the current span and turns a
+// non-2xx response into `RegistryError::HttpStatus` carrying the response body.
+pub(crate) async fn ensure_success(
+    response: reqwest::Response,
+) -> Result<reqwest::Response, RegistryError> {
+    let status = response.status();
+    tracing::Span::current().record("status", status.as_u16());
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(RegistryError::HttpStatus {
+        status: status.as_u16(),
+        body,
+    })
+}

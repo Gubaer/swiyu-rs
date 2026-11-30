@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tracing::Instrument;
 
-use crate::common::{AccessToken, RegistryError};
+use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::trust::TrustRegistryClient;
 
 const PROOF_OF_POSSESSIONS_PATH: &str =
@@ -62,7 +62,10 @@ impl TrustRegistryClient {
         &self,
         token: &AccessToken,
     ) -> Result<Vec<ProofOfPossessionChallenge>, RegistryError> {
-        let span = tracing::debug_span!("fetch_onboarding_challenges");
+        let span = tracing::debug_span!(
+            "fetch_onboarding_challenges",
+            status = tracing::field::Empty
+        );
         async move {
             let response = self
                 .http
@@ -72,7 +75,11 @@ impl TrustRegistryClient {
                 .send()
                 .await
                 .map_err(RegistryError::Transport)?;
-            let body = successful_body(response).await?;
+            let body = ensure_success(response)
+                .await?
+                .text()
+                .await
+                .map_err(RegistryError::Transport)?;
             serde_json::from_str(&body).map_err(|error| {
                 RegistryError::Decode(format!(
                     "proof-of-possession challenges are not the expected JSON: {error}"
@@ -99,7 +106,8 @@ impl TrustRegistryClient {
     ) -> Result<TrustOnboardingSubmission, RegistryError> {
         let span = tracing::debug_span!(
             "submit_proofs_of_possession",
-            count = proofs_of_possession.len()
+            count = proofs_of_possession.len(),
+            status = tracing::field::Empty,
         );
         async move {
             let body = serde_json::json!({ "proofOfPossessions": proofs_of_possession });
@@ -112,7 +120,11 @@ impl TrustRegistryClient {
                 .send()
                 .await
                 .map_err(RegistryError::Transport)?;
-            let body = successful_body(response).await?;
+            let body = ensure_success(response)
+                .await?
+                .text()
+                .await
+                .map_err(RegistryError::Transport)?;
             serde_json::from_str(&body).map_err(|error| {
                 RegistryError::Decode(format!(
                     "trust onboarding submission is not the expected JSON: {error}"
@@ -129,18 +141,6 @@ impl TrustRegistryClient {
             self.base_url().trim_end_matches('/')
         )
     }
-}
-
-async fn successful_body(response: reqwest::Response) -> Result<String, RegistryError> {
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(RegistryError::HttpStatus {
-            status: status.as_u16(),
-            body,
-        });
-    }
-    response.text().await.map_err(RegistryError::Transport)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use tracing::Instrument;
 
 use swiyu_core::did::DID;
 
-use crate::common::RegistryError;
+use crate::common::{RegistryError, ensure_success};
 use crate::trust::TrustRegistryClient;
 
 impl TrustRegistryClient {
@@ -42,19 +42,12 @@ impl TrustRegistryClient {
                 .await
                 .map_err(RegistryError::Transport)?;
 
-            let status = response.status();
-            tracing::Span::current().record("status", status.as_u16());
-
-            if status.as_u16() == 404 {
+            // No trust statements for this DID; not an error.
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                tracing::Span::current().record("status", 404);
                 return Ok(Vec::new());
             }
-            if !status.is_success() {
-                let body = response.text().await.unwrap_or_default();
-                return Err(RegistryError::HttpStatus {
-                    status: status.as_u16(),
-                    body,
-                });
-            }
+            let response = ensure_success(response).await?;
 
             let body = response.text().await.map_err(RegistryError::Transport)?;
             serde_json::from_str::<Vec<String>>(&body).map_err(|_| {

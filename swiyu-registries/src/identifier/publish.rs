@@ -1,6 +1,6 @@
 use tracing::Instrument;
 
-use crate::common::{AccessToken, RegistryError};
+use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
 
 impl IdentifierRegistryClient {
@@ -56,17 +56,7 @@ impl IdentifierRegistryClient {
                 .send()
                 .await
                 .map_err(RegistryError::Transport)?;
-
-            let status = response.status();
-            tracing::Span::current().record("status", status.as_u16());
-
-            if !status.is_success() {
-                let body = response.text().await.unwrap_or_default();
-                return Err(RegistryError::HttpStatus {
-                    status: status.as_u16(),
-                    body,
-                });
-            }
+            ensure_success(response).await?;
 
             Ok(())
         }
