@@ -559,6 +559,8 @@ impl TryFrom<&Value> for PublicKeyJWK {
     }
 }
 
+const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
+
 /// Public key encoded as a multibase string. Only base58btc encoding (prefix `z`) is supported,
 /// as used by `Ed25519VerificationKey2020` and similar suites in DID documents.
 #[derive(Debug, Clone, PartialEq)]
@@ -577,7 +579,6 @@ impl PublicKeyMultibase {
     /// Creates a `PublicKeyMultibase` for an Ed25519 public key by prefixing the 32-byte
     /// raw key with the Ed25519 multicodec identifier (`0xed 0x01`).
     pub fn from_ed25519_bytes(key_bytes: &[u8; 32]) -> Self {
-        const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
         let mut bytes = Vec::with_capacity(MULTICODEC_ED25519.len() + key_bytes.len());
         bytes.extend_from_slice(&MULTICODEC_ED25519);
         bytes.extend_from_slice(key_bytes);
@@ -617,6 +618,29 @@ impl fmt::Display for PublicKeyMultibase {
     }
 }
 
+/// Decodes an Ed25519 multikey: the Ed25519 multicodec identifier (`0xed 0x01`)
+/// followed by the 32-byte raw public key.
+impl TryFrom<&PublicKeyMultibase> for ed25519_dalek::VerifyingKey {
+    type Error = DIDDocError;
+
+    fn try_from(multibase: &PublicKeyMultibase) -> Result<Self, Self::Error> {
+        let Some(key_bytes) = multibase.key.strip_prefix(&MULTICODEC_ED25519) else {
+            return Err(DIDDocError::InvalidFormat(
+                "multikey is not Ed25519 (multicodec prefix is not 0xed01)".into(),
+            ));
+        };
+        let key_bytes: [u8; 32] = key_bytes.try_into().map_err(|_| {
+            DIDDocError::InvalidFormat(format!(
+                "Ed25519 multikey must hold a 32-byte key, got {} bytes",
+                key_bytes.len()
+            ))
+        })?;
+        ed25519_dalek::VerifyingKey::from_bytes(&key_bytes).map_err(|error| {
+            DIDDocError::InvalidFormat(format!("invalid Ed25519 verifying key: {error}"))
+        })
+    }
+}
+
 /// Affine coordinates of an uncompressed P-256 public key.
 ///
 /// Each component is 32 bytes, the field size of the curve. This is
@@ -652,11 +676,7 @@ pub struct P256PublicKey {
 /// assert_eq!(multikey, "z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw");
 /// ```
 pub fn ed25519_verifying_key_to_multikey(key_bytes: &[u8; 32]) -> String {
-    const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
-    let mut bytes = Vec::with_capacity(MULTICODEC_ED25519.len() + key_bytes.len());
-    bytes.extend_from_slice(&MULTICODEC_ED25519);
-    bytes.extend_from_slice(key_bytes);
-    format!("z{}", bs58::encode(&bytes).into_string())
+    PublicKeyMultibase::from_ed25519_bytes(key_bytes).to_string()
 }
 
 /// The public key material of a verification method.
@@ -717,6 +737,32 @@ mod tests {
         let decoded = bs58::decode(&multikey[1..]).into_vec().unwrap();
         assert_eq!(&decoded[..2], &[0xed, 0x01]);
         assert_eq!(&decoded[2..], &key_bytes);
+    }
+
+    #[test]
+    fn ed25519_multikey_decodes_to_the_encoded_key() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        let multikey = ed25519_verifying_key_to_multikey(key.as_bytes());
+
+        let multibase = PublicKeyMultibase::from_str(&multikey).unwrap();
+        let decoded = ed25519_dalek::VerifyingKey::try_from(&multibase).unwrap();
+        assert_eq!(decoded, key);
+    }
+
+    #[test]
+    fn multikey_with_another_multicodec_is_not_an_ed25519_key() {
+        let mut bytes = vec![0x80, 0x24];
+        bytes.extend_from_slice(&[0x42u8; 32]);
+        let multibase = PublicKeyMultibase::new(bytes);
+        assert!(ed25519_dalek::VerifyingKey::try_from(&multibase).is_err());
+    }
+
+    #[test]
+    fn ed25519_multikey_with_a_truncated_key_is_rejected() {
+        let mut bytes = MULTICODEC_ED25519.to_vec();
+        bytes.extend_from_slice(&[0x42u8; 31]);
+        let multibase = PublicKeyMultibase::new(bytes);
+        assert!(ed25519_dalek::VerifyingKey::try_from(&multibase).is_err());
     }
 
     #[test]
