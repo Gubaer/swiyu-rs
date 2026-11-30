@@ -1,15 +1,14 @@
 //! Thin synchronous adapter over the async SWIYU Identifier Registry client in
 //! `swiyu-registries`. didtool is otherwise synchronous, so each call is driven
-//! to completion via [`crate::cmd::block_on`]. The bearer token is obtained by
-//! exchanging the refresh token from the environment at the SWIYU OAuth2 token
-//! endpoint (see [`crate::oauth2`]); the registry client itself is
-//! credential-agnostic and takes the token per call.
+//! to completion via [`crate::cmd::block_on`]. The bearer token comes from
+//! [`crate::oauth2`] (environment, token cache, or the OAuth2 refresh grant);
+//! the registry client itself is credential-agnostic and takes the token per call.
 
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::identifier::{Allocation, IdentifierRegistryClient};
 
 use crate::cmd::block_on;
-use crate::oauth2::{OAuth2Error, OAuthCredentials, refresh_token_grant};
+use crate::oauth2::{OAuth2Error, RegistryApi, access_token};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SwiyuError {
@@ -25,9 +24,8 @@ pub fn allocate_did_url(
     partner_id: String,
     registry_url: String,
 ) -> Result<Allocation, SwiyuError> {
-    let creds = OAuthCredentials::from_env()?;
     block_on(async move {
-        let token = refresh_token_grant(&creds).await?;
+        let token = access_token(RegistryApi::Identifier).await?;
         let client = IdentifierRegistryClient::new(registry_url)?;
         Ok(client.allocate_did(&token, &partner_id).await?)
     })
@@ -41,9 +39,8 @@ pub fn publish_entry(
     identifier: &str,
     entry_body: &str,
 ) -> Result<(), SwiyuError> {
-    let creds = OAuthCredentials::from_env()?;
     block_on(async move {
-        let token = refresh_token_grant(&creds).await?;
+        let token = access_token(RegistryApi::Identifier).await?;
         let client = IdentifierRegistryClient::new(registry_url.to_string())?;
         Ok(client
             .publish_log_entry(&token, partner_id, identifier, entry_body)

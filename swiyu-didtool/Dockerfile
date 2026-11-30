@@ -37,6 +37,7 @@ RUN addgroup -S didtool && adduser -S -G didtool didtool
 COPY --from=builder /usr/local/bin/didtool /usr/local/bin/didtool
 
 ENV DIDTOOL_KEYSTORE=/data/keys \
+    DIDTOOL_TOKEN_CACHE=/data/tokens.json \
     SWIYU_IDENTIFIER_REGISTRY_URL=https://identifier-reg-api.trust-infra.swiyu-int.admin.ch \
     SWIYU_TRUST_REGISTRY_URL=https://trust-reg.trust-infra.swiyu-int.admin.ch \
     SWIYU_TRUST_ISSUER_DID=did:tdw:QmWrXWFEDenvoYWFXxSQGFCa6Pi22Cdsg2r6weGhY2ChiQ:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2e246676-209a-4c21-aceb-721f8a90b212

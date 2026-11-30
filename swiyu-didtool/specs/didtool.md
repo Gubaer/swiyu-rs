@@ -20,6 +20,30 @@ Example:
 didtool --keystore /path/to/keys --verbose key list
 ```
 
+## SWIYU API credentials
+
+Commands that call a protected SWIYU API (today: `did create`, `did rotate` and `did deactivate`, which call the identifier registry) need an access token. The credential variables follow the naming of the SWIYU onboarding cookbook. They are accepted as env vars only, to keep the secrets out of shell history and process listings.
+
+| Env var | Description |
+|---|---|
+| `SWIYU_TOKEN_URL` | OAuth2 token endpoint (https), shared by all APIs |
+| `SWIYU_<API>_REGISTRY_CUSTOMER_KEY` | OAuth2 client id of the application subscribed to the API |
+| `SWIYU_<API>_REGISTRY_CUSTOMER_SECRET` | OAuth2 client secret |
+| `SWIYU_<API>_REGISTRY_BOOTSTRAP_REFRESH_TOKEN` | Refresh token from the API Self-Service portal; seeds the token cache |
+| `SWIYU_<API>_REGISTRY_ACCESS_TOKEN` | Optional access token, used as is while valid |
+| `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, `SWIYU_BOOTSTRAP_REFRESH_TOKEN`, `SWIYU_ACCESS_TOKEN` | Generic set, the fallback for every API without its own set |
+| `DIDTOOL_TOKEN_CACHE` | Token cache location (default `~/.didtool/tokens.json`) |
+
+`<API>` is `IDENTIFIER`, `TRUST` or `STATUS`. Only `IDENTIFIER` is read today; the trust and status names are reserved until a command calls an authenticated endpoint on those registries.
+
+Resolution, per API:
+
+1. An access token in `SWIYU_<API>_REGISTRY_ACCESS_TOKEN`, else `SWIYU_ACCESS_TOKEN`, is used as is unless it is a JWT whose `exp` is less than 60 seconds away. The signature is not checked; the registry does that. An expired access token falls through to step 2 with a note on stderr, or fails with an error if no credential set is configured.
+2. The API-specific credential set, else the generic set. A set is all or nothing: if any of its three variables is set, all three must be, and an incomplete API-specific set is an error rather than a reason to fall back to the generic set.
+3. With a credential set, didtool runs the OAuth2 `refresh_token` grant at `SWIYU_TOKEN_URL`. The SWIYU gateway forbids `client_credentials`, so this is the only way to obtain an access token.
+
+Token cache: the SWIYU realm rotates the refresh token on every grant and accepts the previous one only for a short grace window. didtool therefore keeps, per customer key, the rotated refresh token and the current access token with its expiry in the token cache (JSON, written atomically, mode 0600). A cached access token is reused until less than 60 seconds remain, so didtool refreshes about once per access-token lifetime (25 h) rather than on every call. Each cache entry records the SHA-256 of the bootstrap refresh token it descends from; when the bootstrap token in the environment changes, the entry is discarded and the new bootstrap token is used. If the grant rejects a cached refresh token, the error asks for a new bootstrap refresh token from the portal. If the cache cannot be written, the command continues with the fresh access token and prints a warning, since the rotated refresh token is lost.
+
 # Subcommands
 
 ## `didtool key`
@@ -216,20 +240,14 @@ Calls the SWIYU identifier registry API to allocate a new DID space, then uses t
 constructed and signed, it is uploaded back to the registry via a PUT request, completing the
 registration in a single command. Use `--no-publish` to skip the PUT (e.g. for dry-run
 testing) — the POST that allocates the DID space still runs, since the URL must exist before
-the SCID and proof can be computed. Authenticates by exchanging `SWIYU_REFRESH_TOKEN` for a
-short-lived access token at `SWIYU_TOKEN_URL` (the OAuth2 `refresh_token` grant; the SWIYU
-gateway forbids `client_credentials`). The OAuth2 values are accepted as env vars only, to keep
-the secrets out of shell history and process listings. The rotated refresh token the endpoint
-returns is not persisted — re-seed `SWIYU_REFRESH_TOKEN` from the ePortal once it ages out.
+the SCID and proof can be computed. Authenticates with the identifier registry credentials
+described in [SWIYU API credentials](#swiyu-api-credentials).
 
 | Flag | Env var | Description |
 |---|---|---|
 | `--partner-id <id>` | `SWIYU_PARTNER_ID` | Business partner ID |
 | `--registry-url <url>` | `SWIYU_IDENTIFIER_REGISTRY_URL` | Base URL of the identifier registry API |
-| _(no flag)_ | `SWIYU_TOKEN_URL` | OAuth2 token endpoint (https); env var only |
-| _(no flag)_ | `SWIYU_CLIENT_ID` | Partner OAuth2 client id; env var only |
-| _(no flag)_ | `SWIYU_CLIENT_SECRET` | Partner OAuth2 client secret; env var only |
-| _(no flag)_ | `SWIYU_REFRESH_TOKEN` | Renewal token seeded from the ePortal; env var only |
+| _(no flag)_ | see [SWIYU API credentials](#swiyu-api-credentials) | `SWIYU_TOKEN_URL` and the identifier registry credentials; env vars only |
 
 The API calls made are:
 
@@ -1049,7 +1067,12 @@ code. No stack traces or internal details are shown to the user.
 | I/O error writing export file          | 1         | `error: cannot write '<file>': <io error>`                     |
 | Wrong key type for role                | 1         | `error: --<role>-key: expected <expected> key, got <actual>`   |
 | authentication and assertion keys identical | 1    | `error: --authentication-key and --assertion-key must differ`  |
-| OAuth2 credential env var not set      | 1         | `error: SWIYU_REFRESH_TOKEN is not set` (or the missing var)   |
+| No SWIYU credentials configured        | 1         | `error: no SWIYU credentials for the identifier registry: set …` |
+| Credential set incomplete              | 1         | `error: incomplete credential set: <var> is set but <var> is not` |
+| `SWIYU_TOKEN_URL` not set              | 1         | `error: SWIYU_TOKEN_URL is not set`                            |
+| Supplied access token expired, no credential set | 1 | `error: the access token in <var> expired at <time>; …`   |
+| Cached refresh token rejected          | 1         | `error: refresh token rejected: …; put a new bootstrap refresh token from the portal into <var>` |
+| Token cache unreadable                 | 1         | `error: token cache <path>: <reason>`                          |
 | SWIYU API request failed               | 1         | `error: registry API error: HTTP <status>`                     |
 | DID created locally but registry upload failed | 1 | `error: DID created and saved locally, but registry upload failed (HTTP <status>) — retry manually with the file at <path>` |
 | Both `--did` and `--input` given       | 1         | `error: --did and --input are mutually exclusive`              |

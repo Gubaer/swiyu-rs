@@ -2197,6 +2197,7 @@ dependencies = [
  "pkcs8",
  "rand 0.8.6",
  "reqwest",
+ "serde",
  "serde_jcs",
  "serde_json",
  "sha2 0.10.9",

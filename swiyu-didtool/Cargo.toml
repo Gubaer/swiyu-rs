@@ -26,6 +26,7 @@ cli = [
     "dep:base64",
     "dep:bs58",
     "dep:chrono",
+    "dep:serde",
     "dep:serde_json",
     "dep:serde_jcs",
     "dep:sha2",
@@ -54,6 +55,7 @@ swiyu-registries = { path = "../swiyu-registries", features = ["identifier", "tr
 base64 = { version = "0.22", features = ["alloc"], optional = true }
 bs58 = { version = "0.5", optional = true }
 chrono = { version = "0.4", features = ["clock"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 serde_jcs = { version = "0.2", optional = true }
 # pinned to 0.10: ed25519-dalek 2 and p256 0.13 require sha2 ^0.10, so bumping to
