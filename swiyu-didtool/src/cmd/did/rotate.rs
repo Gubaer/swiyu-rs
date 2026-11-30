@@ -181,7 +181,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
             "did:key:{prev_authorized_multikey}#{prev_authorized_multikey}"
         ),
         proof_purpose: ProofPurpose::Authentication,
-        challenge: new_version_id.clone(),
+        challenge: Some(new_version_id.clone()),
         created: new_version_time.clone(),
     };
     let proof = Value::from(DataIntegrityProof::sign(

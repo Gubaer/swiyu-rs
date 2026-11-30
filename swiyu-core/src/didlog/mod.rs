@@ -56,7 +56,17 @@ pub enum DIDDocState {
 }
 
 impl DIDDocState {
-    fn try_from_json(v: &Value) -> DIDLogResult<Self> {
+    /// `did:tdw` 0.3 wraps the document as `{"value": …}` or `{"patch": …}`;
+    /// in `did:webvh` 1.0 `state` is the DID document itself.
+    fn try_from_json(v: &Value, format: &LogEntryFormat) -> DIDLogResult<Self> {
+        if *format == LogEntryFormat::WebVH10 {
+            if !v.is_object() {
+                return Err(DIDLogError::InvalidFieldType(
+                    "state must be a JSON object (the DID document)".into(),
+                ));
+            }
+            return Ok(DIDDocState::Value(v.clone()));
+        }
         let obj = v.as_object().ok_or_else(|| {
             DIDLogError::InvalidFieldType("DIDDocState must be a JSON object".into())
         })?;
@@ -71,10 +81,13 @@ impl DIDDocState {
         }
     }
 
-    fn to_json(&self) -> Value {
-        match self {
-            DIDDocState::Value(v) => json!({ "value": v }),
-            DIDDocState::Patch(p) => json!({ "patch": p }),
+    fn to_json(&self, format: &LogEntryFormat) -> Value {
+        match (format, self) {
+            (LogEntryFormat::WebVH10, DIDDocState::Value(v)) => v.clone(),
+            (_, DIDDocState::Value(v)) => json!({ "value": v }),
+            // did:webvh 1.0 has no patches and parsing never produces one;
+            // the wrapped form keeps serialisation total.
+            (_, DIDDocState::Patch(p)) => json!({ "patch": p }),
         }
     }
 }
@@ -257,16 +270,14 @@ impl LogParameters {
         if let Some(v) = &self.next_key_hashes {
             map.insert("nextKeyHashes".into(), json!(v));
         }
-        // For did:tdw 0.3 genesis entries we emit `portable` explicitly to
-        // mirror the Java DID Toolbox — the field is part of the JCS-
-        // canonicalised input the SCID and proof are computed over, so
-        // omitting it would change those bytes and break interop with the
-        // Beta SWIYU registry. Subsequent did:tdw entries (no `scid`)
-        // inherit the genesis value and stay silent on round-trip.
-        // did:webvh 1.0 has no equivalent reference implementation to
-        // mirror; it omits when not set, regardless of position.
-        let is_tdw_genesis = self.format == LogEntryFormat::TDW03 && self.scid.is_some();
-        match (is_tdw_genesis, self.portable) {
+        // Genesis entries (the ones carrying `scid`) emit `portable`
+        // explicitly to mirror the Java DID Toolbox, for both formats. The
+        // field is part of the JCS-canonicalised input the SCID and proof
+        // are computed over, so omitting it would change those bytes.
+        // Subsequent entries inherit the genesis value and stay silent on
+        // round-trip.
+        let is_genesis = self.scid.is_some();
+        match (is_genesis, self.portable) {
             (_, Some(v)) => {
                 map.insert("portable".into(), json!(v));
             }
@@ -431,7 +442,14 @@ impl DIDLogEntry {
             ),
         };
 
-        let genesis_doc = DIDDoc::new_genesis(did_placeholder, authentication, assertion);
+        let genesis_doc = match format {
+            LogEntryFormat::TDW03 => {
+                DIDDoc::new_genesis(did_placeholder, authentication, assertion)
+            }
+            LogEntryFormat::WebVH10 => {
+                DIDDoc::new_webvh_genesis(did_placeholder, authentication, assertion)
+            }
+        };
         let state = DIDDocState::Value(Value::from(genesis_doc));
 
         match format {
@@ -558,7 +576,12 @@ impl DIDLogEntry {
             ),
         };
 
-        let new_doc = DIDDoc::new_genesis(did, new_authentication, new_assertion);
+        let new_doc = match format {
+            LogEntryFormat::TDW03 => DIDDoc::new_genesis(did, new_authentication, new_assertion),
+            LogEntryFormat::WebVH10 => {
+                DIDDoc::new_webvh_genesis(did, new_authentication, new_assertion)
+            }
+        };
         let state = DIDDocState::Value(Value::from(new_doc));
 
         match format {
@@ -599,7 +622,7 @@ impl DIDLogEntry {
             .to_string();
 
         let parameters = LogParameters::try_from_json(&arr[2], LogEntryFormat::TDW03)?;
-        let did_doc_state = DIDDocState::try_from_json(&arr[3])?;
+        let did_doc_state = DIDDocState::try_from_json(&arr[3], &LogEntryFormat::TDW03)?;
 
         let data_integrity_proofs = arr[4]
             .as_array()
@@ -636,6 +659,7 @@ impl DIDLogEntry {
         let did_doc_state = DIDDocState::try_from_json(
             obj.get("state")
                 .ok_or_else(|| DIDLogError::MissingField("state".into()))?,
+            &LogEntryFormat::WebVH10,
         )?;
 
         let data_integrity_proofs = obj
@@ -687,7 +711,7 @@ impl From<DIDLogEntry> for Value {
                 entry.version_id,
                 entry.version_time,
                 entry.parameters.to_json(),
-                entry.did_doc_state.to_json(),
+                entry.did_doc_state.to_json(&LogEntryFormat::TDW03),
                 entry.data_integrity_proofs,
             ]),
             LogEntryFormat::WebVH10 => {
@@ -695,7 +719,10 @@ impl From<DIDLogEntry> for Value {
                 map.insert("versionId".into(), Value::String(entry.version_id));
                 map.insert("versionTime".into(), Value::String(entry.version_time));
                 map.insert("parameters".into(), entry.parameters.to_json());
-                map.insert("state".into(), entry.did_doc_state.to_json());
+                map.insert(
+                    "state".into(),
+                    entry.did_doc_state.to_json(&LogEntryFormat::WebVH10),
+                );
                 map.insert("proof".into(), Value::Array(entry.data_integrity_proofs));
                 Value::Object(map)
             }
@@ -1099,7 +1126,7 @@ mod tests {
     }
 
     #[test]
-    fn webvh_genesis_to_json_omits_portable_when_unset() {
+    fn webvh_genesis_to_json_emits_portable_false_when_unset() {
         let params = LogParameters::new_webvh(
             Some("did:webvh:1.0".into()),
             Some("Qm-scid".into()),
@@ -1113,7 +1140,7 @@ mod tests {
             None,
         );
         let value = params.to_json();
-        assert!(value.as_object().unwrap().get("portable").is_none());
+        assert_eq!(value["portable"], json!(false));
     }
 
     fn tdw_entry_json() -> Value {
@@ -1152,10 +1179,8 @@ mod tests {
                 "watchers": ["https://watcher.example.com/"]
             },
             "state": {
-                "value": {
-                    "id": "did:webvh:QmZz:example.com",
-                    "@context": ["https://www.w3.org/ns/did/v1"]
-                }
+                "id": "did:webvh:QmZz:example.com",
+                "@context": ["https://www.w3.org/ns/did/v1"]
             },
             "proof": [
                 { "type": "DataIntegrityProof", "cryptosuite": "eddsa-jcs-2022", "proofPurpose": "assertionMethod" }

@@ -297,7 +297,7 @@ With `--allocate`, a failed PUT leaves the newly created entry empty but not los
 
 | Option | Description |
 |---|---|
-| `--format tdw\|webvh` | DID method to use. Default: `tdw` — the only method currently testable end-to-end against the SWIYU integration registry. `webvh` code paths exist but are not registry-validated. |
+| `--format tdw\|webvh` | DID method to use. Default: `webvh` — the SWIYU Sandbox onboards new DIDs with `did:webvh` 1.0 only. The entry follows the Swiss profile exactly as DID Toolbox 2.3.0 produces it (see `swiyu-core/specs/didlog.md`). `tdw` is kept for existing `did:tdw` 0.3 DIDs. |
 | `--out <file>` | Where to write the initial DID log. Default: `did.jsonl` in the current directory. |
 | `--authorized-key <pem-file>` | Private EdDSA (Ed25519) key to use for the `authorized` role. Generated if omitted. |
 | `--authentication-key <pem-file>` | Private ECDSA (P-256) key to use for the `authentication` role. Generated if omitted. |

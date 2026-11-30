@@ -24,13 +24,10 @@ Work in progress. APIs are not yet stable.
 
 | Method          | Local create | Verified against SWIYU registry |
 |-----------------|--------------|---------------------------------|
-| `did:tdw` 0.3   | yes          | yes (integration environment)   |
-| `did:webvh` 1.0 | yes          | **no test backend available**   |
+| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by didtool itself |
+| `did:tdw` 0.3   | yes          | yes (former integration environment); the Sandbox no longer accepts new `did:tdw` DIDs |
 
-`did:webvh` 1.0 code paths exist but are not validated end-to-end. There is
-currently no registry endpoint we can target for `did:webvh`, so changes to
-those paths should be treated as unverified until a test backend becomes
-available.
+The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. didtool's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` still support `did:tdw` 0.3 only.
 
 ## See also
 

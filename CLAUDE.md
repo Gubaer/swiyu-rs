@@ -6,7 +6,7 @@ Always read `LESSONS-LEARNED.md` at the start of every session and follow the gu
 
 ## Project Status
 
-- Only `did:tdw` 0.3 is testable end-to-end against the SWIYU integration registry. `did:webvh` 1.0 code paths exist but cannot be validated against any registry — there is no test backend for them in this setup. Prioritise `did:tdw` correctness; don't block `did:tdw` work on `did:webvh` parity, and treat `did:webvh` changes as unverified.
+- The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile; it no longer accepts new `did:tdw` 0.3 DIDs. Prioritise `did:webvh` correctness. The reference for the entry format is DID Toolbox 2.3.0, captured in `swiyu-core/tests/fixtures/valid_webvh_log.jsonl` (a log the Sandbox accepted); keep `did:tdw` 0.3 working for existing DIDs, but don't block `did:webvh` work on it.
 
 ## Language and Edition
 

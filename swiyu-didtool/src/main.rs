@@ -70,8 +70,8 @@ enum DidCommand {
         /// Create a new identifier entry instead of using an existing one. Each new entry counts against the business partner's DID quota.
         #[arg(long)]
         allocate: bool,
-        /// DID method to use.
-        #[arg(long, default_value = "tdw")]
+        /// DID method to use. The SWIYU Sandbox onboards new DIDs with did:webvh only.
+        #[arg(long, default_value = "webvh")]
         format: Format,
         /// Path to write the initial DID log (default: did.jsonl in the current directory).
         #[arg(long, default_value = "did.jsonl")]

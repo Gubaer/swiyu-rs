@@ -280,6 +280,18 @@ After entryHash is known, set the on-disk
   mirrors this to match Toolbox-produced signatures.
 - `proofValue` is `"z" + base58btc(signature)`.
 
+## did:webvh 1.0 in the Swiss profile
+
+The Swiss profile entry is what DID Toolbox 2.3.0 produces and the SWIYU Sandbox accepts; `tests/fixtures/valid_webvh_log.jsonl` is such a log, and `tests/webvh_toolbox_parity.rs` rebuilds its genesis entry. Differences from did:tdw 0.3 above:
+
+- The entry is a JSON object: `versionId`, `versionTime`, `parameters`, `state`, `proof`.
+- `parameters` of the genesis entry: `method` (`did:webvh:1.0`), `scid`, `updateKeys`, and `portable: false` written explicitly.
+- `state` is the DID document itself, without the `value` envelope. The document has no `@context`, carries `profile_version: "swiss-profile-anchor:1.0.0"`, and has two `JsonWebKey2020` P-256 verification methods, `#auth-key-01` (referenced from `authentication`) and `#assert-key-01` (referenced from `assertionMethod`); their JWKs carry `kid` `auth-key-01` / `assert-key-01`.
+- SCID and entryHash are computed over the entry object without `proof`, with `versionId` set to `"{SCID}"` (SCID) or the previous `versionId`, i.e. the bare SCID for genesis (entryHash). Encoding as above.
+- The proof has `proofPurpose: "assertionMethod"` and **no `challenge`**. It signs the **whole entry without `proof`**, with the final `versionId`: `SHA256(JCS(proofConfig)) ‖ SHA256(JCS(entry without proof))`. If the document had an `@context`, it would be copied into the proof config; the Swiss profile has none.
+
+Rotation and deactivation entries for did:webvh are built by `DIDLogEntry::new_rotation` / `new_deactivation` with the same document shape, but have not been checked against a Toolbox-produced update yet.
+
 ## SWIYU registry interaction
 
 - `POST /api/v1/identifier/business-entities/<partner>/identifier-entries`

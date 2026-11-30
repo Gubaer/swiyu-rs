@@ -115,7 +115,10 @@ pub struct ProofConfig {
     pub cryptosuite: Cryptosuite,
     pub verification_method: String,
     pub proof_purpose: ProofPurpose,
-    pub challenge: String,
+    /// `did:tdw` 0.3 sets the entry's `versionId` as the challenge;
+    /// `did:webvh` 1.0 proofs carry no challenge. `None` omits the
+    /// field, which changes the signed bytes.
+    pub challenge: Option<String>,
     pub created: String,
 }
 
@@ -134,14 +137,17 @@ impl ProofConfig {
 
 impl From<ProofConfig> for Value {
     fn from(config: ProofConfig) -> Self {
-        json!({
+        let mut value = json!({
             "type": PROOF_TYPE,
             "cryptosuite": config.cryptosuite.as_str(),
             "verificationMethod": config.verification_method,
             "proofPurpose": config.proof_purpose.as_str(),
-            "challenge": config.challenge,
             "created": config.created,
-        })
+        });
+        if let Some(challenge) = config.challenge {
+            value["challenge"] = Value::String(challenge);
+        }
+        value
     }
 }
 
@@ -225,7 +231,16 @@ impl TryFrom<&Value> for DataIntegrityProof {
         let cryptosuite = Cryptosuite::from_str(&string_field(obj, "cryptosuite")?)?;
         let verification_method = string_field(obj, "verificationMethod")?;
         let proof_purpose = ProofPurpose::from_str(&string_field(obj, "proofPurpose")?)?;
-        let challenge = string_field(obj, "challenge")?;
+        let challenge = match obj.get("challenge") {
+            None => None,
+            Some(Value::String(challenge)) => Some(challenge.clone()),
+            Some(_) => {
+                return Err(ProofError::InvalidField {
+                    field: "challenge",
+                    message: "must be a string".into(),
+                });
+            }
+        };
         let created = string_field(obj, "created")?;
         let proof_value = string_field(obj, "proofValue")?;
 
@@ -262,9 +277,32 @@ mod tests {
             cryptosuite: Cryptosuite::EddsaJcs2022,
             verification_method: "did:key:z6Mk-abc#z6Mk-abc".into(),
             proof_purpose: ProofPurpose::Authentication,
-            challenge: "1-Qm-entryhash".into(),
+            challenge: Some("1-Qm-entryhash".into()),
             created: "2026-05-04T12:00:00Z".into(),
         }
+    }
+
+    fn fixture_config_without_challenge() -> ProofConfig {
+        ProofConfig {
+            challenge: None,
+            proof_purpose: ProofPurpose::AssertionMethod,
+            ..fixture_config()
+        }
+    }
+
+    #[test]
+    fn proof_config_without_challenge_omits_the_field() {
+        let value = Value::from(fixture_config_without_challenge());
+        assert!(value.get("challenge").is_none());
+        assert_eq!(value["proofPurpose"], "assertionMethod");
+    }
+
+    #[test]
+    fn proof_without_challenge_round_trips() {
+        let proof =
+            DataIntegrityProof::from_signature(fixture_config_without_challenge(), &[1; 64]);
+        let parsed = DataIntegrityProof::try_from(&Value::from(proof.clone())).unwrap();
+        assert_eq!(parsed, proof);
     }
 
     #[test]

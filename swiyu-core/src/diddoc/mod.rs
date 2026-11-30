@@ -8,6 +8,12 @@ use std::str::FromStr;
 
 pub type DIDDocResult<T> = Result<T, DIDDocError>;
 
+/// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
+pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
+
+const WEBVH_AUTHENTICATION_KEY_ID: &str = "auth-key-01";
+const WEBVH_ASSERTION_KEY_ID: &str = "assert-key-01";
+
 #[derive(Debug, PartialEq)]
 pub enum DIDDocError {
     MissingField(String),
@@ -112,10 +118,13 @@ impl Service {
 /// A DID Document as defined by the W3C DID 1.0 data model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DIDDoc {
-    /// The JSON-LD context(s).
-    context: Value,
+    /// The JSON-LD context(s). `None` omits `@context`, as the Swiss
+    /// profile for `did:webvh` does.
+    context: Option<Value>,
     /// The DID that identifies this document's subject. Required.
     id: String,
+    /// The Swiss profile marker (e.g. `swiss-profile-anchor:1.0.0`).
+    profile_version: Option<String>,
     /// Alternative URIs or DIDs by which the subject is also known.
     also_known_as: Vec<String>,
     /// DIDs of entities authorized to update this document.
@@ -140,8 +149,9 @@ impl DIDDoc {
     /// Creates a minimal DIDDoc with the given `id` and all optional fields empty.
     pub fn new(id: String) -> Self {
         Self {
-            context: json!(["https://www.w3.org/ns/did/v1"]),
+            context: Some(json!(["https://www.w3.org/ns/did/v1"])),
             id,
+            profile_version: None,
             also_known_as: Vec::new(),
             controller: Vec::new(),
             verification_method: Vec::new(),
@@ -200,9 +210,53 @@ impl DIDDoc {
             .add_assertion_method(VerificationMethodOrRef::Reference(assert_vm_id))
     }
 
+    /// Constructs the genesis DID document of a `did:webvh` DID in the
+    /// Swiss profile, exactly as DID Toolbox 2.3.0 produces it: no
+    /// `@context`, `profile_version` set to [`SWISS_PROFILE_ANCHOR`], and
+    /// the verification methods `#auth-key-01` and `#assert-key-01`.
+    ///
+    /// As with [`Self::new_genesis`], the authorized (update) key is not
+    /// part of the document.
+    pub fn new_webvh_genesis(
+        did: &str,
+        authentication: &P256PublicKey,
+        assertion: &P256PublicKey,
+    ) -> Self {
+        let auth_vm_id = format!("{did}#{WEBVH_AUTHENTICATION_KEY_ID}");
+        let assert_vm_id = format!("{did}#{WEBVH_ASSERTION_KEY_ID}");
+
+        let auth_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
+            ECKey::from_p256_coordinates(&authentication.x, &authentication.y)
+                .with_kid(WEBVH_AUTHENTICATION_KEY_ID.into()),
+        )));
+        let assert_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
+            ECKey::from_p256_coordinates(&assertion.x, &assertion.y)
+                .with_kid(WEBVH_ASSERTION_KEY_ID.into()),
+        )));
+
+        let mut doc = DIDDoc::new(did.to_string())
+            .add_verification_method(VerificationMethod::new(
+                auth_vm_id.clone(),
+                "JsonWebKey2020".into(),
+                did.to_string(),
+                auth_key,
+            ))
+            .add_verification_method(VerificationMethod::new(
+                assert_vm_id.clone(),
+                "JsonWebKey2020".into(),
+                did.to_string(),
+                assert_key,
+            ))
+            .add_authentication(VerificationMethodOrRef::Reference(auth_vm_id))
+            .add_assertion_method(VerificationMethodOrRef::Reference(assert_vm_id));
+        doc.context = None;
+        doc.profile_version = Some(SWISS_PROFILE_ANCHOR.into());
+        doc
+    }
+
     /// Replaces the JSON-LD context. The default is `["https://www.w3.org/ns/did/v1"]`.
     pub fn with_context(mut self, context: Value) -> Self {
-        self.context = context;
+        self.context = Some(context);
         self
     }
 
@@ -238,6 +292,10 @@ impl DIDDoc {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn profile_version(&self) -> Option<&str> {
+        self.profile_version.as_deref()
     }
 
     pub fn also_known_as(&self) -> &[String] {
@@ -283,8 +341,13 @@ impl From<DIDDoc> for Value {
     fn from(doc: DIDDoc) -> Self {
         let mut map = Map::new();
 
-        map.insert("@context".into(), doc.context);
+        if let Some(context) = doc.context {
+            map.insert("@context".into(), context);
+        }
         map.insert("id".into(), Value::String(doc.id));
+        if let Some(profile_version) = doc.profile_version {
+            map.insert("profile_version".into(), Value::String(profile_version));
+        }
 
         if !doc.also_known_as.is_empty() {
             map.insert("alsoKnownAs".into(), json!(doc.also_known_as));
@@ -345,12 +408,9 @@ impl TryFrom<&Value> for DIDDoc {
             DIDDocError::InvalidFormat("DID document must be a JSON object".into())
         })?;
 
-        let context = obj
-            .get("@context")
-            .cloned()
-            .ok_or_else(|| DIDDocError::MissingField("@context".into()))?;
-
+        let context = obj.get("@context").cloned();
         let id = required_string(obj, "id")?;
+        let profile_version = optional_string(obj, "profile_version")?;
         let also_known_as = string_or_array(obj, "alsoKnownAs")?;
         let controller = string_or_array(obj, "controller")?;
         let verification_method = parse_vm_array(obj, "verificationMethod")?;
@@ -364,6 +424,7 @@ impl TryFrom<&Value> for DIDDoc {
         Ok(Self {
             context,
             id,
+            profile_version,
             also_known_as,
             controller,
             verification_method,
@@ -685,12 +746,39 @@ mod tests {
     }
 
     #[test]
-    fn missing_context() {
-        let v = json!({ "id": "did:tdw:abc:example.com" });
-        assert!(matches!(
-            DIDDoc::try_from(&v).unwrap_err(),
-            DIDDocError::MissingField(_)
-        ));
+    fn document_without_context_round_trips_without_context() {
+        let v = json!({
+            "id": "did:webvh:abc:example.com",
+            "profile_version": "swiss-profile-anchor:1.0.0",
+        });
+        let doc = DIDDoc::try_from(&v).unwrap();
+        assert_eq!(doc.profile_version(), Some("swiss-profile-anchor:1.0.0"));
+        assert_eq!(Value::from(doc), v);
+    }
+
+    #[test]
+    fn new_webvh_genesis_follows_the_swiss_profile() {
+        let did = "did:webvh:QmScid:example.com";
+        let doc = DIDDoc::new_webvh_genesis(did, &fixture_p256(), &fixture_p256());
+        let value = Value::from(doc);
+
+        assert!(value.get("@context").is_none());
+        assert_eq!(value["profile_version"], SWISS_PROFILE_ANCHOR);
+        assert_eq!(
+            value["authentication"],
+            json!([format!("{did}#auth-key-01")])
+        );
+        assert_eq!(
+            value["assertionMethod"],
+            json!([format!("{did}#assert-key-01")])
+        );
+        let kids: Vec<&str> = value["verificationMethod"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|vm| vm["publicKeyJwk"]["kid"].as_str().unwrap())
+            .collect();
+        assert_eq!(kids, ["auth-key-01", "assert-key-01"]);
     }
 
     #[test]

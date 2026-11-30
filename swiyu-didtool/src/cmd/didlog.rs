@@ -8,7 +8,7 @@ use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::didlog::verify::{DIDLogVerifyError, verify_log};
-use swiyu_core::didlog::{DIDDocState, DIDLog, DIDLogEntry, DIDLogError, LogEntryFormat};
+use swiyu_core::didlog::{DIDDocState, DIDLog, DIDLogEntry, DIDLogError};
 
 use crate::cmd::ResolveError;
 use crate::cmd::http::{FetchError, FetchOutcome};
@@ -167,15 +167,6 @@ pub(crate) fn load_log(
 //
 // did:webvh logs are skipped (verifier not yet implemented).
 fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
-    let is_tdw = log
-        .entries()
-        .first()
-        .is_some_and(|e| matches!(e.format(), LogEntryFormat::TDW03));
-    if !is_tdw {
-        debug!("skipping log verification (not did:tdw 0.3)");
-        return Ok(());
-    }
-
     let did_for_verify = match target_did {
         Some(d) => d.clone(),
         None => match current_did(log).and_then(|s| DID::from_str(&s).ok()) {

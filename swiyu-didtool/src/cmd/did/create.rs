@@ -177,22 +177,22 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     debug!("DID: {}", real_did_str);
 
     // --- data integrity proof ---
-    // The DID Toolbox (Java) hashes only the DID document content — i.e.
-    // entry[3]["value"] for did:tdw, entry["state"]["value"] for did:webvh —
-    // not the entire log entry. We mirror that to match its signature bytes.
-    let document_for_hash = match args.format {
-        LogEntryFormat::TDW03 => entry_value[3]["value"].clone(),
-        LogEntryFormat::WebVH10 => entry_value["state"]["value"].clone(),
-    };
-    let proof_purpose = match args.format {
-        LogEntryFormat::TDW03 => ProofPurpose::Authentication,
-        LogEntryFormat::WebVH10 => ProofPurpose::AssertionMethod,
+    // What is signed follows the DID Toolbox (Java): for did:tdw 0.3 only the
+    // DID document (entry[3]["value"]), with the versionId as challenge; for
+    // did:webvh 1.0 the whole entry without its proof, and no challenge.
+    let (document_for_hash, proof_purpose, challenge) = match args.format {
+        LogEntryFormat::TDW03 => (
+            entry_value[3]["value"].clone(),
+            ProofPurpose::Authentication,
+            Some(version_id.clone()),
+        ),
+        LogEntryFormat::WebVH10 => (entry_value.clone(), ProofPurpose::AssertionMethod, None),
     };
     let proof_config = ProofConfig {
         cryptosuite: Cryptosuite::EddsaJcs2022,
         verification_method: format!("did:key:{authorized_multikey}#{authorized_multikey}"),
         proof_purpose,
-        challenge: version_id.clone(),
+        challenge,
         created: now.clone(),
     };
     let proof = Value::from(DataIntegrityProof::sign(
@@ -449,6 +449,51 @@ mod tests {
             identifier_registry_url: format!("https://identifier-reg.example/api/v1/did/{id}"),
             created_at: created_at.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn webvh_create_produces_a_swiss_profile_log_that_verifies() {
+        use std::str::FromStr;
+        use swiyu_core::diddoc::SWISS_PROFILE_ANCHOR;
+        use swiyu_core::didlog::DIDLog;
+        use swiyu_core::didlog::verify::verify_log;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        cmd_create(
+            &store,
+            CreateArgs {
+                url: Some(
+                    "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
+                        .into(),
+                ),
+                swiyu: false,
+                partner_id: None,
+                registry_url: None,
+                entry_id: None,
+                allocate: false,
+                no_publish: false,
+                format: LogEntryFormat::WebVH10,
+                out: log_path.clone(),
+                authorized_key: None,
+                authentication_key: None,
+                assertion_key: None,
+            },
+        )
+        .unwrap();
+
+        let text = std::fs::read_to_string(&log_path).unwrap();
+        let entry: Value = serde_json::from_str(text.trim()).unwrap();
+        assert!(entry["state"].get("value").is_none());
+        assert!(entry["state"].get("@context").is_none());
+        assert_eq!(entry["state"]["profile_version"], SWISS_PROFILE_ANCHOR);
+        assert_eq!(entry["parameters"]["portable"], Value::Bool(false));
+        assert!(entry["proof"][0].get("challenge").is_none());
+
+        let did = DID::from_str(entry["state"]["id"].as_str().unwrap()).unwrap();
+        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        verify_log(&log, &did).expect("a log created by didtool verifies");
     }
 
     #[test]
