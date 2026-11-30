@@ -27,7 +27,7 @@ Work in progress. APIs are not yet stable.
 | `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by didtool itself |
 | `did:tdw` 0.3   | yes          | yes (former integration environment); the Sandbox no longer accepts new `did:tdw` DIDs |
 
-The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. didtool's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` still support `did:tdw` 0.3 only.
+The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. didtool's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
 
 ## See also
 

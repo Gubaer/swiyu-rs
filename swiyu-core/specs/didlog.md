@@ -290,7 +290,7 @@ The Swiss profile entry is what DID Toolbox 2.3.0 produces and the SWIYU Sandbox
 - SCID and entryHash are computed over the entry object without `proof`, with `versionId` set to `"{SCID}"` (SCID) or the previous `versionId`, i.e. the bare SCID for genesis (entryHash). Encoding as above.
 - The proof has `proofPurpose: "assertionMethod"` and **no `challenge`**. It signs the **whole entry without `proof`**, with the final `versionId`: `SHA256(JCS(proofConfig)) ‖ SHA256(JCS(entry without proof))`. If the document had an `@context`, it would be copied into the proof config; the Swiss profile has none.
 
-Rotation and deactivation entries for did:webvh are built by `DIDLogEntry::new_rotation` / `new_deactivation` with the same document shape, but have not been checked against a Toolbox-produced update yet.
+Update entries (did:webvh 1.0 spec, without pre-rotation): `parameters` holds only what changes and is `{}` when nothing does; `scid` must not appear. `state` is the full new DID document. The entry is signed by the update keys active *before* it, so a new `updateKeys` value takes effect from the next entry. The proof is built as for genesis (whole entry without `proof`, `assertionMethod`, no challenge). `versionTime` must be strictly later than the previous entry's. `DIDDoc::new_webvh` takes the key ids, so a rotation can name a new key `assert-key-02`. No Toolbox-produced update entry has been compared yet.
 
 ## SWIYU registry interaction
 
@@ -326,3 +326,5 @@ Rotation and deactivation entries for did:webvh are built by `DIDLogEntry::new_r
   algorithm, different input contract (SCID substituted; `versionId` is the
   previous entry's `versionId` or the bare SCID for genesis).
 - Both are pinned to a known-good SWIYU vector by unit tests in `scid.rs`.
+- `DIDLogEntry::new_genesis`, `new_rotation` and `new_deactivation` build the unsigned entry for either format; `new_rotation` takes the complete new DID document (`DIDDoc::new_genesis` for did:tdw, `DIDDoc::new_webvh` for did:webvh) and an optional new update key.
+- `entry_edits::finish_genesis_entry` and `entry_edits::finish_update_entry` turn them into the final signed entry: SCID (genesis only), entry hash, `versionId`, proof. `entry_edits::sign_entry` holds the per-format proof rules. Callers such as `swiyu-didtool` do not assemble entries or proofs themselves.

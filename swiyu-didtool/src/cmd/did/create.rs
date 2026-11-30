@@ -1,14 +1,11 @@
 use std::path::PathBuf;
 
-use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::didlog::entry_edits::{append_proof, set_version_id, strip_proof_slot};
-use swiyu_core::didlog::scid::{derive_entry_hash, derive_scid};
+use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 use swiyu_core::didlog::{DIDLogEntry, LogEntryFormat};
-use swiyu_core::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
 
 use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 
@@ -149,58 +146,13 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
         &now,
     );
 
-    // Strip the proof slot before hashing; the SCID and entryHash are computed
-    // over the 4-element preliminary entry per did:tdw 0.3.
-    let mut prelim = Value::from(entry_template);
-    strip_proof_slot(&mut prelim, &args.format);
-
-    // --- derive SCID ---
-    let scid = derive_scid(&prelim);
+    // --- SCID, entryHash and proof, signed by the new authorized key ---
+    let (entry_value, scid) = finish_genesis_entry(entry_template, staged.authorized_signing());
     debug!("derived SCID: {}", scid);
 
-    // Substitute {SCID} → scid throughout. After this the versionId field is the
-    // bare SCID (no "1-" prefix), which is exactly the input shape the spec wants
-    // for the genesis entryHash.
-    let prelim_str = serde_json::to_string(&prelim)?;
-    let with_scid_str = prelim_str.replace("{SCID}", &scid);
-    let mut entry_value: Value = serde_json::from_str(&with_scid_str)?;
-
-    // --- derive entryHash, build final versionId ---
-    let entry_hash = derive_entry_hash(&entry_value);
-    debug!("derived entryHash: {}", entry_hash);
-    let version_id = format!("1-{entry_hash}");
-    set_version_id(&mut entry_value, &version_id, &args.format);
-
-    // --- real DID ---
-    let real_did = build_did(&args.format, Some(scid.clone()), &domain, path.as_deref())?;
+    let real_did = build_did(&args.format, Some(scid), &domain, path.as_deref())?;
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
-
-    // --- data integrity proof ---
-    // What is signed follows the DID Toolbox (Java): for did:tdw 0.3 only the
-    // DID document (entry[3]["value"]), with the versionId as challenge; for
-    // did:webvh 1.0 the whole entry without its proof, and no challenge.
-    let (document_for_hash, proof_purpose, challenge) = match args.format {
-        LogEntryFormat::TDW03 => (
-            entry_value[3]["value"].clone(),
-            ProofPurpose::Authentication,
-            Some(version_id.clone()),
-        ),
-        LogEntryFormat::WebVH10 => (entry_value.clone(), ProofPurpose::AssertionMethod, None),
-    };
-    let proof_config = ProofConfig {
-        cryptosuite: Cryptosuite::EddsaJcs2022,
-        verification_method: format!("did:key:{authorized_multikey}#{authorized_multikey}"),
-        proof_purpose,
-        challenge,
-        created: now.clone(),
-    };
-    let proof = Value::from(DataIntegrityProof::sign(
-        staged.authorized_signing(),
-        &document_for_hash,
-        proof_config,
-    ));
-    append_proof(&mut entry_value, proof, &args.format);
 
     // --- write DID log ---
     let line = serde_json::to_string(&entry_value)? + "\n";
@@ -439,6 +391,7 @@ fn now_iso8601() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn entry(id: &str, status: &str, created_at: Option<&str>) -> IdentifierEntry {
         IdentifierEntry {

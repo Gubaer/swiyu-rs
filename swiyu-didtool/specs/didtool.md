@@ -367,7 +367,9 @@ didtool did rotate [--did <did-or-hash> | --input <path>]
 Appends a new entry to an existing DID log, rotating one or more keys. The new entry is signed
 by the *current* authorized key (loaded from the key store), links back to the previous entry
 via the entryHash chain, and embeds the new authentication / assertion keys in the DID
-document.
+document. Works for `did:tdw` 0.3 and `did:webvh` 1.0; the entry follows the method of the log.
+
+Key ids in `did:webvh` 1.0 (Swiss profile): a rotated authentication or assertion key gets the previous key id with its number counted up, keeping the zero padding (`assert-key-01` → `assert-key-02`); an id without a trailing number gets `-02`. A role that is not rotated keeps its id. The id is both the verification method fragment and the JWK `kid`, so a `kid` never names two different keys over the DID's history. This follows the DID Toolbox example and SWIYU's own trust issuer DID (`#assert-key-02`). A role counts as rotated when `--role` or `--<role>-key` names it. For `did:tdw` 0.3 the ids stay `authentication-key-01` / `assertion-key-01`, as before.
 
 At least one of `--role <role>`, `--authorized-key`, `--authentication-key`, or
 `--assertion-key` must be present — otherwise there is nothing to update.
@@ -438,11 +440,11 @@ log entry would have nowhere to go.
    - `versionId` placeholder = the previous entry's `versionId` (this is the value substituted
      for the entryHash computation).
    - `versionTime` = `max(now − 5s, previous_versionTime + 1s)`, ISO-8601 UTC.
-   - `parameters.updateKeys` updated only if the authorized key rotated.
-   - `state.value` is the new DID document with the new authentication / assertion keys.
-   - Computes `entryHash` over the 4-element entry (proof slot excluded), JCS-canonicalised;
-     the final on-disk `versionId` is `"<n+1>-<entryHash>"`.
-   - Signs with the *previous* authorized key; `proof.challenge` is the new `versionId`.
+   - `parameters` holds only `updateKeys`, and only if the authorized key rotated; otherwise it is `{}`.
+   - did:tdw 0.3: `state.value` is the new DID document; `entryHash` is computed over the 4-element entry (proof slot excluded), JCS-canonicalised.
+   - did:webvh 1.0: `state` is the new DID document itself (Swiss profile: no `@context`, `profile_version`, key ids as described above); `entryHash` is computed over the entry object without `proof`.
+   - The final on-disk `versionId` is `"<n+1>-<entryHash>"`.
+   - Signs with the *previous* authorized key: in both methods an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. did:tdw 0.3: the proof signs the DID document, `proofPurpose` is `authentication` and `proof.challenge` is the new `versionId`. did:webvh 1.0: the proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
 5. Commits the new key pairs to the key store at version `current+1`.
 6. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
@@ -482,7 +484,7 @@ didtool did deactivate [--did <did-or-hash> | --input <path>]
 
 Marks an existing DID as deactivated by appending a final entry to its log. Once deactivated,
 the DID can still be resolved (its log is still served) but no further entries are valid —
-resolvers and registries should treat it as terminated.
+resolvers and registries should treat it as terminated. Works for `did:tdw` 0.3 and `did:webvh` 1.0; the entry follows the method of the log.
 
 Deactivation is one-way. The command refuses to operate on a DID whose latest entry already
 has `parameters.deactivated == true`.
@@ -516,11 +518,9 @@ There are no key-rotation flags. Deactivation does not rotate any keys.
    - `versionTime` = `max(now − 5s, previous_versionTime + 1s)`, ISO-8601 UTC.
    - `parameters` contains exactly two fields: `deactivated: true` and `updateKeys: []`. No
      other parameter fields are included.
-   - `state.value` is the previous entry's DID document, **unchanged** — same keys, same
-     contexts, same id. Deactivation is a state change, not a re-key.
-   - Computes `entryHash` over the 4-element entry (proof slot excluded), JCS-canonicalised;
-     final on-disk `versionId` is `"<n+1>-<entryHash>"`.
-   - Signs with the current authorized key; `proof.challenge` is the new `versionId`.
+   - The DID document is the previous entry's, **unchanged** — same keys, same contexts, same id, copied as JSON. Deactivation is a state change, not a re-key. did:tdw 0.3 carries it in `state.value`, did:webvh 1.0 directly in `state`.
+   - `entryHash` and the final on-disk `versionId` `"<n+1>-<entryHash>"` are computed as for `did rotate`.
+   - Signs with the current authorized key, as for `did rotate`: did:tdw 0.3 signs the DID document with the new `versionId` as `challenge`; did:webvh 1.0 signs the whole entry without `proof` and has no challenge.
 5. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
 6. (Unless `--no-publish`) PUTs the full updated log to the SWIYU registry, mirroring

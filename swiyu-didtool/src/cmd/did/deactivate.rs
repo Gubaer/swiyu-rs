@@ -1,19 +1,17 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use serde_json::{Value, json};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::didlog::scid::derive_entry_hash;
-use swiyu_core::didlog::{DIDDocState, LogEntryFormat};
+use swiyu_core::didlog::entry_edits::finish_update_entry;
+use swiyu_core::didlog::{DIDDocState, DIDLogEntry};
 
 use crate::cmd::did::rotate::{
     build_updated_log, compute_version_time, extract_registry_identifier,
 };
 use crate::cmd::didlog::{LogError, current_did, load_log};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
-use swiyu_core::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
 
 pub struct DeactivateArgs {
     pub did: Option<String>,
@@ -33,8 +31,6 @@ pub enum DeactivateError {
     EmptyLog,
     #[error("could not extract a DID from the log (no entry has a Value state)")]
     DidNotInLog,
-    #[error("DID log uses an unsupported format for deactivate (only did:tdw 0.3 is supported)")]
-    UnsupportedFormat,
     #[error("latest entry's state is a Patch — full DID document required for deactivate")]
     PreviousStateIsPatch,
     #[error("invalid DID '{0}': {1}")]
@@ -89,9 +85,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
         return Err(DeactivateError::EmptyLog);
     }
     let last = loaded.log.entries().last().unwrap();
-    if !matches!(last.format(), LogEntryFormat::TDW03) {
-        return Err(DeactivateError::UnsupportedFormat);
-    }
+    let format = last.format().clone();
     if last.parameters().deactivated() == Some(true) {
         return Err(DeactivateError::AlreadyDeactivated);
     }
@@ -112,51 +106,17 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
         .ok_or_else(|| DeactivateError::KeyStoreMiss(did_str.clone()))?;
     let prev_version = entry.latest_version()?;
     let prev_authorized = entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
-    let prev_authorized_multikey =
-        swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey(
-            prev_authorized.verifying_key().as_bytes(),
-        );
 
     // --- new versionTime ---
     let new_version_time = compute_version_time(&prev_version_time);
 
-    // --- build the 4-element entry for hashing ---
-    let parameters = json!({
-        "deactivated": true,
-        "updateKeys": [],
-    });
-    let mut entry_value = json!([
-        prev_version_id,
-        new_version_time.clone(),
-        parameters,
-        json!({ "value": prev_doc }),
-    ]);
-
-    let entry_hash = derive_entry_hash(&entry_value);
+    // --- entry: the previous DID document unchanged, signed by the current authorized key ---
+    let deactivation_entry =
+        DIDLogEntry::new_deactivation(&format, &prev_version_id, prev_doc, &new_version_time);
     let next_seq = loaded.log.entries().len() as u32 + 1;
-    let new_version_id = format!("{next_seq}-{entry_hash}");
-    debug!("derived entryHash: {}", entry_hash);
+    let (entry_value, new_version_id) =
+        finish_update_entry(deactivation_entry, next_seq, &prev_authorized);
     debug!("new versionId: {}", new_version_id);
-    entry_value[0] = json!(new_version_id);
-
-    // --- proof: signed by the current authorized key ---
-    let proof_config = ProofConfig {
-        cryptosuite: Cryptosuite::EddsaJcs2022,
-        verification_method: format!(
-            "did:key:{prev_authorized_multikey}#{prev_authorized_multikey}"
-        ),
-        proof_purpose: ProofPurpose::Authentication,
-        challenge: Some(new_version_id.clone()),
-        created: new_version_time.clone(),
-    };
-    let proof = Value::from(DataIntegrityProof::sign(
-        &prev_authorized,
-        &entry_value[3]["value"],
-        proof_config,
-    ));
-    if let Value::Array(arr) = &mut entry_value {
-        arr.push(json!([proof]));
-    }
 
     // --- write log (atomic-rename, --out, or skip for --did without --out) ---
     let new_line = serde_json::to_string(&entry_value)?;
@@ -217,4 +177,93 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use swiyu_core::didlog::verify::verify_log;
+    use swiyu_core::didlog::{DIDLog, LogEntryFormat};
+
+    fn create_did(store: &KeyStore, log_path: &std::path::Path, format: LogEntryFormat) {
+        crate::cmd::did::cmd_create(
+            store,
+            crate::cmd::did::CreateArgs {
+                url: Some(
+                    "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
+                        .into(),
+                ),
+                swiyu: false,
+                partner_id: None,
+                registry_url: None,
+                entry_id: None,
+                allocate: false,
+                no_publish: false,
+                format,
+                out: log_path.to_path_buf(),
+                authorized_key: None,
+                authentication_key: None,
+                assertion_key: None,
+            },
+        )
+        .unwrap();
+    }
+
+    fn deactivate_args(log_path: &std::path::Path) -> DeactivateArgs {
+        DeactivateArgs {
+            did: None,
+            input: Some(log_path.to_path_buf()),
+            out: None,
+            force: false,
+            no_publish: true,
+            partner_id: None,
+            registry_url: None,
+        }
+    }
+
+    #[test]
+    fn deactivation_verifies_and_cannot_be_repeated_in_both_formats() {
+        for format in [LogEntryFormat::TDW03, LogEntryFormat::WebVH10] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+            let log_path = directory.path().join("did.jsonl");
+            create_did(&store, &log_path, format.clone());
+
+            cmd_deactivate(&store, deactivate_args(&log_path)).unwrap();
+
+            let text = std::fs::read_to_string(&log_path).unwrap();
+            let entries: Vec<Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(entries.len(), 2);
+            let (parameters, genesis_document, final_document) = match format {
+                LogEntryFormat::TDW03 => (
+                    &entries[1][2],
+                    &entries[0][3]["value"],
+                    &entries[1][3]["value"],
+                ),
+                LogEntryFormat::WebVH10 => (
+                    &entries[1]["parameters"],
+                    &entries[0]["state"],
+                    &entries[1]["state"],
+                ),
+            };
+            assert_eq!(
+                parameters,
+                &json!({ "deactivated": true, "updateKeys": [] })
+            );
+            assert_eq!(final_document, genesis_document);
+
+            let did = DID::from_str(genesis_document["id"].as_str().unwrap()).unwrap();
+            let log = DIDLog::try_from_jsonl(&text).unwrap();
+            verify_log(&log, &did).expect("deactivated log verifies");
+
+            assert!(matches!(
+                cmd_deactivate(&store, deactivate_args(&log_path)),
+                Err(DeactivateError::AlreadyDeactivated)
+            ));
+        }
+    }
 }

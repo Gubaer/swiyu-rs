@@ -462,143 +462,114 @@ impl DIDLogEntry {
         }
     }
 
-    /// Constructs a deactivation DID-log entry with `version_id` set
-    /// to the predecessor's value. Mirrors [`Self::new_genesis`] in
-    /// shape: callers compute the entryHash over the unsigned entry,
-    /// substitute the real `<n+1>-<entryHash>` via
-    /// `entry_edits::set_version_id`, sign, and append the proof.
+    /// Constructs a key-rotation DID-log entry with `version_id` set to the
+    /// predecessor's value, to be finished with
+    /// [`entry_edits::finish_update_entry`].
     ///
-    /// Carries the previous DID document forward unchanged in
-    /// `DIDDocState::Value`. The `parameters` block intentionally
-    /// holds only `deactivated = true` and an empty `update_keys`
-    /// list — `method`, `scid`, `portable`, etc. are not present in
-    /// non-genesis entries. did:tdw 0.3 and did:webvh 1.0 share the
-    /// same body shape; only the wire encoding differs and that is
-    /// handled by the `From<DIDLogEntry> for Value` impl.
-    pub fn new_deactivation(
-        format: &LogEntryFormat,
-        prev_version_id: &str,
-        prev_did_doc: &DIDDoc,
-        new_version_time: &str,
-    ) -> Self {
-        let parameters = match format {
-            LogEntryFormat::TDW03 => LogParameters::new_tdw(
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-                None,
-                Some(true),
-                None,
-                None,
-            ),
-            LogEntryFormat::WebVH10 => LogParameters::new_webvh(
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-                None,
-                Some(true),
-                None,
-                None,
-                None,
-            ),
-        };
-
-        let state = DIDDocState::Value(Value::from(prev_did_doc.clone()));
-
-        match format {
-            LogEntryFormat::TDW03 => Self::new_tdw(
-                prev_version_id.into(),
-                new_version_time.into(),
-                parameters,
-                state,
-                vec![],
-            ),
-            LogEntryFormat::WebVH10 => Self::new_webvh(
-                prev_version_id.into(),
-                new_version_time.into(),
-                parameters,
-                state,
-                vec![],
-            ),
-        }
-    }
-
-    /// Constructs a key-rotation DID-log entry with `version_id`
-    /// set to the predecessor's value. Mirrors [`Self::new_genesis`]
-    /// and [`Self::new_deactivation`] in shape: callers compute the
-    /// entryHash over the unsigned entry, substitute the real
-    /// `<n+1>-<entryHash>` via `entry_edits::set_version_id`, sign
-    /// with the **outgoing** Authorized private key, and append the
-    /// proof. The new Authorized key only signs the *next* entry —
-    /// even when the rotation rotates Authorized itself.
+    /// `new_did_doc` is the complete new DID document: an update entry's
+    /// `state` always carries the full document, in both formats.
+    /// `new_update_key` is the multikey of a new authorized key and goes into
+    /// `parameters.updateKeys`. `None` keeps the current update key and leaves
+    /// `parameters` empty, since update entries carry only changed parameters.
     ///
-    /// `parameters.updateKeys` carries the multikey of the *new*
-    /// Authorized public key (the announcement that this is now the
-    /// signing key). The embedded DID document carries verification
-    /// methods for the new Authentication and Assertion keys. The
-    /// DID id stays the same across rotations.
+    /// The entry is signed with the update key active *before* it, so a new
+    /// update key only signs the next entry.
     pub fn new_rotation(
         format: &LogEntryFormat,
         prev_version_id: &str,
-        did: &str,
-        new_authorized_multikey: &str,
-        new_authentication: &P256PublicKey,
-        new_assertion: &P256PublicKey,
+        new_did_doc: DIDDoc,
+        new_update_key: Option<&str>,
+        new_version_time: &str,
+    ) -> Self {
+        let update_keys = new_update_key.map(|key| vec![key.to_string()]);
+        let parameters = match format {
+            LogEntryFormat::TDW03 => {
+                LogParameters::new_tdw(None, None, update_keys, None, None, None, None, None, None)
+            }
+            LogEntryFormat::WebVH10 => LogParameters::new_webvh(
+                None,
+                None,
+                update_keys,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+        };
+        Self::new_update(
+            format,
+            prev_version_id,
+            new_version_time,
+            parameters,
+            Value::from(new_did_doc),
+        )
+    }
+
+    /// Constructs a deactivation DID-log entry with `version_id` set to the
+    /// predecessor's value, to be finished with
+    /// [`entry_edits::finish_update_entry`].
+    ///
+    /// `parameters` is `{"deactivated": true, "updateKeys": []}`, so no
+    /// further entry can be signed. `previous_did_doc` is the DID document of
+    /// the latest entry, carried forward unchanged as JSON so that fields this
+    /// crate does not model survive.
+    pub fn new_deactivation(
+        format: &LogEntryFormat,
+        prev_version_id: &str,
+        previous_did_doc: Value,
         new_version_time: &str,
     ) -> Self {
         let parameters = match format {
             LogEntryFormat::TDW03 => LogParameters::new_tdw(
                 None,
                 None,
-                Some(vec![new_authorized_multikey.into()]),
+                Some(vec![]),
                 None,
                 None,
                 None,
-                None,
+                Some(true),
                 None,
                 None,
             ),
             LogEntryFormat::WebVH10 => LogParameters::new_webvh(
                 None,
                 None,
-                Some(vec![new_authorized_multikey.into()]),
+                Some(vec![]),
                 None,
                 None,
                 None,
-                None,
+                Some(true),
                 None,
                 None,
                 None,
             ),
         };
+        Self::new_update(
+            format,
+            prev_version_id,
+            new_version_time,
+            parameters,
+            previous_did_doc,
+        )
+    }
 
-        let new_doc = match format {
-            LogEntryFormat::TDW03 => DIDDoc::new_genesis(did, new_authentication, new_assertion),
-            LogEntryFormat::WebVH10 => {
-                DIDDoc::new_webvh_genesis(did, new_authentication, new_assertion)
-            }
-        };
-        let state = DIDDocState::Value(Value::from(new_doc));
-
-        match format {
-            LogEntryFormat::TDW03 => Self::new_tdw(
-                prev_version_id.into(),
-                new_version_time.into(),
-                parameters,
-                state,
-                vec![],
-            ),
-            LogEntryFormat::WebVH10 => Self::new_webvh(
-                prev_version_id.into(),
-                new_version_time.into(),
-                parameters,
-                state,
-                vec![],
-            ),
+    fn new_update(
+        format: &LogEntryFormat,
+        prev_version_id: &str,
+        new_version_time: &str,
+        parameters: LogParameters,
+        did_doc: Value,
+    ) -> Self {
+        Self {
+            format: format.clone(),
+            version_id: prev_version_id.to_string(),
+            version_time: new_version_time.to_string(),
+            parameters,
+            did_doc_state: DIDDocState::Value(did_doc),
+            data_integrity_proofs: vec![],
         }
     }
 
@@ -917,17 +888,12 @@ mod tests {
         DIDDoc::new_genesis("did:tdw:example.com:abc", &fixture_p256(), &fixture_p256())
     }
 
-    #[test]
-    fn new_deactivation_tdw_carries_prev_version_id() {
-        let entry = DIDLogEntry::new_deactivation(
-            &LogEntryFormat::TDW03,
-            "1-QmPrevHash",
-            &fixture_did_doc(),
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
-        assert_eq!(value[0], "1-QmPrevHash");
-        assert_eq!(value[1], "2026-05-04T09:00:00Z");
+    fn fixture_webvh_did_doc() -> DIDDoc {
+        DIDDoc::new_webvh_genesis(
+            "did:webvh:abc:example.com",
+            &fixture_p256(),
+            &fixture_p256(),
+        )
     }
 
     #[test]
@@ -935,151 +901,92 @@ mod tests {
         let entry = DIDLogEntry::new_deactivation(
             &LogEntryFormat::TDW03,
             "1-QmPrevHash",
-            &fixture_did_doc(),
+            Value::from(fixture_did_doc()),
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
-        let params = value[2].as_object().expect("parameters must be an object");
-        assert_eq!(params["deactivated"], json!(true));
-        assert_eq!(params["updateKeys"], json!([]));
-        // No genesis-only fields leak in: method, scid, portable, etc.
-        assert!(!params.contains_key("method"));
-        assert!(!params.contains_key("scid"));
-        assert!(!params.contains_key("portable"));
-    }
-
-    #[test]
-    fn new_deactivation_tdw_carries_prev_did_doc_unchanged() {
-        let prev = fixture_did_doc();
-        let entry = DIDLogEntry::new_deactivation(
-            &LogEntryFormat::TDW03,
-            "1-QmPrevHash",
-            &prev,
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
-        assert_eq!(value[3]["value"], Value::from(prev));
-    }
-
-    #[test]
-    fn new_deactivation_tdw_has_no_proofs() {
-        let entry = DIDLogEntry::new_deactivation(
-            &LogEntryFormat::TDW03,
-            "1-QmPrevHash",
-            &fixture_did_doc(),
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
+        assert_eq!(value[0], "1-QmPrevHash");
+        assert_eq!(value[1], "2026-05-04T09:00:00Z");
+        assert_eq!(value[2], json!({ "deactivated": true, "updateKeys": [] }));
+        assert_eq!(value[3]["value"], Value::from(fixture_did_doc()));
         assert_eq!(value[4], json!([]));
     }
 
     #[test]
-    fn new_deactivation_webvh_carries_prev_version_id() {
+    fn new_deactivation_webvh_carries_the_previous_document_unchanged() {
+        let mut previous = Value::from(fixture_webvh_did_doc());
+        previous["unmodelled"] = json!("kept");
         let entry = DIDLogEntry::new_deactivation(
             &LogEntryFormat::WebVH10,
             "1-QmPrevHash",
-            &fixture_did_doc(),
+            previous.clone(),
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
         assert_eq!(value["versionId"], "1-QmPrevHash");
-        assert_eq!(value["versionTime"], "2026-05-04T09:00:00Z");
-        let params = value["parameters"]
-            .as_object()
-            .expect("parameters must be an object");
-        assert_eq!(params["deactivated"], json!(true));
-        assert_eq!(params["updateKeys"], json!([]));
-        assert!(!params.contains_key("method"));
+        assert_eq!(
+            value["parameters"],
+            json!({ "deactivated": true, "updateKeys": [] })
+        );
+        assert_eq!(value["state"], previous);
         assert_eq!(value["proof"], json!([]));
     }
 
     #[test]
-    fn new_rotation_tdw_carries_prev_version_id() {
+    fn new_rotation_tdw_with_new_update_key() {
         let entry = DIDLogEntry::new_rotation(
             &LogEntryFormat::TDW03,
             "2-QmPrevHash",
-            "did:tdw:example.com:abc",
-            "z6Mk-new-authorized",
-            &fixture_p256(),
-            &fixture_p256(),
+            fixture_did_doc(),
+            Some("z6Mk-new-authorized"),
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
         assert_eq!(value[0], "2-QmPrevHash");
         assert_eq!(value[1], "2026-05-04T09:00:00Z");
-    }
-
-    #[test]
-    fn new_rotation_tdw_parameters_hold_only_new_update_keys() {
-        let entry = DIDLogEntry::new_rotation(
-            &LogEntryFormat::TDW03,
-            "2-QmPrevHash",
-            "did:tdw:example.com:abc",
-            "z6Mk-new-authorized",
-            &fixture_p256(),
-            &fixture_p256(),
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
-        let params = value[2].as_object().expect("parameters must be an object");
-        assert_eq!(params["updateKeys"], json!(["z6Mk-new-authorized"]));
-        // No genesis-only or deactivation-only fields leak in.
-        assert!(!params.contains_key("method"));
-        assert!(!params.contains_key("scid"));
-        assert!(!params.contains_key("portable"));
-        assert!(!params.contains_key("deactivated"));
-    }
-
-    #[test]
-    fn new_rotation_tdw_did_doc_carries_supplied_did_id() {
-        let entry = DIDLogEntry::new_rotation(
-            &LogEntryFormat::TDW03,
-            "2-QmPrevHash",
-            "did:tdw:example.com:abc",
-            "z6Mk-new-authorized",
-            &fixture_p256(),
-            &fixture_p256(),
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
+        assert_eq!(value[2], json!({ "updateKeys": ["z6Mk-new-authorized"] }));
         assert_eq!(value[3]["value"]["id"], "did:tdw:example.com:abc");
-    }
-
-    #[test]
-    fn new_rotation_tdw_has_no_proofs() {
-        let entry = DIDLogEntry::new_rotation(
-            &LogEntryFormat::TDW03,
-            "2-QmPrevHash",
-            "did:tdw:example.com:abc",
-            "z6Mk-new-authorized",
-            &fixture_p256(),
-            &fixture_p256(),
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
         assert_eq!(value[4], json!([]));
     }
 
     #[test]
-    fn new_rotation_webvh_carries_prev_version_id() {
+    fn new_rotation_without_new_update_key_has_empty_parameters() {
+        for (format, did_doc) in [
+            (LogEntryFormat::TDW03, fixture_did_doc()),
+            (LogEntryFormat::WebVH10, fixture_webvh_did_doc()),
+        ] {
+            let entry = DIDLogEntry::new_rotation(
+                &format,
+                "2-QmPrevHash",
+                did_doc,
+                None,
+                "2026-05-04T09:00:00Z",
+            );
+            let value = Value::from(entry);
+            let parameters = match format {
+                LogEntryFormat::TDW03 => &value[2],
+                LogEntryFormat::WebVH10 => &value["parameters"],
+            };
+            assert_eq!(parameters, &json!({}));
+        }
+    }
+
+    #[test]
+    fn new_rotation_webvh_puts_the_document_directly_into_state() {
         let entry = DIDLogEntry::new_rotation(
             &LogEntryFormat::WebVH10,
             "2-QmPrevHash",
-            "did:webvh:example.com:abc",
-            "z6Mk-new-authorized",
-            &fixture_p256(),
-            &fixture_p256(),
+            fixture_webvh_did_doc(),
+            Some("z6Mk-new-authorized"),
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
         assert_eq!(value["versionId"], "2-QmPrevHash");
-        assert_eq!(value["versionTime"], "2026-05-04T09:00:00Z");
-        let params = value["parameters"]
-            .as_object()
-            .expect("parameters must be an object");
-        assert_eq!(params["updateKeys"], json!(["z6Mk-new-authorized"]));
-        assert!(!params.contains_key("method"));
-        assert!(!params.contains_key("deactivated"));
+        assert_eq!(
+            value["parameters"],
+            json!({ "updateKeys": ["z6Mk-new-authorized"] })
+        );
+        assert_eq!(value["state"], Value::from(fixture_webvh_did_doc()));
         assert_eq!(value["proof"], json!([]));
     }
 

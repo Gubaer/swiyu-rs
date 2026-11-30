@@ -11,8 +11,8 @@ pub type DIDDocResult<T> = Result<T, DIDDocError>;
 /// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
 pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
 
-const WEBVH_AUTHENTICATION_KEY_ID: &str = "auth-key-01";
-const WEBVH_ASSERTION_KEY_ID: &str = "assert-key-01";
+const WEBVH_GENESIS_AUTHENTICATION_KEY_ID: &str = "auth-key-01";
+const WEBVH_GENESIS_ASSERTION_KEY_ID: &str = "assert-key-01";
 
 #[derive(Debug, PartialEq)]
 pub enum DIDDocError {
@@ -211,27 +211,48 @@ impl DIDDoc {
     }
 
     /// Constructs the genesis DID document of a `did:webvh` DID in the
-    /// Swiss profile, exactly as DID Toolbox 2.3.0 produces it: no
-    /// `@context`, `profile_version` set to [`SWISS_PROFILE_ANCHOR`], and
-    /// the verification methods `#auth-key-01` and `#assert-key-01`.
-    ///
-    /// As with [`Self::new_genesis`], the authorized (update) key is not
-    /// part of the document.
+    /// Swiss profile, exactly as DID Toolbox 2.3.0 produces it: the document
+    /// of [`Self::new_webvh`] with the verification methods `#auth-key-01`
+    /// and `#assert-key-01`.
     pub fn new_webvh_genesis(
         did: &str,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
     ) -> Self {
-        let auth_vm_id = format!("{did}#{WEBVH_AUTHENTICATION_KEY_ID}");
-        let assert_vm_id = format!("{did}#{WEBVH_ASSERTION_KEY_ID}");
+        Self::new_webvh(
+            did,
+            authentication,
+            assertion,
+            WEBVH_GENESIS_AUTHENTICATION_KEY_ID,
+            WEBVH_GENESIS_ASSERTION_KEY_ID,
+        )
+    }
+
+    /// Constructs a `did:webvh` DID document in the Swiss profile: no
+    /// `@context`, `profile_version` set to [`SWISS_PROFILE_ANCHOR`], and two
+    /// `JsonWebKey2020` P-256 verification methods named by the given key ids
+    /// (used as both the fragment of the verification method id and the JWK
+    /// `kid`), referenced from `authentication` and `assertionMethod`.
+    ///
+    /// The authorized (update) key is not part of the document; it lives in
+    /// `parameters.updateKeys` of the DID log entry.
+    pub fn new_webvh(
+        did: &str,
+        authentication: &P256PublicKey,
+        assertion: &P256PublicKey,
+        authentication_key_id: &str,
+        assertion_key_id: &str,
+    ) -> Self {
+        let auth_vm_id = format!("{did}#{authentication_key_id}");
+        let assert_vm_id = format!("{did}#{assertion_key_id}");
 
         let auth_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
             ECKey::from_p256_coordinates(&authentication.x, &authentication.y)
-                .with_kid(WEBVH_AUTHENTICATION_KEY_ID.into()),
+                .with_kid(authentication_key_id.into()),
         )));
         let assert_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
             ECKey::from_p256_coordinates(&assertion.x, &assertion.y)
-                .with_kid(WEBVH_ASSERTION_KEY_ID.into()),
+                .with_kid(assertion_key_id.into()),
         )));
 
         let mut doc = DIDDoc::new(did.to_string())

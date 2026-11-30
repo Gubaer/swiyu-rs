@@ -1,14 +1,13 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use serde_json::{Value, json};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::DIDDoc;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::didlog::scid::derive_entry_hash;
-use swiyu_core::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
+use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
+use swiyu_core::didlog::entry_edits::finish_update_entry;
+use swiyu_core::didlog::{DIDDocState, DIDLogEntry, LogEntryFormat};
 
 use crate::cmd::didlog::{LoadedLog, LogError, current_did, load_log};
 use crate::crypto::{
@@ -51,8 +50,8 @@ pub enum RotateError {
     EmptyLog,
     #[error("could not extract a DID from the log (no entry has a Value state)")]
     DidNotInLog,
-    #[error("DID log uses an unsupported format for update (only did:tdw 0.3 is supported)")]
-    UnsupportedFormat,
+    #[error("cannot determine the key ids of the previous DID document: {0}")]
+    PreviousKeyIds(String),
     #[error("invalid DID '{0}': {1}")]
     Did(String, DIDError),
     #[error("no key store entry for DID '{0}' — cannot sign update")]
@@ -111,9 +110,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
         return Err(RotateError::EmptyLog);
     }
     let last = loaded.log.entries().last().unwrap();
-    if !matches!(last.format(), swiyu_core::didlog::LogEntryFormat::TDW03) {
-        return Err(RotateError::UnsupportedFormat);
-    }
+    let format = last.format().clone();
     let prev_version_id = last.version_id().to_string();
     let prev_version_time = last.version_time().to_string();
 
@@ -141,57 +138,40 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let authorized_rotated = prev_authorized_multikey != new_authorized_multikey;
     debug!("authorized rotated: {}", authorized_rotated);
 
-    // --- new DID document ---
-    let new_doc = DIDDoc::new_genesis(
-        &did_str,
-        &staged.authentication_key_coords(),
-        &staged.assertion_key_coords(),
-    );
-
-    // --- parameters: only changed fields ---
-    let mut params = serde_json::Map::new();
-    if authorized_rotated {
-        params.insert("updateKeys".into(), json!([new_authorized_multikey]));
-    }
-    let parameters = Value::Object(params);
-
     // --- versionTime: max(now − 5s, prev + 1s), ISO-8601 UTC ---
     let new_version_time = compute_version_time(&prev_version_time);
     debug!("new versionTime: {}", new_version_time);
 
-    // --- build the 4-element entry for hashing (proof slot excluded) ---
-    let mut entry_value = json!([
-        prev_version_id,
-        new_version_time.clone(),
-        parameters,
-        json!({ "value": Value::from(new_doc) }),
-    ]);
-
-    let entry_hash = derive_entry_hash(&entry_value);
-    let next_seq = loaded.log.entries().len() as u32 + 1;
-    let new_version_id = format!("{next_seq}-{entry_hash}");
-    debug!("derived entryHash: {}", entry_hash);
-    debug!("new versionId: {}", new_version_id);
-    entry_value[0] = json!(new_version_id);
-
-    // --- proof: signed by previous authorized key, hashes only the DID document ---
-    let proof_config = ProofConfig {
-        cryptosuite: Cryptosuite::EddsaJcs2022,
-        verification_method: format!(
-            "did:key:{prev_authorized_multikey}#{prev_authorized_multikey}"
-        ),
-        proof_purpose: ProofPurpose::Authentication,
-        challenge: Some(new_version_id.clone()),
-        created: new_version_time.clone(),
+    // --- new DID document: the full document, with the key ids per method ---
+    let authentication = staged.authentication_key_coords();
+    let assertion = staged.assertion_key_coords();
+    let new_did_doc = match format {
+        LogEntryFormat::TDW03 => DIDDoc::new_genesis(&did_str, &authentication, &assertion),
+        LogEntryFormat::WebVH10 => {
+            let key_ids = webvh_key_ids(last.did_doc_state(), &plan)?;
+            DIDDoc::new_webvh(
+                &did_str,
+                &authentication,
+                &assertion,
+                &key_ids.authentication,
+                &key_ids.assertion,
+            )
+        }
     };
-    let proof = Value::from(DataIntegrityProof::sign(
-        &prev_authorized,
-        &entry_value[3]["value"],
-        proof_config,
-    ));
-    if let Value::Array(arr) = &mut entry_value {
-        arr.push(json!([proof]));
-    }
+
+    // --- entry: signed by the previous authorized key ---
+    let new_update_key = authorized_rotated.then_some(new_authorized_multikey.as_str());
+    let rotation_entry = DIDLogEntry::new_rotation(
+        &format,
+        &prev_version_id,
+        new_did_doc,
+        new_update_key,
+        &new_version_time,
+    );
+    let next_seq = loaded.log.entries().len() as u32 + 1;
+    let (entry_value, new_version_id) =
+        finish_update_entry(rotation_entry, next_seq, &prev_authorized);
+    debug!("new versionId: {}", new_version_id);
 
     // --- write log (atomic-rename, --out, or skip for --did without --out) ---
     let new_line = serde_json::to_string(&entry_value)?;
@@ -259,6 +239,72 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     }
 
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// did:webvh key ids
+
+/// Key ids (verification method fragments and JWK `kid`s) of a did:webvh
+/// rotation entry.
+#[derive(Debug, PartialEq)]
+struct WebvhKeyIds {
+    authentication: String,
+    assertion: String,
+}
+
+/// A rotated role gets its previous key id with the number counted up
+/// (`assert-key-01` → `assert-key-02`), so a `kid` never names two different
+/// keys over the DID's history; a role that is kept keeps its id.
+fn webvh_key_ids(previous_state: &DIDDocState, plan: &Plan) -> Result<WebvhKeyIds, RotateError> {
+    let DIDDocState::Value(previous_document) = previous_state else {
+        return Err(RotateError::PreviousKeyIds(
+            "the latest entry's state is a patch".into(),
+        ));
+    };
+    let previous_document = DIDDoc::try_from(previous_document)
+        .map_err(|error| RotateError::PreviousKeyIds(error.to_string()))?;
+    let previous_authentication = first_key_id(previous_document.authentication())
+        .ok_or_else(|| RotateError::PreviousKeyIds("no authentication key".into()))?;
+    let previous_assertion = first_key_id(previous_document.assertion_method())
+        .ok_or_else(|| RotateError::PreviousKeyIds("no assertionMethod key".into()))?;
+
+    let authentication = match plan.authentication {
+        Action::Keep => previous_authentication,
+        Action::Generate | Action::Import(_) => next_key_id(&previous_authentication),
+    };
+    let assertion = match plan.assertion {
+        Action::Keep => previous_assertion,
+        Action::Generate | Action::Import(_) => next_key_id(&previous_assertion),
+    };
+    Ok(WebvhKeyIds {
+        authentication,
+        assertion,
+    })
+}
+
+/// The fragment (after `#`) of the first verification method in `methods`.
+fn first_key_id(methods: &[VerificationMethodOrRef]) -> Option<String> {
+    let id = match methods.first()? {
+        VerificationMethodOrRef::Reference(id) => id.as_str(),
+        VerificationMethodOrRef::Embedded(method) => method.id(),
+    };
+    let (_, fragment) = id.split_once('#')?;
+    Some(fragment.to_string())
+}
+
+/// Counts up the number at the end of a key id, keeping its zero padding:
+/// `assert-key-01` → `assert-key-02`, `key-9` → `key-10`. An id without a
+/// trailing number gets `-02`, since it was the first key of its role.
+fn next_key_id(key_id: &str) -> String {
+    if let Some((stem, number)) = key_id.rsplit_once('-')
+        && !number.is_empty()
+        && number.chars().all(|character| character.is_ascii_digit())
+        && let Ok(value) = number.parse::<u64>()
+    {
+        let width = number.len();
+        return format!("{stem}-{:0width$}", value + 1);
+    }
+    format!("{key_id}-02")
 }
 
 /// Extracts the trailing path segment of a DID (the SWIYU registry's `<uuid>`).
@@ -424,6 +470,7 @@ pub(super) fn build_updated_log(loaded: &LoadedLog, new_line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
         RotateArgs {
@@ -495,5 +542,113 @@ mod tests {
         let new_dt = chrono::DateTime::parse_from_rfc3339(&new).unwrap();
         let prev_dt = chrono::DateTime::parse_from_rfc3339(prev).unwrap();
         assert!(new_dt > prev_dt);
+    }
+
+    #[test]
+    fn next_key_id_counts_up_and_keeps_padding() {
+        assert_eq!(next_key_id("assert-key-01"), "assert-key-02");
+        assert_eq!(next_key_id("auth-key-09"), "auth-key-10");
+        assert_eq!(next_key_id("key-9"), "key-10");
+        assert_eq!(next_key_id("assert-key-099"), "assert-key-100");
+    }
+
+    #[test]
+    fn next_key_id_appends_a_number_when_there_is_none() {
+        assert_eq!(next_key_id("my-assert-key"), "my-assert-key-02");
+        assert_eq!(next_key_id("signing"), "signing-02");
+    }
+
+    fn create_webvh_did(store: &KeyStore, log_path: &std::path::Path) {
+        crate::cmd::did::cmd_create(
+            store,
+            crate::cmd::did::CreateArgs {
+                url: Some(
+                    "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
+                        .into(),
+                ),
+                swiyu: false,
+                partner_id: None,
+                registry_url: None,
+                entry_id: None,
+                allocate: false,
+                no_publish: false,
+                format: swiyu_core::didlog::LogEntryFormat::WebVH10,
+                out: log_path.to_path_buf(),
+                authorized_key: None,
+                authentication_key: None,
+                assertion_key: None,
+            },
+        )
+        .unwrap();
+    }
+
+    fn rotate_local(store: &KeyStore, log_path: &std::path::Path, roles: Vec<RotateRole>) {
+        let mut args = args_with_rotate(roles);
+        args.input = Some(log_path.to_path_buf());
+        cmd_rotate(store, args).unwrap();
+    }
+
+    fn entry_lines(log_path: &std::path::Path) -> (String, Vec<Value>) {
+        let text = std::fs::read_to_string(log_path).unwrap();
+        let entries = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (text, entries)
+    }
+
+    fn key_ids(entry: &Value) -> (String, String) {
+        let fragment = |field: &str| {
+            let id = entry["state"][field][0].as_str().unwrap();
+            id.split_once('#').unwrap().1.to_string()
+        };
+        (fragment("authentication"), fragment("assertionMethod"))
+    }
+
+    #[test]
+    fn webvh_rotation_counts_up_rotated_key_ids_and_verifies() {
+        use swiyu_core::didlog::DIDLog;
+        use swiyu_core::didlog::verify::verify_log;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_webvh_did(&store, &log_path);
+
+        rotate_local(&store, &log_path, vec![RotateRole::Assertion]);
+        rotate_local(&store, &log_path, vec![RotateRole::All]);
+
+        let (text, entries) = entry_lines(&log_path);
+        assert_eq!(entries.len(), 3);
+
+        let second = &entries[1];
+        assert!(second["versionId"].as_str().unwrap().starts_with("2-"));
+        assert_eq!(second["parameters"], json!({}));
+        assert_eq!(
+            key_ids(second),
+            ("auth-key-01".to_string(), "assert-key-02".to_string())
+        );
+        assert!(second["state"].get("value").is_none());
+        assert_eq!(
+            second["state"]["profile_version"],
+            "swiss-profile-anchor:1.0.0"
+        );
+        assert!(second["proof"][0].get("challenge").is_none());
+        assert_eq!(second["proof"][0]["proofPurpose"], "assertionMethod");
+
+        let third = &entries[2];
+        assert_eq!(
+            key_ids(third),
+            ("auth-key-02".to_string(), "assert-key-03".to_string())
+        );
+        let announced = third["parameters"]["updateKeys"].as_array().unwrap();
+        assert_eq!(announced.len(), 1);
+        assert_ne!(announced[0], entries[0]["parameters"]["updateKeys"][0]);
+
+        // The verifier checks that each update is signed by the update key
+        // active before it, so this also covers rotating the authorized key.
+        let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
+        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        verify_log(&log, &did).expect("rotated webvh log verifies");
     }
 }
