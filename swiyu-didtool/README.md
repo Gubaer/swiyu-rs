@@ -123,7 +123,9 @@ a local `.env`). See [`.env.example`](./.env.example) for a template `.env` file
 Create a DID, rotate a key, deactivate:
 
 ```sh
-# Allocate a DID space, sign the genesis log entry, publish to the registry.
+# Use the oldest NOT_INITIALIZED identifier entry (DID space), sign the genesis log entry,
+# publish to the registry.
+# Add --allocate to create a new identifier entry instead (counts against the DID quota).
 didtool did create
 
 # Append a new entry that rotates the authentication key; publish.

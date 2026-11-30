@@ -221,64 +221,77 @@ default) the SWIYU identifier registry.
 
 | Subcommand | Purpose |
 |---|---|
-| `create` | Allocate a new DID and publish its initial log entry. |
+| `create` | Create a new DID in an identifier entry and publish its initial log entry. |
 | `rotate` | Append an entry rotating one or more keys. |
 | `deactivate` | Append a final entry marking the DID terminated. |
 
 ### `didtool did create`
 
 ```
-didtool did create [--partner-id <id>] [--registry-url <url>] [--no-publish] [options]
+didtool did create [--partner-id <id>] [--registry-url <url>] [--entry-id <id> | --allocate] [--no-publish] [options]
 ```
 
 Creates a new DID via the SWIYU identifier registry, generates (or imports) key pairs, writes
 the initial DID log, stores the keys in the key store, and (unless `--no-publish`) publishes
 the DID log to the registry.
 
-Calls the SWIYU identifier registry API to allocate a new DID space, then uses the
-`identifierRegistryUrl` from the response as the DID URL. After the local DID log entry is
-constructed and signed, it is uploaded back to the registry via a PUT request, completing the
-registration in a single command. Use `--no-publish` to skip the PUT (e.g. for dry-run
-testing) — the POST that allocates the DID space still runs, since the URL must exist before
-the SCID and proof can be computed. Authenticates with the identifier registry credentials
-described in [SWIYU API credentials](#swiyu-api-credentials).
+The DID is published into an identifier entry (the cookbook and portal call it a DID space) of the business partner. The registry creates one identifier entry automatically when the business partner registers, and every additional entry counts against the partner's DID quota (100 in the Sandbox, charged per DID). `did create` therefore uses an existing entry by default:
+
+- Without flags, it lists the partner's identifier entries and uses the oldest one with status `NOT_INITIALIZED`, i.e. one that holds no DID yet. If there is none, it fails and suggests `--allocate`.
+- `--entry-id <id>` uses that entry instead. It must exist and have status `NOT_INITIALIZED`.
+- `--allocate` creates a new identifier entry with a POST, as earlier versions of didtool always did. This path has not been tested against the Sandbox since the registry started creating entries on registration.
+
+The entry's `identifierRegistryUrl` becomes the DID URL. After the local DID log entry is constructed and signed, it is uploaded to the entry with a PUT, completing the registration in a single command. Use `--no-publish` to skip the PUT (e.g. for dry-run testing). The entry still has to be chosen, since the URL must be known before the SCID and proof can be computed, but without `--allocate` a dry run creates nothing at the registry. Authenticates with the identifier registry credentials described in [SWIYU API credentials](#swiyu-api-credentials).
 
 | Flag | Env var | Description |
 |---|---|---|
 | `--partner-id <id>` | `SWIYU_PARTNER_ID` | Business partner ID |
 | `--registry-url <url>` | `SWIYU_IDENTIFIER_REGISTRY_URL` | Base URL of the identifier registry API |
+| `--entry-id <id>` | — | Identifier entry to use; must have status `NOT_INITIALIZED`. Conflicts with `--allocate`. |
+| `--allocate` | — | Create a new identifier entry (counts against the DID quota) instead of using an existing one |
 | _(no flag)_ | see [SWIYU API credentials](#swiyu-api-credentials) | `SWIYU_TOKEN_URL` and the identifier registry credentials; env vars only |
 
 The API calls made are:
 
 ```
-1. POST <registry-url>/api/v1/identifier/business-entities/<partner-id>/identifier-entries
-   Authorization: Bearer <access-token>
+1a. Default and --entry-id:
+    GET <registry-url>/api/v1/identifier/business-entities/<partner-id>/identifier/?page=<n>
+    Authorization: Bearer <access-token>
 
-   Allocates a DID space. The response body contains `identifierRegistryUrl`
-   of the form `https://identifier-reg.<env>.swiyu.admin.ch/api/v1/did/<id>`
-   (the public path from which the DID log will be served, with `/did.jsonl`
-   appended at resolution time). The `<id>` is a UUID that also appears as
-   the last path segment of the resulting DID; it is used to address the
-   entry in the next call.
+    Lists the identifier entries, 20 per page, in an envelope of `content`
+    (the entries) and `page` (`number`, `totalPages`, ...). Each entry has
+    `id`, `status` (`NOT_INITIALIZED` or `INITIALIZED`), `did` (null until a
+    log is uploaded), `identifierRegistryUrl` and `createdAt`. didtool reads
+    every page, then picks the entry as described above.
+
+1b. --allocate:
+    POST <registry-url>/api/v1/identifier/business-entities/<partner-id>/identifier-entries
+    Authorization: Bearer <access-token>
+
+    Creates a new identifier entry. The response body contains
+    `identifierRegistryUrl`; its last path segment is the entry's `<id>`.
+
+    In both cases `identifierRegistryUrl` has the form
+    `https://identifier-reg.<env>.swiyu.admin.ch/api/v1/did/<id>` (the public
+    path from which the DID log will be served, with `/did.jsonl` appended at
+    resolution time). The `<id>` is a UUID that also appears as the last path
+    segment of the resulting DID; it addresses the entry in the next call.
 
 2. PUT <registry-url>/api/v1/identifier/business-entities/<partner-id>/identifier-entries/<id>
    Authorization: Bearer <access-token>
    Content-Type: application/jsonl+json
    Body: <the DID log entry, one line of JSON, no trailing newline>
 
-   Uploads the signed DID log entry. After this returns 2xx, the DID is
+   Uploads the signed DID log entry. The registry answers 200 with an empty
+   body; the entry's status becomes `INITIALIZED`. After this the DID is
    resolvable via the `identifierRegistryUrl` from step 1.
 ```
 
 #### Failure semantics
 
-If the registry POST succeeds but the PUT fails, the registry has an allocated-but-empty entry
-and the local files (`did.jsonl` + keystore entry) are written but not published. The CLI keeps
-the local files (so the keys aren't lost), reports the error, and exits non-zero. **Re-running
-`didtool did create` will allocate a fresh identifier and orphan the previous one** — instead,
-retry the upload manually with the local `did.jsonl` (e.g. via `curl`). A `didtool publish`
-subcommand to automate retry is not currently provided.
+If the PUT fails, the identifier entry stays `NOT_INITIALIZED` and the local files (`did.jsonl` + keystore entry) are written but not published. The CLI keeps the local files (so the keys aren't lost), reports the error, and exits non-zero. Either retry the upload manually with the local `did.jsonl` (e.g. via `curl`), or re-run `didtool did create`: without `--allocate` it picks the same entry again and creates a new DID with new keys in it, leaving the earlier local files unused. A `didtool publish` subcommand to automate retry is not currently provided.
+
+With `--allocate`, a failed PUT leaves the newly created entry empty but not lost: a later `did create` without `--allocate` picks it up, since it is `NOT_INITIALIZED`.
 
 #### Common options
 
@@ -289,7 +302,7 @@ subcommand to automate retry is not currently provided.
 | `--authorized-key <pem-file>` | Private EdDSA (Ed25519) key to use for the `authorized` role. Generated if omitted. |
 | `--authentication-key <pem-file>` | Private ECDSA (P-256) key to use for the `authentication` role. Generated if omitted. |
 | `--assertion-key <pem-file>` | Private ECDSA (P-256) key to use for the `assertion` role. Generated if omitted. |
-| `--no-publish` | Skip the PUT upload step. The DID is allocated and signed locally but not published to the registry. |
+| `--no-publish` | Skip the PUT upload step. The identifier entry is chosen (or, with `--allocate`, created) and the DID is signed locally but not published to the registry. |
 
 When a private key file is supplied, the public key is derived from it — no separate public key
 file is needed. Key pairs not supplied by the user are generated fresh.
@@ -318,15 +331,14 @@ The `Published to registry:` line is omitted when `--no-publish` is given.
 
 #### What `did create` does internally
 
-1. POSTs to the SWIYU registry to allocate a DID space; the response yields the
-   `identifierRegistryUrl` that becomes the DID's URL.
+1. Lists the business partner's identifier entries and picks the oldest one with status `NOT_INITIALIZED` (or the one named by `--entry-id`); with `--allocate`, POSTs to create a new one instead. The entry's `identifierRegistryUrl` becomes the DID's URL.
 2. Generates or reads the three private keys; derives the public keys.
 3. Builds the genesis DID document from the public keys and the URL.
 4. Derives the SCID and constructs the full DID.
 5. Writes the initial DID log entry to `--out`.
 6. Commits the keys to the key store.
-7. **Unless `--no-publish`**: PUTs the DID log entry to the registry at the allocated
-   identifier endpoint. On failure, the local files (DID log + keystore entry) are kept; the
+7. **Unless `--no-publish`**: PUTs the DID log entry to the registry at the chosen
+   identifier entry. On failure, the local files (DID log + keystore entry) are kept; the
    error message instructs the user to retry the upload manually.
 8. Prints the DID and a publish confirmation (or omits the publish line under `--no-publish`)
    to stdout.
@@ -1067,6 +1079,9 @@ code. No stack traces or internal details are shown to the user.
 | I/O error writing export file          | 1         | `error: cannot write '<file>': <io error>`                     |
 | Wrong key type for role                | 1         | `error: --<role>-key: expected <expected> key, got <actual>`   |
 | authentication and assertion keys identical | 1    | `error: --authentication-key and --assertion-key must differ`  |
+| No `NOT_INITIALIZED` identifier entry  | 1         | `error: no NOT_INITIALIZED identifier entry: …; pass --allocate to create a new one (it counts against your DID quota)` |
+| `--entry-id` unknown                   | 1         | `error: identifier entry <id> not found for this business partner` |
+| `--entry-id` already holds a DID       | 1         | `error: identifier entry <id> is INITIALIZED (holds <did>), not NOT_INITIALIZED` |
 | No SWIYU credentials configured        | 1         | `error: no SWIYU credentials for the identifier registry: set …` |
 | Credential set incomplete              | 1         | `error: incomplete credential set: <var> is set but <var> is not` |
 | `SWIYU_TOKEN_URL` not set              | 1         | `error: SWIYU_TOKEN_URL is not set`                            |

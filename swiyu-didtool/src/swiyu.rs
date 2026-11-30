@@ -5,7 +5,7 @@
 //! the registry client itself is credential-agnostic and takes the token per call.
 
 use swiyu_registries::common::RegistryError;
-use swiyu_registries::identifier::{Allocation, IdentifierRegistryClient};
+use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
 
 use crate::cmd::block_on;
 use crate::oauth2::{OAuth2Error, RegistryApi, access_token};
@@ -31,8 +31,20 @@ pub fn allocate_did_url(
     })
 }
 
+/// Lists all identifier entries (DID spaces) of `partner_id`.
+pub fn list_identifier_entries(
+    partner_id: &str,
+    registry_url: &str,
+) -> Result<Vec<IdentifierEntry>, SwiyuError> {
+    block_on(async move {
+        let token = access_token(RegistryApi::Identifier).await?;
+        let client = IdentifierRegistryClient::new(registry_url.to_string())?;
+        Ok(client.list_identifier_entries(&token, partner_id).await?)
+    })
+}
+
 /// Uploads `entry_body` (a single line of JSON, no trailing newline) to the
-/// registry, completing the registration started by [`allocate_did_url`].
+/// identifier entry `identifier`, completing the DID's registration.
 pub fn publish_entry(
     registry_url: &str,
     partner_id: &str,

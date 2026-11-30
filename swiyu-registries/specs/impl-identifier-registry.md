@@ -24,6 +24,7 @@ Code added by this slice:
 - `swiyu-registries/src/identifier/mod.rs` — `IdentifierRegistryClient` struct, `new`/`with_http` constructors, accessors. Re-exports the operation modules.
 - `swiyu-registries/src/identifier/allocate.rs` — `allocate_did` operation, request/response types.
 - `swiyu-registries/src/identifier/publish.rs` — `publish_log_entry` operation, request/response types.
+- `swiyu-registries/src/identifier/list.rs` — `list_identifier_entries` operation and the `IdentifierEntry` type; follows the registry's pagination.
 - `swiyu-registries/src/identifier/fetch.rs` — `fetch_log` operation, response type. Out of scope for v1 in `swiyu-issuer`, but added in this crate so verifier-side flows can pick it up without a second pass over the module layout.
 - `swiyu-registries/src/common/error.rs` — already contains `RegistryError`; extended with one variant if a registry-specific failure mode emerges (none required by the v1 endpoints).
 - `swiyu-registries/src/common/auth.rs` — `AccessToken` newtype that wraps the bearer token in `zeroize::Zeroizing` so it does not leak into logs or panics. Constructed from a `String` by the caller and supplied per call to the protected operations (see *Authentication* below).
@@ -42,6 +43,7 @@ impl IdentifierRegistryClient {
     pub fn new(base_url: String) -> Result<Self, RegistryError>;
     pub fn with_http(base_url: String, http: reqwest::Client) -> Self;
 
+    pub async fn list_identifier_entries(&self, token: &AccessToken, partner_id: &str) -> Result<Vec<IdentifierEntry>, RegistryError>;
     pub async fn allocate_did(&self, token: &AccessToken, partner_id: &str) -> Result<Allocation, RegistryError>;
     pub async fn publish_log_entry(&self, token: &AccessToken, partner_id: &str, identifier: &str, entry: &str) -> Result<(), RegistryError>;
     pub async fn fetch_log(&self, identifier: &str) -> Result<String, RegistryError>;
@@ -65,6 +67,25 @@ pub struct Allocation {
 
 `url` is the registry-published URL where the DIDLog will be served (e.g. `https://identifier-reg.swiyu.admin.ch/api/v1/did/<UUID>` or with a `/did.jsonl` suffix). `identifier` is the UUID extracted from that URL — used as the path segment in subsequent `publish_log_entry` and `fetch_log` calls. The extraction logic mirrors `swiyu-didtool/src/swiyu.rs::extract_identifier`: strip a trailing `/did.jsonl` if present, trim trailing `/`, take the last non-empty path segment.
 
+### `IdentifierEntry`
+
+```rust
+pub struct IdentifierEntry {
+    pub id: String,
+    pub status: String,
+    pub did: Option<String>,
+    pub description: Option<String>,
+    pub identifier_registry_url: String,
+    pub created_at: Option<String>,
+}
+
+impl IdentifierEntry {
+    pub fn is_not_initialized(&self) -> bool;
+}
+```
+
+One identifier entry (DID space) of a business partner. The registry creates one entry automatically when the business partner registers; `allocate_did` creates further ones, each counting against the partner's DID quota. `status` is `NOT_INITIALIZED` until a DID log is uploaded and `INITIALIZED` afterwards; it stays a string so an unknown future status does not break listing. `did` is `null` until a log is uploaded. `id` is the path segment for `publish_log_entry`, the same UUID `Allocation::identifier` holds.
+
 ### `AccessToken`
 
 ```rust
@@ -82,6 +103,7 @@ impl AccessToken {
 
 | Operation | Method | Path | Auth | Body | Response |
 | --- | --- | --- | --- | --- | --- |
+| `list_identifier_entries` | `GET` | `/api/v1/identifier/business-entities/{partner_id}/identifier/?page={n}` | Bearer | (none) | `{ "content": [<entry>, ...], "page": { "size", "number", "totalElements", "totalPages" } }` |
 | `allocate_did` | `POST` | `/api/v1/identifier/business-entities/{partner_id}/identifier-entries` | Bearer | (none) | `{ "identifierRegistryUrl": "<url>" }` |
 | `publish_log_entry` | `PUT` | `/api/v1/identifier/business-entities/{partner_id}/identifier-entries/{identifier}` | Bearer | DIDLog entry, one JSON line, no trailing newline, `Content-Type: application/jsonl+json` | (empty body, status 2xx) |
 | `fetch_log` | `GET` | `/api/v1/did/{identifier}/did.jsonl` | (none) | (none) | DIDLog body as `text/plain`/`application/jsonl+json` |
@@ -89,6 +111,8 @@ impl AccessToken {
 `base_url` is concatenated as `{base_url.trim_end_matches('/')}/{path}`. Trailing slashes on the configured base URL are tolerated (matching `swiyu-didtool` behaviour) so operators do not have to remember a normalisation rule.
 
 `fetch_log` uses an unauthenticated public path; it does not send the bearer token. The other two operations always send `Authorization: Bearer <token>`.
+
+`list_identifier_entries` requests page 0 and follows `page.number` until `page.totalPages` is reached, with a cap of 50 pages (the Sandbox serves 20 entries per page and allows 100 DIDs per business partner). The trailing slash in its path is how the registry serves it. Only a single page has been observed in the Sandbox so far, so the `page` query parameter (Spring Data convention, 0-based) is an assumption.
 
 The registry's response for `allocate_did` is parsed by reading the JSON field `identifierRegistryUrl`. If the field is missing or non-string, the call returns `RegistryError::Decode`. Other fields in the response are ignored — they may be added by the registry in the future without breaking this client.
 
@@ -146,4 +170,3 @@ End-to-end validation against the real SWIYU integration registry is performed m
 - **Token refresh.** Static bearer token at construction.
 - **Connection pool sharing across registries** beyond what `with_http` enables. A workspace-level `RegistryClient` factory may emerge once the status and trust registries are implemented.
 - **Streaming `fetch_log`.** The DIDLog body is read into a `String` in full; logs are kilobytes-scale and a streaming API adds complexity without a current consumer.
-- **Pagination / list endpoints.** None of the v1 operations are paginated.

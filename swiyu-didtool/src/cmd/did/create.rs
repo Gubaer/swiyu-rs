@@ -10,6 +10,8 @@ use swiyu_core::didlog::scid::{derive_entry_hash, derive_scid};
 use swiyu_core::didlog::{DIDLogEntry, LogEntryFormat};
 use swiyu_core::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
 
+use swiyu_registries::identifier::{Allocation, IdentifierEntry};
+
 use crate::crypto::{CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair};
 use crate::keystore::{KeyStore, KeyStoreError, StagedKeys};
 
@@ -18,6 +20,10 @@ pub struct CreateArgs {
     pub swiyu: bool,
     pub partner_id: Option<String>,
     pub registry_url: Option<String>,
+    /// Use this identifier entry instead of the oldest `NOT_INITIALIZED` one.
+    pub entry_id: Option<String>,
+    /// Create a new identifier entry instead of using an existing one.
+    pub allocate: bool,
     pub no_publish: bool,
     pub format: LogEntryFormat,
     pub out: PathBuf,
@@ -46,6 +52,24 @@ pub enum CreateError {
     RegistryArgs(#[from] crate::cmd::RegistryArgsError),
     #[error("--no-publish requires SWIYU mode")]
     NoPublishWithoutSwiyu,
+    #[error("--entry-id and --allocate are mutually exclusive")]
+    EntryIdWithAllocate,
+    #[error(
+        "no NOT_INITIALIZED identifier entry: every entry of this business partner already holds a DID; \
+         pass --allocate to create a new one (it counts against your DID quota)"
+    )]
+    NoUninitializedIdentifierEntry,
+    #[error("identifier entry {0} not found for this business partner")]
+    IdentifierEntryNotFound(String),
+    #[error(
+        "identifier entry {id} is {status}{}, not NOT_INITIALIZED",
+        holds_did(did)
+    )]
+    IdentifierEntryInUse {
+        id: String,
+        status: String,
+        did: Option<String>,
+    },
     #[error(
         "DID created and saved locally, but registry upload failed: {source} — retry manually with the file at {path}"
     )]
@@ -66,9 +90,19 @@ pub enum CreateError {
     Swiyu(#[from] crate::swiyu::SwiyuError),
 }
 
+fn holds_did(did: &Option<String>) -> String {
+    match did {
+        Some(did) => format!(" (holds {did})"),
+        None => String::new(),
+    }
+}
+
 pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError> {
     if args.no_publish && !args.swiyu {
         return Err(CreateError::NoPublishWithoutSwiyu);
+    }
+    if args.entry_id.is_some() && args.allocate {
+        return Err(CreateError::EntryIdWithAllocate);
     }
 
     // --- resolve URL (and, in SWIYU mode, the registry-assigned identifier) ---
@@ -81,11 +115,10 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
                 args.registry_url.clone(),
                 "",
             )?;
-            debug!("allocating DID space via SWIYU identifier registry");
-            let allocation = crate::swiyu::allocate_did_url(partner_id, registry_url)?;
+            let allocation = obtain_identifier_entry(&args, partner_id, registry_url)?;
             debug!(
-                "registry returned identifierRegistryUrl: {}",
-                allocation.url
+                "using identifier entry {} at {}",
+                allocation.identifier, allocation.url
             );
             (allocation.url.clone(), Some(allocation))
         }
@@ -220,6 +253,67 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 
 // --- helpers ---
 
+/// Creates a new identifier entry with `--allocate`; otherwise picks an
+/// existing one, because every new entry is charged against the business
+/// partner's DID quota while the registry already creates one on registration.
+fn obtain_identifier_entry(
+    args: &CreateArgs,
+    partner_id: String,
+    registry_url: String,
+) -> Result<Allocation, CreateError> {
+    if args.allocate {
+        debug!("allocating a new identifier entry via the SWIYU identifier registry");
+        return Ok(crate::swiyu::allocate_did_url(partner_id, registry_url)?);
+    }
+    debug!("listing identifier entries via the SWIYU identifier registry");
+    let entries = crate::swiyu::list_identifier_entries(&partner_id, &registry_url)?;
+    choose_identifier_entry(entries, args.entry_id.as_deref())
+}
+
+/// Returns the entry named by `entry_id`, or else the oldest `NOT_INITIALIZED` entry.
+fn choose_identifier_entry(
+    entries: Vec<IdentifierEntry>,
+    entry_id: Option<&str>,
+) -> Result<Allocation, CreateError> {
+    let chosen = match entry_id {
+        Some(entry_id) => {
+            let Some(entry) = entries.into_iter().find(|entry| entry.id == entry_id) else {
+                return Err(CreateError::IdentifierEntryNotFound(entry_id.to_string()));
+            };
+            if !entry.is_not_initialized() {
+                return Err(CreateError::IdentifierEntryInUse {
+                    id: entry.id,
+                    status: entry.status,
+                    did: entry.did,
+                });
+            }
+            entry
+        }
+        None => {
+            let mut not_initialized: Vec<IdentifierEntry> = entries
+                .into_iter()
+                .filter(IdentifierEntry::is_not_initialized)
+                .collect();
+            // ISO-8601 timestamps sort chronologically as strings; entries
+            // without a timestamp go last.
+            not_initialized.sort_by(|left, right| match (&left.created_at, &right.created_at) {
+                (Some(left), Some(right)) => left.cmp(right),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            });
+            match not_initialized.into_iter().next() {
+                Some(entry) => entry,
+                None => return Err(CreateError::NoUninitializedIdentifierEntry),
+            }
+        }
+    };
+    Ok(Allocation {
+        url: chosen.identifier_registry_url,
+        identifier: chosen.id,
+    })
+}
+
 fn url_to_did_components(url: &str) -> Result<(String, Option<String>), CreateError> {
     let rest = url
         .strip_prefix("https://")
@@ -340,4 +434,75 @@ fn now_iso8601() -> String {
     // whose versionTime is not strictly in the past).
     (chrono::Utc::now() - chrono::Duration::seconds(5))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, status: &str, created_at: Option<&str>) -> IdentifierEntry {
+        IdentifierEntry {
+            id: id.to_string(),
+            status: status.to_string(),
+            did: None,
+            description: None,
+            identifier_registry_url: format!("https://identifier-reg.example/api/v1/did/{id}"),
+            created_at: created_at.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn oldest_not_initialized_entry_is_chosen() {
+        let entries = vec![
+            entry("newer", "NOT_INITIALIZED", Some("2026-11-02T10:00:00Z")),
+            entry("used", "INITIALIZED", Some("2026-10-01T10:00:00Z")),
+            entry("older", "NOT_INITIALIZED", Some("2026-11-01T10:00:00Z")),
+            entry("undated", "NOT_INITIALIZED", None),
+        ];
+        let allocation = choose_identifier_entry(entries, None).unwrap();
+        assert_eq!(allocation.identifier, "older");
+        assert_eq!(
+            allocation.url,
+            "https://identifier-reg.example/api/v1/did/older"
+        );
+    }
+
+    #[test]
+    fn no_not_initialized_entry_is_an_error() {
+        let entries = vec![entry("used", "INITIALIZED", None)];
+        assert!(matches!(
+            choose_identifier_entry(entries, None),
+            Err(CreateError::NoUninitializedIdentifierEntry)
+        ));
+    }
+
+    #[test]
+    fn named_not_initialized_entry_is_chosen() {
+        let entries = vec![
+            entry("first", "NOT_INITIALIZED", Some("2026-11-01T10:00:00Z")),
+            entry("second", "NOT_INITIALIZED", Some("2026-11-02T10:00:00Z")),
+        ];
+        let allocation = choose_identifier_entry(entries, Some("second")).unwrap();
+        assert_eq!(allocation.identifier, "second");
+    }
+
+    #[test]
+    fn named_entry_in_use_is_an_error() {
+        let mut used = entry("used", "INITIALIZED", None);
+        used.did = Some("did:webvh:abc".to_string());
+        let error = choose_identifier_entry(vec![used], Some("used")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "identifier entry used is INITIALIZED (holds did:webvh:abc), not NOT_INITIALIZED"
+        );
+    }
+
+    #[test]
+    fn unknown_named_entry_is_an_error() {
+        let entries = vec![entry("first", "NOT_INITIALIZED", None)];
+        assert!(matches!(
+            choose_identifier_entry(entries, Some("missing")),
+            Err(CreateError::IdentifierEntryNotFound(_))
+        ));
+    }
 }

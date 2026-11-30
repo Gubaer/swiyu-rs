@@ -493,6 +493,8 @@ mod tests {
                 swiyu: false,
                 partner_id: None,
                 registry_url: None,
+                entry_id: None,
+                allocate: false,
                 no_publish: false,
                 format: LogEntryFormat::TDW03,
                 out: log_path.clone(),

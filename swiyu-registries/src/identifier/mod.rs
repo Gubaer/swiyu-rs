@@ -2,9 +2,11 @@
 
 mod allocate;
 mod fetch;
+mod list;
 mod publish;
 
 pub use allocate::Allocation;
+pub use list::IdentifierEntry;
 
 use std::time::Duration;
 

@@ -64,6 +64,12 @@ enum DidCommand {
     Create {
         #[command(flatten)]
         registry: SwiyuRegistryArgs,
+        /// ID of the identifier entry (DID space) to use. Default: the oldest entry that holds no DID yet.
+        #[arg(long, conflicts_with = "allocate")]
+        entry_id: Option<String>,
+        /// Create a new identifier entry instead of using an existing one. Each new entry counts against the business partner's DID quota.
+        #[arg(long)]
+        allocate: bool,
         /// DID method to use.
         #[arg(long, default_value = "tdw")]
         format: Format,
@@ -396,6 +402,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         partner_id,
                         registry_url,
                     },
+                entry_id,
+                allocate,
                 format,
                 out,
                 authorized_key,
@@ -408,6 +416,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     swiyu: true,
                     partner_id,
                     registry_url,
+                    entry_id,
+                    allocate,
                     no_publish,
                     format: format.into(),
                     out,
