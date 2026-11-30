@@ -4,15 +4,15 @@ use std::str::FromStr;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use serde_json::Value;
-use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::{DIDDoc, PublicKey};
-use swiyu_core::didlog::{DIDDocState, DIDLog};
+use swiyu_core::didlog::DIDDocState;
 use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::TrustStatement;
 
+use crate::cmd::didlog::fetch_verified_log;
 use crate::cmd::http::{FetchOutcome, fetch_text};
 use crate::cmd::{iso8601, resolve_did};
 use crate::keystore::KeyStore;
@@ -274,20 +274,11 @@ fn load_issuer_doc<'a>(
             iss: iss_did.to_string(),
             reason: e.to_string(),
         })?;
-        let log_url = did.log_url();
-        debug!("fetching issuer DID log: {log_url}");
-        let text = match fetch_text(&log_url)? {
-            FetchOutcome::Ok(t) => t,
-            FetchOutcome::NotFound => {
-                return Err(VerifyError::IssuerResolution {
-                    iss: iss_did.to_string(),
-                    reason: format!("'{log_url}' returned 404"),
-                });
-            }
-        };
-        let log = DIDLog::try_from_jsonl(&text).map_err(|e| VerifyError::IssuerResolution {
+        // The issuer's DID document supplies the key the trust statement is
+        // checked against, so its log must pass hash-chain and proof checks.
+        let log = fetch_verified_log(&did).map_err(|e| VerifyError::IssuerResolution {
             iss: iss_did.to_string(),
-            reason: format!("log parse: {e}"),
+            reason: e.to_string(),
         })?;
         let last = log
             .entries()

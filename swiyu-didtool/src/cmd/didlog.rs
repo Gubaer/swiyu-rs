@@ -132,9 +132,7 @@ pub(crate) fn load_log(
     let (text, source_path, target_did) = match did {
         Some(target) => {
             let resolved = crate::cmd::resolve_did(store, &target)?;
-            let url = resolved.log_url();
-            debug!("resolved DID to log URL: {}", url);
-            (fetch_log(&url)?, None, Some(resolved))
+            (fetch_log_text(&resolved)?, None, Some(resolved))
         }
         None => {
             let path = input.unwrap_or_else(|| PathBuf::from(DEFAULT_INPUT));
@@ -147,14 +145,30 @@ pub(crate) fn load_log(
         }
     };
     let raw_lines = collect_raw_lines(&text);
-    let log = DIDLog::try_from_jsonl(&text)?;
-    debug!("loaded {} log entries", log.entries().len());
-    verify_loaded_log(&log, target_did.as_ref())?;
+    let log = parse_and_verify(&text, target_did.as_ref())?;
     Ok(LoadedLog {
         raw_lines,
         log,
         source_path,
     })
+}
+
+pub(crate) fn fetch_verified_log(did: &DID) -> Result<DIDLog, LogError> {
+    let text = fetch_log_text(did)?;
+    parse_and_verify(&text, Some(did))
+}
+
+fn fetch_log_text(did: &DID) -> Result<String, LogError> {
+    let url = did.log_url();
+    debug!("resolved DID to log URL: {}", url);
+    fetch_log(&url)
+}
+
+fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogError> {
+    let log = DIDLog::try_from_jsonl(text)?;
+    debug!("loaded {} log entries", log.entries().len());
+    verify_loaded_log(&log, target_did)?;
+    Ok(log)
 }
 
 // Verifies the loaded DID log against the chain integrity rules of did:tdw 0.3
@@ -165,8 +179,6 @@ pub(crate) fn load_log(
 // load), the log is verified against the DID it announces in its own genesis
 // state — this catches accidental tampering but does not provide cryptographic
 // provenance against an adversary who can rewrite the local file.
-//
-// did:webvh logs are skipped (verifier not yet implemented).
 fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
     let did_for_verify = match target_did {
         Some(d) => d.clone(),
