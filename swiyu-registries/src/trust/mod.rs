@@ -2,9 +2,7 @@
 
 mod fetch;
 
-use std::time::Duration;
-
-use crate::common::RegistryError;
+use crate::common::{RegistryError, default_http_client};
 
 /// Async HTTP client for the SWIYU Trust Registry.
 pub struct TrustRegistryClient {
@@ -16,16 +14,10 @@ impl TrustRegistryClient {
     /// Builds a client with a hardened default `reqwest::Client`: 30 s request
     /// timeout, 10 s connect timeout, HTTPS-only, identifying user agent.
     pub fn new(base_url: String) -> Result<Self, RegistryError> {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
-            .https_only(true)
-            .user_agent(concat!(
-                "swiyu-trust-registry-client/",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .build()
-            .map_err(RegistryError::Transport)?;
+        let http = default_http_client(concat!(
+            "swiyu-trust-registry-client/",
+            env!("CARGO_PKG_VERSION")
+        ))?;
         Ok(Self::with_http(base_url, http))
     }
 

@@ -8,9 +8,7 @@ mod publish;
 pub use allocate::Allocation;
 pub use list::IdentifierEntry;
 
-use std::time::Duration;
-
-use crate::common::RegistryError;
+use crate::common::{RegistryError, default_http_client};
 
 /// Async HTTP client for the SWIYU Identifier Registry.
 ///
@@ -33,16 +31,10 @@ pub struct IdentifierRegistryClient {
 
 impl IdentifierRegistryClient {
     pub fn new(base_url: String) -> Result<Self, RegistryError> {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
-            .https_only(true)
-            .user_agent(concat!(
-                "swiyu-identifier-registry-client/",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .build()
-            .map_err(RegistryError::Transport)?;
+        let http = default_http_client(concat!(
+            "swiyu-identifier-registry-client/",
+            env!("CARGO_PKG_VERSION")
+        ))?;
         Ok(Self::with_http(base_url, http))
     }
 
