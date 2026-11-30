@@ -514,8 +514,13 @@ impl DIDLogEntry {
     ///
     /// `parameters` is `{"deactivated": true, "updateKeys": []}`, so no
     /// further entry can be signed. `previous_did_doc` is the DID document of
-    /// the latest entry, carried forward unchanged as JSON so that fields this
-    /// crate does not model survive.
+    /// the latest entry:
+    ///
+    /// - `did:tdw` 0.3 carries it forward unchanged, as JSON, so fields this
+    ///   crate does not model survive.
+    /// - `did:webvh` 1.0 reduces it to `id` and, if present,
+    ///   `profile_version`, as the DID Toolbox does: a deactivated DID no
+    ///   longer lists any keys.
     pub fn new_deactivation(
         format: &LogEntryFormat,
         prev_version_id: &str,
@@ -547,12 +552,16 @@ impl DIDLogEntry {
                 None,
             ),
         };
+        let did_doc = match format {
+            LogEntryFormat::TDW03 => previous_did_doc,
+            LogEntryFormat::WebVH10 => deactivated_webvh_did_doc(&previous_did_doc),
+        };
         Self::new_update(
             format,
             prev_version_id,
             new_version_time,
             parameters,
-            previous_did_doc,
+            did_doc,
         )
     }
 
@@ -715,6 +724,16 @@ impl TryFrom<&Value> for DIDLogEntry {
             ))
         }
     }
+}
+
+fn deactivated_webvh_did_doc(previous_did_doc: &Value) -> Value {
+    let mut reduced = Map::new();
+    for field in ["id", "profile_version"] {
+        if let Some(value) = previous_did_doc.get(field) {
+            reduced.insert(field.to_string(), value.clone());
+        }
+    }
+    Value::Object(reduced)
 }
 
 /// The full DID log: a sequential list of log entries stored as JSON Lines (did.jsonl).
@@ -913,13 +932,11 @@ mod tests {
     }
 
     #[test]
-    fn new_deactivation_webvh_carries_the_previous_document_unchanged() {
-        let mut previous = Value::from(fixture_webvh_did_doc());
-        previous["unmodelled"] = json!("kept");
+    fn new_deactivation_webvh_reduces_the_document_to_id_and_profile_version() {
         let entry = DIDLogEntry::new_deactivation(
             &LogEntryFormat::WebVH10,
             "1-QmPrevHash",
-            previous.clone(),
+            Value::from(fixture_webvh_did_doc()),
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
@@ -928,7 +945,13 @@ mod tests {
             value["parameters"],
             json!({ "deactivated": true, "updateKeys": [] })
         );
-        assert_eq!(value["state"], previous);
+        assert_eq!(
+            value["state"],
+            json!({
+                "id": "did:webvh:abc:example.com",
+                "profile_version": "swiss-profile-anchor:1.0.0",
+            })
+        );
         assert_eq!(value["proof"], json!([]));
     }
 

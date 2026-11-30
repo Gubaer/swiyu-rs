@@ -110,7 +110,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     // --- new versionTime ---
     let new_version_time = compute_version_time(&prev_version_time);
 
-    // --- entry: the previous DID document unchanged, signed by the current authorized key ---
+    // --- entry: signed by the current authorized key ---
     let deactivation_entry =
         DIDLogEntry::new_deactivation(&format, &prev_version_id, prev_doc, &new_version_time);
     let next_seq = loaded.log.entries().len() as u32 + 1;
@@ -254,7 +254,16 @@ mod tests {
                 parameters,
                 &json!({ "deactivated": true, "updateKeys": [] })
             );
-            assert_eq!(final_document, genesis_document);
+            match format {
+                LogEntryFormat::TDW03 => assert_eq!(final_document, genesis_document),
+                LogEntryFormat::WebVH10 => assert_eq!(
+                    final_document,
+                    &json!({
+                        "id": genesis_document["id"],
+                        "profile_version": "swiss-profile-anchor:1.0.0",
+                    })
+                ),
+            }
 
             let did = DID::from_str(genesis_document["id"].as_str().unwrap()).unwrap();
             let log = DIDLog::try_from_jsonl(&text).unwrap();

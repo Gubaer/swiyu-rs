@@ -518,7 +518,8 @@ There are no key-rotation flags. Deactivation does not rotate any keys.
    - `versionTime` = `max(now − 5s, previous_versionTime + 1s)`, ISO-8601 UTC.
    - `parameters` contains exactly two fields: `deactivated: true` and `updateKeys: []`. No
      other parameter fields are included.
-   - The DID document is the previous entry's, **unchanged** — same keys, same contexts, same id, copied as JSON. Deactivation is a state change, not a re-key. did:tdw 0.3 carries it in `state.value`, did:webvh 1.0 directly in `state`.
+   - did:tdw 0.3: `state.value` is the previous entry's DID document, **unchanged** — same keys, same contexts, same id, copied as JSON. Deactivation is a state change, not a re-key.
+   - did:webvh 1.0: `state` is reduced to `id` and `profile_version`, as the DID Toolbox does (checked against its `main` branch; the spec allows either form). A deactivated DID then lists no keys.
    - `entryHash` and the final on-disk `versionId` `"<n+1>-<entryHash>"` are computed as for `did rotate`.
    - Signs with the current authorized key, as for `did rotate`: did:tdw 0.3 signs the DID document with the new `versionId` as `challenge`; did:webvh 1.0 signs the whole entry without `proof` and has no challenge.
 5. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
