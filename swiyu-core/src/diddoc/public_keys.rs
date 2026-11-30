@@ -9,6 +9,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use super::{DIDDocError, DIDDocResult};
+use crate::multibase::{decode_base58btc, encode_base58btc};
 
 /// Intended use of a JWK key (RFC 7517 §4.2).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -595,26 +596,15 @@ impl FromStr for PublicKeyMultibase {
     type Err = DIDDocError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut chars = s.chars();
-        match chars.next() {
-            Some('z') => {}
-            Some(c) => {
-                return Err(DIDDocError::InvalidFormat(format!(
-                    "unsupported multibase prefix '{c}'; only 'z' (base58btc) is supported"
-                )));
-            }
-            None => return Err(DIDDocError::InvalidFormat("empty multibase string".into())),
-        }
-        let key = bs58::decode(chars.as_str())
-            .into_vec()
-            .map_err(|e| DIDDocError::InvalidFormat(format!("invalid base58btc encoding: {e}")))?;
+        let key =
+            decode_base58btc(s).map_err(|error| DIDDocError::InvalidFormat(error.to_string()))?;
         Ok(Self { key })
     }
 }
 
 impl fmt::Display for PublicKeyMultibase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "z{}", bs58::encode(&self.key).into_string())
+        f.write_str(&encode_base58btc(&self.key))
     }
 }
 

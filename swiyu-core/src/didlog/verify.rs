@@ -25,6 +25,7 @@ use crate::did::DID;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
 use crate::didlog::{DIDDocState, DIDLog, DIDLogEntry, LogEntryFormat, eddsa_jcs_2022_hash};
+use crate::multibase::decode_base58btc;
 
 #[derive(Debug)]
 pub enum DIDLogVerifyError {
@@ -409,9 +410,9 @@ fn verify_proof(
             entry: i,
             message: "proofValue missing or not a string".into(),
         })?;
-    let pv_bytes = decode_multibase_z(proof_value_str).map_err(|m| MalformedProof {
+    let pv_bytes = decode_base58btc(proof_value_str).map_err(|e| MalformedProof {
         entry: i,
-        message: m,
+        message: format!("proofValue: {e}"),
     })?;
     if pv_bytes.len() != 64 {
         return Err(MalformedProof {
@@ -435,15 +436,6 @@ fn parse_did_key_vm(vm: &str) -> Option<&str> {
         return None;
     }
     Some(mk1)
-}
-
-fn decode_multibase_z(s: &str) -> Result<Vec<u8>, String> {
-    let rest = s
-        .strip_prefix('z')
-        .ok_or_else(|| format!("not a base58btc multibase string (no 'z' prefix): '{s}'"))?;
-    bs58::decode(rest)
-        .into_vec()
-        .map_err(|e| format!("base58 decode failed: {e}"))
 }
 
 #[cfg(test)]
