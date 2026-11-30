@@ -560,7 +560,7 @@ Used in registry onboarding handshakes and low-level testing.
 ### `didtool pop create`
 
 ```
-didtool pop create --did <did-or-hash>
+didtool pop create --did <did-or-hash> [--input <log-file>]
                    [--role authorized | authentication | assertion]
                    [--nonce <string>]
                    [--ttl <seconds>]
@@ -577,9 +577,10 @@ a nonce) and low-level testing.
 | Flag | Required | Default | Description |
 |---|---|---|---|
 | `--did <did-or-hash>` | yes | — | Full DID string or 12-character BLAKE3 hash. Looked up in the key store. |
+| `--input <path>` | no | — | Local DID log to take the `kid` from. Without it, the DID's published log is fetched over HTTPS (same code path as `didlog show --did`). Not read for `--role authorized`. |
 | `--role <role>` | no | `assertion` | Which key signs the PoP: `authorized`, `authentication`, or `assertion`. Determines the JWT `alg` (Ed25519 → `EdDSA`, P-256 → `ES256`) and the `kid` value. |
 | `--nonce <string>` | no | _(auto-generated)_ | Value embedded in `payload.nonce`. When omitted, a 128-bit cryptographically random value is drawn from the OS CSPRNG, base64url-encoded (unpadded), and printed to stderr. For real verifier handshakes (registry onboarding, OID4VCI), pass the verifier-supplied challenge here instead of relying on auto-generation. |
-| `--ttl <seconds>` | no | `3600` | Validity in seconds from now: `iat = now`, `exp = now + ttl`. Must be a positive integer; `--ttl 0` is rejected. |
+| `--ttl <seconds>` | no | `86400` | Validity in seconds from now: `iat = now`, `exp = now + ttl`. Must be a positive integer; `--ttl 0` is rejected. The 24-hour default matches the PoPs the DID Toolbox creates for the SWIYU Trust Registry onboarding. |
 | `--out <file>` | no | stdout | Write the JWT to a file instead of stdout. |
 | `--force` | no | off | Allow `--out` to overwrite an existing file. |
 
@@ -598,7 +599,7 @@ payload: { "iss":   "did:tdw:Q…:example.com",
 - `alg` is derived from the key type of the chosen role; never user-controllable (a forced
   mismatch would only produce JWTs no verifier can verify).
 - `kid` is the full verification method id (DID + `#fragment`) of the role's key in the
-  latest snapshot of the DID document.
+  latest snapshot of the DID document. It is found by public key: the verification method referenced from `authentication` (or `assertionMethod`) whose JWK equals the role's key. The name therefore follows the method and any rotations — `#assertion-key-01` for did:tdw, `#assert-key-01`, `#assert-key-02`, … for did:webvh. For `--role authorized` the `kid` is the key's `did:key` and no DID log is read.
 - `iss` is the DID itself.
 - `iat` / `exp` are Unix timestamps in seconds.
 
@@ -625,8 +626,7 @@ generated nonce: 7Q3vKx2NfL9aB1cD4eFgHi
 #### What `pop create` does internally
 
 1. Resolves `--did` to a key store entry (12-char hash or full DID).
-2. Loads the latest snapshot of that entry: the DID, the role's private key, and the matching
-   verification method id from the latest DID document.
+2. Loads the role's private key from the key store (latest snapshot, or `--version`). For `authentication` / `assertion`, loads the DID log (`--input`, or HTTPS), checks that it belongs to the same DID, and takes the matching verification method id from the latest DID document.
 3. Computes the JWT `kid` (verification method id) and `alg` (from the key type).
 4. Generates a nonce if `--nonce` was not supplied.
 5. Builds the JWT header and payload, base64url-encodes each, signs the
@@ -635,8 +635,7 @@ generated nonce: 7Q3vKx2NfL9aB1cD4eFgHi
 
 #### Failure semantics
 
-If the key store entry is missing, or the role's verification method cannot be found in the
-latest DID-document snapshot, the command aborts before any output is produced.
+If the key store entry is missing, the DID log belongs to another DID, or the role's key is not referenced from the latest DID document (e.g. an older `--version` whose key was rotated out), the command aborts before any output is produced.
 
 #### Out of scope for this version
 
@@ -690,9 +689,7 @@ The `kid` in the JWT header takes one of two shapes:
 
   1. **`--did <hash-or-did>`**: HTTPS fetch via the standard `didlog show` code path.
   2. **`--input <path>`**: read from the given local log file.
-  3. **Default (no flag)**: look up the kid's DID in the local key store; map known
-     fragments (`authentication-key-01` → Authentication, `assertion-key-01` → Assertion)
-     to the corresponding role's stored public key.
+  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names didtool and the DID Toolbox use: `authentication-key-NN` / `auth-key-NN` → Authentication, `assertion-key-NN` / `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
 
   In all three branches, the DID derived from the resolved log/keystore must equal the DID
   part of the kid. `payload.iss` must equal the kid's DID.

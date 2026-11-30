@@ -9,12 +9,20 @@ use rand::rngs::OsRng;
 use serde_json::json;
 
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::diddoc::{
+    DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
+};
+use swiyu_core::didlog::{DIDDocState, DIDLog};
 
+use crate::cmd::didlog::{LogError, current_did, load_log};
 use crate::cmd::{ResolveError, resolve_entry};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 
 pub struct CreatePopArgs {
     pub did: String,
+    /// Local DID log to take the key ids from; `None` fetches the published
+    /// log of `did` over HTTPS.
+    pub input: Option<PathBuf>,
     pub role: KeyRole,
     pub nonce: Option<String>,
     pub ttl: u64,
@@ -39,6 +47,27 @@ pub enum CreatePopError {
     },
     #[error("cannot write to stdout: {0}")]
     WriteStdout(std::io::Error),
+    #[error(
+        "the {role} key{} is not referenced from the {relationship} of the latest DID document of {did}; \
+         is the DID log current?",
+        version.map(|version| format!(" (key store version {version})")).unwrap_or_default()
+    )]
+    KeyNotInDidDocument {
+        role: &'static str,
+        relationship: &'static str,
+        did: String,
+        version: Option<u32>,
+    },
+    #[error("the DID log belongs to {log_did}, not to {did}")]
+    DidMismatch { did: String, log_did: String },
+    #[error("the DID log is empty")]
+    EmptyLog,
+    #[error("the latest DID document is a JSON Patch; only full documents are supported")]
+    PatchState,
+    #[error(transparent)]
+    DidDoc(#[from] DIDDocError),
+    #[error(transparent)]
+    Log(#[from] LogError),
     #[error(transparent)]
     Resolve(#[from] ResolveError),
     #[error(transparent)]
@@ -56,7 +85,7 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
     let entry = resolve_entry(store, &args.did)?;
     let did = entry.did().to_string();
 
-    let (kid, signer) = resolve_role(&entry, args.role, args.version)?;
+    let (kid, signer) = resolve_role(store, &entry, &args)?;
     let alg = signer.alg();
 
     let nonce = match args.nonce {
@@ -120,29 +149,110 @@ impl Signer {
     }
 }
 
+/// The `kid` of the authorized key is its `did:key`. The P-256 keys are named
+/// by the DID document, which differs by method and changes on rotation
+/// (`#assertion-key-01` for did:tdw, `#assert-key-01`, `#assert-key-02`, …
+/// for did:webvh), so their `kid` is looked up in the latest DID document.
 fn resolve_role(
+    store: &KeyStore,
     entry: &KeyStoreEntry,
-    role: KeyRole,
-    version: Option<u32>,
+    args: &CreatePopArgs,
 ) -> Result<(String, Signer), CreatePopError> {
-    match role {
+    let (relationship, role_name) = match args.role {
         KeyRole::Authorized => {
-            let signing_key = entry.load_eddsa(role, version)?;
+            let signing_key = entry.load_eddsa(args.role, args.version)?;
             let pub_bytes = signing_key.verifying_key().to_bytes();
             let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
             let kid = format!("did:key:{multikey}#{multikey}");
-            Ok((kid, Signer::Eddsa(signing_key)))
+            return Ok((kid, Signer::Eddsa(signing_key)));
         }
-        KeyRole::Authentication => {
-            let signing_key = entry.load_ecdsa(role, version)?;
-            let kid = format!("{}#authentication-key-01", entry.did());
-            Ok((kid, Signer::Ecdsa(signing_key)))
+        KeyRole::Authentication => (Relationship::Authentication, "authentication"),
+        KeyRole::Assertion => (Relationship::AssertionMethod, "assertion"),
+    };
+    let signing_key = entry.load_ecdsa(args.role, args.version)?;
+
+    let did = entry.did().to_string();
+    let loaded = match &args.input {
+        Some(path) => load_log(store, None, Some(path.clone()))?,
+        None => load_log(store, Some(did.clone()), None)?,
+    };
+    let log_did = current_did(&loaded.log).ok_or(CreatePopError::EmptyLog)?;
+    if log_did != did {
+        return Err(CreatePopError::DidMismatch { did, log_did });
+    }
+    let document = latest_did_document(&loaded.log)?;
+    match find_key_id(&document, relationship, signing_key.verifying_key()) {
+        Some(kid) => Ok((kid, Signer::Ecdsa(signing_key))),
+        None => Err(CreatePopError::KeyNotInDidDocument {
+            role: role_name,
+            relationship: relationship.name(),
+            did,
+            version: args.version,
+        }),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Relationship {
+    Authentication,
+    AssertionMethod,
+}
+
+impl Relationship {
+    fn name(self) -> &'static str {
+        match self {
+            Relationship::Authentication => "authentication",
+            Relationship::AssertionMethod => "assertionMethod",
         }
-        KeyRole::Assertion => {
-            let signing_key = entry.load_ecdsa(role, version)?;
-            let kid = format!("{}#assertion-key-01", entry.did());
-            Ok((kid, Signer::Ecdsa(signing_key)))
+    }
+}
+
+fn latest_did_document(log: &DIDLog) -> Result<DIDDoc, CreatePopError> {
+    let last = log.entries().last().ok_or(CreatePopError::EmptyLog)?;
+    let DIDDocState::Value(document) = last.did_doc_state() else {
+        return Err(CreatePopError::PatchState);
+    };
+    Ok(DIDDoc::try_from(document)?)
+}
+
+/// The id of the verification method in `relationship` whose public key is
+/// `key`.
+fn find_key_id(
+    document: &DIDDoc,
+    relationship: Relationship,
+    key: &p256::ecdsa::VerifyingKey,
+) -> Option<String> {
+    let references = match relationship {
+        Relationship::Authentication => document.authentication(),
+        Relationship::AssertionMethod => document.assertion_method(),
+    };
+    for reference in references {
+        let method = match reference {
+            VerificationMethodOrRef::Embedded(method) => Some(method.as_ref()),
+            VerificationMethodOrRef::Reference(id) => document
+                .verification_method()
+                .iter()
+                .find(|method| method.id() == id),
+        };
+        if let Some(method) = method
+            && holds_p256_key(method, key)
+        {
+            return Some(method.id().to_string());
         }
+    }
+    None
+}
+
+fn holds_p256_key(method: &VerificationMethod, key: &p256::ecdsa::VerifyingKey) -> bool {
+    let PublicKey::Jwk(jwk) = method.public_key() else {
+        return false;
+    };
+    let PublicKeyJWK::EC(ec_key) = jwk.as_ref() else {
+        return false;
+    };
+    match p256::ecdsa::VerifyingKey::try_from(ec_key) {
+        Ok(method_key) => &method_key == key,
+        Err(_) => false,
     }
 }
 
@@ -173,28 +283,47 @@ fn write_output(jwt: &str, out: Option<&Path>, force: bool) -> Result<(), Create
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
-
     use super::*;
+    use crate::cmd::did::create::{CreateArgs, cmd_create};
+    use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
     use ed25519_dalek::Verifier as _;
-    use swiyu_core::did::DID;
+    use swiyu_core::didlog::LogEntryFormat;
 
-    fn test_did() -> DID {
-        DID::from_str("did:webvh:abc123:example.com").unwrap()
+    fn create_did(format: LogEntryFormat) -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&dir.path().join("keys")).unwrap();
+        let log_path = dir.path().join("did.jsonl");
+        cmd_create(
+            &store,
+            CreateArgs {
+                url: Some("https://example.com/dids/2b8e9049".into()),
+                swiyu: false,
+                partner_id: None,
+                registry_url: None,
+                entry_id: None,
+                allocate: false,
+                no_publish: false,
+                format,
+                out: log_path.clone(),
+                authorized_key: None,
+                authentication_key: None,
+                assertion_key: None,
+            },
+        )
+        .unwrap();
+        let summary = store.list().unwrap().into_iter().next().unwrap();
+        let entry = store.lookup_by_hash(&summary.hash).unwrap().unwrap();
+        (dir, store, entry, log_path)
     }
 
-    fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(dir.path()).unwrap();
-        let entry = store
-            .commit(KeyStore::generate().unwrap(), &test_did())
-            .unwrap();
-        (dir, store, entry)
+    fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
+        create_did(LogEntryFormat::WebVH10)
     }
 
     fn run_to_file(
         store: &KeyStore,
         entry: &KeyStoreEntry,
+        log_path: &Path,
         role: KeyRole,
         nonce: Option<&str>,
         ttl: u64,
@@ -205,6 +334,7 @@ mod tests {
             store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
+                input: Some(log_path.to_path_buf()),
                 role,
                 nonce: nonce.map(String::from),
                 ttl,
@@ -229,16 +359,22 @@ mod tests {
 
     #[test]
     fn ed25519_roundtrip_authorized_role() {
-        let (_dir, store, entry) = make_store();
-        let (_outdir, _path, jwt) =
-            run_to_file(&store, &entry, KeyRole::Authorized, Some("n1"), 60);
+        let (_dir, store, entry, log_path) = make_store();
+        let (_outdir, _path, jwt) = run_to_file(
+            &store,
+            &entry,
+            &log_path,
+            KeyRole::Authorized,
+            Some("n1"),
+            60,
+        );
         let (header_json, payload_json, signature) = split(&jwt);
         let header: serde_json::Value = serde_json::from_str(&header_json).unwrap();
         let payload: serde_json::Value = serde_json::from_str(&payload_json).unwrap();
 
         assert_eq!(header["alg"], "EdDSA");
         assert!(header["kid"].as_str().unwrap().starts_with("did:key:z6Mk"));
-        assert_eq!(payload["iss"], test_did().to_string());
+        assert_eq!(payload["iss"], entry.did());
         assert_eq!(payload["nonce"], "n1");
         assert_eq!(
             payload["exp"].as_u64().unwrap(),
@@ -257,14 +393,21 @@ mod tests {
 
     #[test]
     fn p256_roundtrip_assertion_role() {
-        let (_dir, store, entry) = make_store();
-        let (_outdir, _path, jwt) = run_to_file(&store, &entry, KeyRole::Assertion, Some("n2"), 30);
+        let (_dir, store, entry, log_path) = make_store();
+        let (_outdir, _path, jwt) = run_to_file(
+            &store,
+            &entry,
+            &log_path,
+            KeyRole::Assertion,
+            Some("n2"),
+            30,
+        );
         let (header_json, payload_json, signature) = split(&jwt);
         let header: serde_json::Value = serde_json::from_str(&header_json).unwrap();
         let payload: serde_json::Value = serde_json::from_str(&payload_json).unwrap();
 
         assert_eq!(header["alg"], "ES256");
-        assert_eq!(header["kid"], format!("{}#assertion-key-01", test_did()));
+        assert_eq!(header["kid"], format!("{}#assert-key-01", entry.did()));
         assert_eq!(payload["nonce"], "n2");
 
         let signing_input = jwt.rsplit_once('.').unwrap().0;
@@ -278,25 +421,29 @@ mod tests {
 
     #[test]
     fn p256_authentication_role_kid_shape() {
-        let (_dir, store, entry) = make_store();
-        let (_outdir, _path, jwt) =
-            run_to_file(&store, &entry, KeyRole::Authentication, Some("n3"), 30);
+        let (_dir, store, entry, log_path) = make_store();
+        let (_outdir, _path, jwt) = run_to_file(
+            &store,
+            &entry,
+            &log_path,
+            KeyRole::Authentication,
+            Some("n3"),
+            30,
+        );
         let (header_json, _, _) = split(&jwt);
         let header: serde_json::Value = serde_json::from_str(&header_json).unwrap();
-        assert_eq!(
-            header["kid"],
-            format!("{}#authentication-key-01", test_did())
-        );
+        assert_eq!(header["kid"], format!("{}#auth-key-01", entry.did()));
         assert_eq!(header["alg"], "ES256");
     }
 
     #[test]
     fn ttl_zero_is_rejected() {
-        let (_dir, store, entry) = make_store();
+        let (_dir, store, entry, log_path) = make_store();
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
+                input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
                 ttl: 0,
@@ -311,11 +458,12 @@ mod tests {
 
     #[test]
     fn force_without_out_is_rejected() {
-        let (_dir, store, entry) = make_store();
+        let (_dir, store, entry, log_path) = make_store();
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
+                input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
                 ttl: 60,
@@ -336,6 +484,7 @@ mod tests {
             &store,
             CreatePopArgs {
                 did: "0a1b2c3d4e5f".into(),
+                input: None,
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
                 ttl: 60,
@@ -353,8 +502,9 @@ mod tests {
 
     #[test]
     fn auto_generated_nonce_is_22_chars() {
-        let (_dir, store, entry) = make_store();
-        let (_outdir, _path, jwt) = run_to_file(&store, &entry, KeyRole::Assertion, None, 30);
+        let (_dir, store, entry, log_path) = make_store();
+        let (_outdir, _path, jwt) =
+            run_to_file(&store, &entry, &log_path, KeyRole::Assertion, None, 30);
         let (_, payload_json, _) = split(&jwt);
         let payload: serde_json::Value = serde_json::from_str(&payload_json).unwrap();
         let nonce = payload["nonce"].as_str().unwrap();
@@ -364,7 +514,7 @@ mod tests {
 
     #[test]
     fn out_existing_file_without_force_is_rejected() {
-        let (_dir, store, entry) = make_store();
+        let (_dir, store, entry, log_path) = make_store();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
         std::fs::write(&path, "preexisting").unwrap();
@@ -373,6 +523,7 @@ mod tests {
             &store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
+                input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
                 ttl: 60,
@@ -388,7 +539,7 @@ mod tests {
 
     #[test]
     fn out_existing_file_with_force_overwrites() {
-        let (_dir, store, entry) = make_store();
+        let (_dir, store, entry, log_path) = make_store();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
         std::fs::write(&path, "preexisting").unwrap();
@@ -397,6 +548,7 @@ mod tests {
             &store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
+                input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
                 ttl: 60,
@@ -414,8 +566,127 @@ mod tests {
 
     #[test]
     fn jwt_has_no_trailing_newline() {
-        let (_dir, store, entry) = make_store();
-        let (_outdir, _path, jwt) = run_to_file(&store, &entry, KeyRole::Assertion, Some("x"), 30);
+        let (_dir, store, entry, log_path) = make_store();
+        let (_outdir, _path, jwt) =
+            run_to_file(&store, &entry, &log_path, KeyRole::Assertion, Some("x"), 30);
         assert!(!jwt.ends_with('\n'));
+    }
+
+    fn header_kid(jwt: &str) -> String {
+        let (header_json, _, _) = split(jwt);
+        let header: serde_json::Value = serde_json::from_str(&header_json).unwrap();
+        header["kid"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn tdw_assertion_kid_uses_the_tdw_name() {
+        let (_dir, store, entry, log_path) = create_did(LogEntryFormat::TDW03);
+        let (_outdir, _path, jwt) =
+            run_to_file(&store, &entry, &log_path, KeyRole::Assertion, Some("n"), 30);
+        assert_eq!(
+            header_kid(&jwt),
+            format!("{}#assertion-key-01", entry.did())
+        );
+    }
+
+    fn rotate_assertion_key(store: &KeyStore, log_path: &Path) {
+        cmd_rotate(
+            store,
+            RotateArgs {
+                did: None,
+                input: Some(log_path.to_path_buf()),
+                rotate: vec![RotateRole::Assertion],
+                authorized_key: None,
+                authentication_key: None,
+                assertion_key: None,
+                out: None,
+                force: false,
+                no_publish: true,
+                partner_id: None,
+                registry_url: None,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn webvh_kid_follows_the_rotated_key() {
+        let (_dir, store, entry, log_path) = make_store();
+        rotate_assertion_key(&store, &log_path);
+
+        let (_outdir, _path, jwt) =
+            run_to_file(&store, &entry, &log_path, KeyRole::Assertion, Some("n"), 30);
+        assert_eq!(header_kid(&jwt), format!("{}#assert-key-02", entry.did()));
+    }
+
+    #[test]
+    fn rotated_out_key_is_not_in_the_did_document() {
+        let (_dir, store, entry, log_path) = make_store();
+        rotate_assertion_key(&store, &log_path);
+
+        let error = cmd_create_pop(
+            &store,
+            CreatePopArgs {
+                did: entry.hash().to_string(),
+                input: Some(log_path.clone()),
+                role: KeyRole::Assertion,
+                nonce: Some("x".into()),
+                ttl: 60,
+                version: Some(1),
+                out: None,
+                force: false,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            CreatePopError::KeyNotInDidDocument {
+                relationship: "assertionMethod",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn log_of_another_did_is_rejected() {
+        let (_dir, store, entry, _log_path) = make_store();
+        let (_other_dir, _other_store, _other_entry, other_log_path) = make_store();
+
+        let error = cmd_create_pop(
+            &store,
+            CreatePopArgs {
+                did: entry.hash().to_string(),
+                input: Some(other_log_path),
+                role: KeyRole::Assertion,
+                nonce: Some("x".into()),
+                ttl: 60,
+                version: None,
+                out: None,
+                force: false,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, CreatePopError::DidMismatch { .. }));
+    }
+
+    #[test]
+    fn authorized_role_needs_no_did_log() {
+        let (_dir, store, entry, _log_path) = make_store();
+        let outdir = tempfile::tempdir().unwrap();
+        let path = outdir.path().join("pop.jwt");
+        cmd_create_pop(
+            &store,
+            CreatePopArgs {
+                did: entry.hash().to_string(),
+                input: Some(outdir.path().join("does-not-exist.jsonl")),
+                role: KeyRole::Authorized,
+                nonce: Some("x".into()),
+                ttl: 60,
+                version: None,
+                out: Some(path),
+                force: false,
+            },
+        )
+        .unwrap();
     }
 }

@@ -58,6 +58,10 @@ pub enum VerifyPopError {
     NonceMismatch { expected: String, actual: String },
     #[error("no verification method with id '{0}' in DID document")]
     VerificationMethodMissing(String),
+    #[error(
+        "cannot tell the key role from kid '{0}' without the DID document; pass --did or --input"
+    )]
+    UnknownKeyId(String),
     #[error("DID '{source_did}' does not match kid's DID '{kid_did}'")]
     DidMismatch { kid_did: String, source_did: String },
     #[error("no entry found for '{0}'")]
@@ -401,15 +405,32 @@ fn resolve_via_keystore(
         .lookup(&did)?
         .ok_or_else(|| VerifyPopError::NotFound(kid_did.to_string()))?;
 
-    let frag = kid.split_once('#').map(|(_, f)| f).unwrap_or("");
-    let role = match frag {
-        "authentication-key-01" => KeyRole::Authentication,
-        "assertion-key-01" => KeyRole::Assertion,
-        _ => return Err(VerifyPopError::VerificationMethodMissing(kid.to_string())),
-    };
+    let fragment = kid.split_once('#').map(|(_, f)| f).unwrap_or("");
+    let role =
+        role_for_key_id(fragment).ok_or_else(|| VerifyPopError::UnknownKeyId(kid.to_string()))?;
     debug!("resolving kid via keystore role {:?}", role);
     let signing_key = entry.load_ecdsa(role, None)?;
     Ok(VerifyingKey::EcdsaP256(*signing_key.verifying_key()))
+}
+
+/// Without a DID document the role is taken from the key id, as didtool and
+/// the DID Toolbox name them: `authentication-key-NN` / `assertion-key-NN`
+/// (did:tdw) and `auth-key-NN` / `assert-key-NN` (did:webvh). The latest key
+/// store version is used, so a PoP signed with a rotated-out key fails.
+fn role_for_key_id(key_id: &str) -> Option<KeyRole> {
+    let stem = match key_id.rsplit_once('-') {
+        Some((stem, number))
+            if !number.is_empty() && number.chars().all(|character| character.is_ascii_digit()) =>
+        {
+            stem
+        }
+        _ => return None,
+    };
+    match stem {
+        "authentication-key" | "auth-key" => Some(KeyRole::Authentication),
+        "assertion-key" | "assert-key" => Some(KeyRole::Assertion),
+        _ => None,
+    }
 }
 
 fn current_unix_seconds() -> u64 {
@@ -512,6 +533,7 @@ mod tests {
     fn produce_jwt(
         store: &KeyStore,
         entry: &KeyStoreEntry,
+        log_path: Option<&std::path::Path>,
         role: KeyRole,
         nonce: &str,
         ttl: u64,
@@ -522,6 +544,7 @@ mod tests {
             store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
+                input: log_path.map(std::path::Path::to_path_buf),
                 role,
                 nonce: Some(nonce.into()),
                 ttl,
@@ -576,7 +599,7 @@ mod tests {
         // Without --did/--input, did:key kids are self-contained: signature only,
         // iss is informational.
         let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Authorized, "nonce-1", 3600);
+        let jwt = produce_jwt(&store, &entry, None, KeyRole::Authorized, "nonce-1", 3600);
         cmd_verify_pop(&store, args(&jwt)).expect("must verify");
     }
 
@@ -585,7 +608,7 @@ mod tests {
         // With --input pointing to the DID's log, verify-pop additionally checks
         // that the multikey is in parameters.updateKeys.
         let (_dir, store, log_path, entry) = make_real_did();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Authorized, "n", 3600);
+        let jwt = produce_jwt(&store, &entry, None, KeyRole::Authorized, "n", 3600);
         let mut a = args(&jwt);
         a.input = Some(log_path);
         cmd_verify_pop(&store, a).expect("multikey is in updateKeys");
@@ -656,22 +679,43 @@ mod tests {
 
     #[test]
     fn p256_roundtrip_assertion_role() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Assertion, "nonce-2", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "nonce-2",
+            3600,
+        );
         cmd_verify_pop(&store, args(&jwt)).expect("must verify");
     }
 
     #[test]
     fn p256_roundtrip_authentication_role() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Authentication, "nonce-3", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Authentication,
+            "nonce-3",
+            3600,
+        );
         cmd_verify_pop(&store, args(&jwt)).expect("must verify");
     }
 
     #[test]
     fn nonce_match_is_enforced_when_provided() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Assertion, "the-nonce", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "the-nonce",
+            3600,
+        );
         let mut a = args(&jwt);
         a.nonce = Some("the-nonce".into());
         cmd_verify_pop(&store, a).expect("must verify");
@@ -679,8 +723,15 @@ mod tests {
 
     #[test]
     fn nonce_mismatch_is_rejected() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Assertion, "real-nonce", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "real-nonce",
+            3600,
+        );
         let mut a = args(&jwt);
         a.nonce = Some("wrong-nonce".into());
         let err = cmd_verify_pop(&store, a).unwrap_err();
@@ -689,8 +740,15 @@ mod tests {
 
     #[test]
     fn tampered_signature_is_rejected() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Assertion, "n", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "n",
+            3600,
+        );
         let mut parts: Vec<String> = jwt.split('.').map(String::from).collect();
         let mut sig = URL_SAFE_NO_PAD.decode(&parts[2]).unwrap();
         sig[0] ^= 0xff;
@@ -702,8 +760,15 @@ mod tests {
 
     #[test]
     fn alg_none_is_rejected() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Assertion, "n", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "n",
+            3600,
+        );
         let parts: Vec<&str> = jwt.split('.').collect();
         let header = json!({ "alg": "none", "kid": "did:tdw:xx#assertion-key-01" });
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
@@ -817,8 +882,15 @@ mod tests {
 
     #[test]
     fn jwt_file_input_works() {
-        let (_dir, store, entry) = make_store();
-        let jwt = produce_jwt(&store, &entry, KeyRole::Assertion, "n", 3600);
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "n",
+            3600,
+        );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pop.jwt");
         std::fs::write(&path, &jwt).unwrap();
@@ -856,5 +928,64 @@ mod tests {
         let forged = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()));
         let err = cmd_verify_pop(&store, args(&forged)).unwrap_err();
         assert!(matches!(err, VerifyPopError::AlgKeyMismatch { .. }));
+    }
+
+    #[test]
+    fn role_for_key_id_knows_both_naming_schemes() {
+        assert_eq!(
+            role_for_key_id("assertion-key-01"),
+            Some(KeyRole::Assertion)
+        );
+        assert_eq!(
+            role_for_key_id("authentication-key-01"),
+            Some(KeyRole::Authentication)
+        );
+        assert_eq!(role_for_key_id("assert-key-02"), Some(KeyRole::Assertion));
+        assert_eq!(
+            role_for_key_id("auth-key-10"),
+            Some(KeyRole::Authentication)
+        );
+        assert_eq!(role_for_key_id("my-assert-key"), None);
+        assert_eq!(role_for_key_id("assert-key-"), None);
+    }
+
+    #[test]
+    fn webvh_pop_verifies_with_and_without_the_did_log() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("ks")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        cmd_create(
+            &store,
+            CreateArgs {
+                url: Some("https://example.com/dids/webvh".into()),
+                swiyu: false,
+                partner_id: None,
+                registry_url: None,
+                entry_id: None,
+                allocate: false,
+                no_publish: false,
+                format: LogEntryFormat::WebVH10,
+                out: log_path.clone(),
+                authorized_key: None,
+                authentication_key: None,
+                assertion_key: None,
+            },
+        )
+        .unwrap();
+        let summary = store.list().unwrap().into_iter().next().unwrap();
+        let entry = store.lookup_by_hash(&summary.hash).unwrap().unwrap();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "n",
+            3600,
+        );
+
+        cmd_verify_pop(&store, args(&jwt)).expect("verifies via the key store");
+        let mut with_log = args(&jwt);
+        with_log.input = Some(log_path);
+        cmd_verify_pop(&store, with_log).expect("verifies via the DID document");
     }
 }

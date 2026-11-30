@@ -133,14 +133,17 @@ enum PopCommand {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
         did: String,
+        /// Local DID log to take the key id (`kid`) from. Default: fetch the DID's published log over HTTPS. Not needed for --role authorized.
+        #[arg(long)]
+        input: Option<PathBuf>,
         /// Which key to sign the PoP with.
         #[arg(long, value_enum, default_value = "assertion")]
         role: Role,
         /// Nonce embedded in the JWT. If omitted, a 128-bit random nonce is generated and printed to stderr.
         #[arg(long)]
         nonce: Option<String>,
-        /// Validity in seconds from now. Must be positive.
-        #[arg(long, default_value_t = 3600)]
+        /// Validity in seconds from now. Must be positive. The default of 24 hours matches the PoPs the DID Toolbox creates for the SWIYU Trust Registry.
+        #[arg(long, default_value_t = 86400)]
         ttl: u64,
         /// Snapshot version (defaults to latest).
         #[arg(long)]
@@ -543,6 +546,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Pop { command } => match command {
             PopCommand::Create {
                 did,
+                input,
                 role,
                 nonce,
                 ttl,
@@ -553,6 +557,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 &store,
                 cmd::pop::CreatePopArgs {
                     did,
+                    input,
                     role: role.into(),
                     nonce,
                     ttl,
