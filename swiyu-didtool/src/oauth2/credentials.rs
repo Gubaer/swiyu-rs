@@ -17,21 +17,24 @@ const TOKEN_URL_VARIABLE: &str = "SWIYU_TOKEN_URL";
 /// onboarding cookbook (`SWIYU_<API>_REGISTRY_<FIELD>`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RegistryApi {
-    // The trust and status registries join once a didtool command calls an
-    // authenticated endpoint on them.
+    // The status registry joins once a didtool command calls an
+    // authenticated endpoint on it.
     Identifier,
+    Trust,
 }
 
 impl RegistryApi {
     fn env_prefix(self) -> &'static str {
         match self {
             RegistryApi::Identifier => "SWIYU_IDENTIFIER_REGISTRY_",
+            RegistryApi::Trust => "SWIYU_TRUST_REGISTRY_",
         }
     }
 
     fn display_name(self) -> &'static str {
         match self {
             RegistryApi::Identifier => "identifier registry",
+            RegistryApi::Trust => "trust registry",
         }
     }
 }
@@ -302,6 +305,23 @@ mod tests {
         let lookup = lookup_from(&[("SWIYU_TOKEN_URL", TOKEN_URL)]);
         let result = resolve(RegistryApi::Identifier, &lookup, NOW);
         assert!(matches!(result, Err(OAuth2Error::NoCredentials { .. })));
+    }
+
+    #[test]
+    fn trust_registry_uses_its_own_set_and_ignores_the_identifier_set() {
+        let mut pairs = generic_set();
+        pairs.extend(specific_set());
+        pairs.push(("SWIYU_TRUST_REGISTRY_CUSTOMER_KEY", "trust-key"));
+        pairs.push(("SWIYU_TRUST_REGISTRY_CUSTOMER_SECRET", "trust-secret"));
+        pairs.push(("SWIYU_TRUST_REGISTRY_BOOTSTRAP_REFRESH_TOKEN", "trust-seed"));
+        let lookup = lookup_from(&pairs);
+        let credentials = refresh_credentials(resolve(RegistryApi::Trust, &lookup, NOW).unwrap());
+        assert_eq!(credentials.customer_key, "trust-key");
+
+        let without_trust_set = lookup_from(&[generic_set(), specific_set()].concat());
+        let credentials =
+            refresh_credentials(resolve(RegistryApi::Trust, &without_trust_set, NOW).unwrap());
+        assert_eq!(credentials.customer_key, "generic-key");
     }
 
     #[test]

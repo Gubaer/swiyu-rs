@@ -1,11 +1,14 @@
-//! Thin synchronous adapter over the async SWIYU Identifier Registry client in
-//! `swiyu-registries`. didtool is otherwise synchronous, so each call is driven
+//! Thin synchronous adapter over the async SWIYU Identifier and Trust Registry
+//! clients in `swiyu-registries`. didtool is otherwise synchronous, so each call is driven
 //! to completion via [`crate::cmd::block_on`]. The bearer token comes from
 //! [`crate::oauth2`] (environment, token cache, or the OAuth2 refresh grant);
 //! the registry client itself is credential-agnostic and takes the token per call.
 
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
+use swiyu_registries::trust::{
+    ProofOfPossessionChallenge, TrustOnboardingSubmission, TrustRegistryClient,
+};
 
 use crate::cmd::block_on;
 use crate::oauth2::{OAuth2Error, RegistryApi, access_token};
@@ -56,6 +59,33 @@ pub fn publish_entry(
         let client = IdentifierRegistryClient::new(registry_url.to_string())?;
         Ok(client
             .publish_log_entry(&token, partner_id, identifier, entry_body)
+            .await?)
+    })
+}
+
+/// Fetches the proof-of-possession challenges of the open trust onboarding
+/// submission from the Trust Registry API at `trust_registry_api_url`.
+pub fn fetch_onboarding_challenges(
+    trust_registry_api_url: &str,
+) -> Result<Vec<ProofOfPossessionChallenge>, SwiyuError> {
+    block_on(async move {
+        let token = access_token(RegistryApi::Trust).await?;
+        let client = TrustRegistryClient::new(trust_registry_api_url.to_string())?;
+        Ok(client.fetch_onboarding_challenges(&token).await?)
+    })
+}
+
+/// Submits all proofs of possession of the open trust onboarding submission
+/// in one request.
+pub fn submit_proofs_of_possession(
+    trust_registry_api_url: &str,
+    proofs_of_possession: &[String],
+) -> Result<TrustOnboardingSubmission, SwiyuError> {
+    block_on(async move {
+        let token = access_token(RegistryApi::Trust).await?;
+        let client = TrustRegistryClient::new(trust_registry_api_url.to_string())?;
+        Ok(client
+            .submit_proofs_of_possession(&token, proofs_of_possession)
             .await?)
     })
 }

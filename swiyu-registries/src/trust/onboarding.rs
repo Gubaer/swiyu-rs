@@ -1,0 +1,273 @@
+use serde::Deserialize;
+use tracing::Instrument;
+
+use crate::common::{AccessToken, RegistryError};
+use crate::trust::TrustRegistryClient;
+
+const PROOF_OF_POSSESSIONS_PATH: &str =
+    "/api/v1/trust/trust-onboarding-submission/proof-of-possessions";
+
+const STATUS_VALID: &str = "VALID";
+
+/// One DID of an open trust onboarding submission, with the nonce its proof
+/// of possession must carry. The DIDs are the ones selected in the SWIYU
+/// Service Portal.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProofOfPossessionChallenge {
+    pub did: String,
+    pub nonce: String,
+    /// `NOT_SUPPLIED` until a proof is accepted, then `VALID`. Kept as a
+    /// string so an unknown status does not break the call.
+    pub status: String,
+    /// When the registry accepted the proof; `None` before that.
+    pub verified_at: Option<String>,
+}
+
+impl ProofOfPossessionChallenge {
+    /// Whether the registry has accepted a proof of possession for this DID.
+    pub fn is_valid(&self) -> bool {
+        self.status == STATUS_VALID
+    }
+}
+
+/// The parts of a trust onboarding submission a caller needs to report the
+/// outcome. The registry returns more (organisation, contact person,
+/// signatories); those are personal data and deliberately not modelled.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustOnboardingSubmission {
+    pub id: String,
+    /// `UNSUBMITTED` until the application is submitted in the Service
+    /// Portal; accepting the proofs of possession does not submit it.
+    pub status: String,
+    pub submitted_at: Option<String>,
+    pub proof_of_possessions: Vec<ProofOfPossessionChallenge>,
+}
+
+impl TrustRegistryClient {
+    /// Fetches the proof-of-possession challenges of the business partner's
+    /// open trust onboarding submission: one per DID selected in the Service
+    /// Portal. The business partner is identified by the access token.
+    ///
+    /// Idempotent: the registry returns the same nonce on repeated calls,
+    /// with the current status.
+    ///
+    /// Errors:
+    /// - [`RegistryError::Transport`] for network failures.
+    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
+    /// - [`RegistryError::Decode`] if the body is not a JSON array of
+    ///   challenges.
+    pub async fn fetch_onboarding_challenges(
+        &self,
+        token: &AccessToken,
+    ) -> Result<Vec<ProofOfPossessionChallenge>, RegistryError> {
+        let span = tracing::debug_span!("fetch_onboarding_challenges");
+        async move {
+            let response = self
+                .http
+                .get(self.proof_of_possessions_url())
+                .bearer_auth(token.as_str())
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(RegistryError::Transport)?;
+            let body = successful_body(response).await?;
+            serde_json::from_str(&body).map_err(|error| {
+                RegistryError::Decode(format!(
+                    "proof-of-possession challenges are not the expected JSON: {error}"
+                ))
+            })
+        }
+        .instrument(span)
+        .await
+    }
+
+    /// Submits the proofs of possession (compact JWTs) for the open trust
+    /// onboarding submission. The registry expects all of them in one
+    /// request and verifies them synchronously; the returned submission
+    /// carries the per-DID result.
+    ///
+    /// Errors:
+    /// - [`RegistryError::Transport`] for network failures.
+    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
+    /// - [`RegistryError::Decode`] if the body is not a submission object.
+    pub async fn submit_proofs_of_possession(
+        &self,
+        token: &AccessToken,
+        proofs_of_possession: &[String],
+    ) -> Result<TrustOnboardingSubmission, RegistryError> {
+        let span = tracing::debug_span!(
+            "submit_proofs_of_possession",
+            count = proofs_of_possession.len()
+        );
+        async move {
+            let body = serde_json::json!({ "proofOfPossessions": proofs_of_possession });
+            let response = self
+                .http
+                .post(self.proof_of_possessions_url())
+                .bearer_auth(token.as_str())
+                .header("Accept", "application/json")
+                .json(&body)
+                .send()
+                .await
+                .map_err(RegistryError::Transport)?;
+            let body = successful_body(response).await?;
+            serde_json::from_str(&body).map_err(|error| {
+                RegistryError::Decode(format!(
+                    "trust onboarding submission is not the expected JSON: {error}"
+                ))
+            })
+        }
+        .instrument(span)
+        .await
+    }
+
+    fn proof_of_possessions_url(&self) -> String {
+        format!(
+            "{}{PROOF_OF_POSSESSIONS_PATH}",
+            self.base_url().trim_end_matches('/')
+        )
+    }
+}
+
+async fn successful_body(response: reqwest::Response) -> Result<String, RegistryError> {
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(RegistryError::HttpStatus {
+            status: status.as_u16(),
+            body,
+        });
+    }
+    response.text().await.map_err(RegistryError::Transport)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn client(server: &MockServer) -> TrustRegistryClient {
+        TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())
+    }
+
+    fn token() -> AccessToken {
+        AccessToken::new("test-token".to_string())
+    }
+
+    #[tokio::test]
+    async fn challenges_are_parsed() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PROOF_OF_POSSESSIONS_PATH))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {
+                    "did": "did:webvh:Qm1:example.com",
+                    "nonce": "d8ba9ec9-0e23-44d4-be3f-87016198b102",
+                    "status": "NOT_SUPPLIED",
+                    "verifiedAt": null
+                },
+                {
+                    "did": "did:webvh:Qm2:example.com",
+                    "nonce": "11111111-0e23-44d4-be3f-87016198b102",
+                    "status": "VALID",
+                    "verifiedAt": "2026-11-01T13:07:32.587856Z"
+                }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let challenges = client(&server)
+            .fetch_onboarding_challenges(&token())
+            .await
+            .unwrap();
+
+        assert_eq!(challenges.len(), 2);
+        assert_eq!(challenges[0].nonce, "d8ba9ec9-0e23-44d4-be3f-87016198b102");
+        assert!(!challenges[0].is_valid());
+        assert!(challenges[1].is_valid());
+        assert_eq!(
+            challenges[1].verified_at.as_deref(),
+            Some("2026-11-01T13:07:32.587856Z")
+        );
+    }
+
+    #[tokio::test]
+    async fn proofs_are_submitted_in_one_request_and_personal_data_is_ignored() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(PROOF_OF_POSSESSIONS_PATH))
+            .and(header("Authorization", "Bearer test-token"))
+            .and(body_json(
+                serde_json::json!({ "proofOfPossessions": ["jwt-1", "jwt-2"] }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "debe957b-96e8-4ca6-80bc-bfac92412653",
+                "partnerId": "partner",
+                "name": { "default": "Example AG" },
+                "contactPerson": { "firstName": "A", "lastName": "B" },
+                "type": "REGISTRATION",
+                "status": "UNSUBMITTED",
+                "submittedAt": null,
+                "proofOfPossessions": [
+                    {
+                        "did": "did:webvh:Qm1:example.com",
+                        "nonce": "n1",
+                        "status": "VALID",
+                        "verifiedAt": "2026-11-01T13:07:32Z"
+                    }
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let submission = client(&server)
+            .submit_proofs_of_possession(&token(), &["jwt-1".into(), "jwt-2".into()])
+            .await
+            .unwrap();
+
+        assert_eq!(submission.status, "UNSUBMITTED");
+        assert_eq!(submission.submitted_at, None);
+        assert!(submission.proof_of_possessions[0].is_valid());
+    }
+
+    #[tokio::test]
+    async fn rejection_is_http_status() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(PROOF_OF_POSSESSIONS_PATH))
+            .respond_with(ResponseTemplate::new(400).set_body_string("invalid proof"))
+            .mount(&server)
+            .await;
+
+        let error = client(&server)
+            .submit_proofs_of_possession(&token(), &["jwt".into()])
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RegistryError::HttpStatus { status: 400, .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn unexpected_challenge_body_is_decode_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PROOF_OF_POSSESSIONS_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+
+        let error = client(&server)
+            .fetch_onboarding_challenges(&token())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, RegistryError::Decode(_)));
+    }
+}

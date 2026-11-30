@@ -82,6 +82,8 @@ didtool() {
         -e SWIYU_CUSTOMER_KEY -e SWIYU_CUSTOMER_SECRET -e SWIYU_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_ACCESS_TOKEN \
         -e SWIYU_IDENTIFIER_REGISTRY_CUSTOMER_KEY -e SWIYU_IDENTIFIER_REGISTRY_CUSTOMER_SECRET \
         -e SWIYU_IDENTIFIER_REGISTRY_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_IDENTIFIER_REGISTRY_ACCESS_TOKEN \
+        -e SWIYU_TRUST_REGISTRY_CUSTOMER_KEY -e SWIYU_TRUST_REGISTRY_CUSTOMER_SECRET \
+        -e SWIYU_TRUST_REGISTRY_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_TRUST_REGISTRY_ACCESS_TOKEN \
         -e SWIYU_IDENTIFIER_REGISTRY_URL \
         -e SWIYU_TRUST_REGISTRY_URL \
         -e SWIYU_TRUST_ISSUER_DID \
@@ -100,6 +102,8 @@ function didtool {
         -e SWIYU_CUSTOMER_KEY -e SWIYU_CUSTOMER_SECRET -e SWIYU_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_ACCESS_TOKEN `
         -e SWIYU_IDENTIFIER_REGISTRY_CUSTOMER_KEY -e SWIYU_IDENTIFIER_REGISTRY_CUSTOMER_SECRET `
         -e SWIYU_IDENTIFIER_REGISTRY_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_IDENTIFIER_REGISTRY_ACCESS_TOKEN `
+        -e SWIYU_TRUST_REGISTRY_CUSTOMER_KEY -e SWIYU_TRUST_REGISTRY_CUSTOMER_SECRET `
+        -e SWIYU_TRUST_REGISTRY_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_TRUST_REGISTRY_ACCESS_TOKEN `
         -e SWIYU_IDENTIFIER_REGISTRY_URL `
         -e SWIYU_TRUST_REGISTRY_URL `
         -e SWIYU_TRUST_ISSUER_DID `
@@ -208,6 +212,17 @@ didtool trust verify --did did:tdw:QmPAaz...
 didtool trust verify --did did:tdw:QmPAaz... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch \
     --trust-issuer did:tdw:QmWrXW...:2e246676-...
+```
+
+Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the
+SWIYU Service Portal. didtool fetches a challenge per DID, signs a proof of
+possession with each DID's assertion key, and submits them all in one request.
+The application itself is then submitted in the portal:
+
+```sh
+# With SWIYU_TRUST_REGISTRY_API_URL and the trust registry credentials set in .env.
+didtool trust onboard --dry-run   # fetch challenges and create the proofs only
+didtool trust onboard
 ```
 
 ## Configuration

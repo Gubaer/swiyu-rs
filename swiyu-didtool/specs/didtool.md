@@ -789,6 +789,7 @@ The current subcommand list:
 |---|---|
 | `lookup` | Fetch and display trust statements for a DID. **Does not** verify signatures or revocation. |
 | `verify` | Fetch, then perform full verification: issuer allowlist, signature, freshness, revocation. |
+| `onboard` | Trust onboarding: submit a proof of possession for every DID selected in the SWIYU Service Portal. |
 
 ### `didtool trust lookup`
 
@@ -1055,6 +1056,49 @@ by URL (one fetch each, regardless of how many statements reference them).
 - Filtering by statement type. `identity` is hardcoded as the only type.
 - Caching across invocations.
 - Authentication. All endpoints are public.
+
+### `didtool trust onboard`
+
+```
+didtool trust onboard [--trust-registry-api-url <url>] [--ttl <seconds>] [--dry-run]
+```
+
+Runs the API part of the SWIYU trust onboarding. The rest happens in the SWIYU Service Portal: before, the profile data, the selection of the DIDs (only uploaded, i.e. `INITIALIZED`, DIDs can be selected) and the declaration of intent; after, submitting the application. In the Sandbox the application is then checked automatically and the trust statement published within minutes.
+
+| Flag | Env var | Default | Description |
+|---|---|---|---|
+| `--trust-registry-api-url <url>` | `SWIYU_TRUST_REGISTRY_API_URL` | — | Base URL of the authenticated trust registry API (`https://trust-reg-api.trust-infra.swiyu-int.admin.ch` in the Sandbox), not the public trust registry of `lookup` / `verify`. |
+| `--ttl <seconds>` | — | `86400` | Validity of each proof of possession. The portal states 24 hours. |
+| `--dry-run` | — | off | Fetch the challenges and create the proofs of possession, but submit nothing. |
+| _(no flag)_ | see [SWIYU API credentials](#swiyu-api-credentials) | — | The trust registry credentials (`SWIYU_TRUST_REGISTRY_*`, or the generic set). The token needs the `swiyucorebusiness_trust` subscription. |
+
+The API calls made are:
+
+```
+1. GET <api-url>/api/v1/trust/trust-onboarding-submission/proof-of-possessions
+   Authorization: Bearer <access-token>
+
+   Returns one challenge per DID selected in the portal:
+   [{ "did", "nonce", "status": "NOT_SUPPLIED" | "VALID", "verifiedAt" }].
+   Idempotent: repeated calls return the same nonce.
+
+2. POST <api-url>/api/v1/trust/trust-onboarding-submission/proof-of-possessions
+   Authorization: Bearer <access-token>
+   Body: { "proofOfPossessions": [<jwt>, …] }
+
+   Submits all proofs of possession in one request. The registry verifies them
+   synchronously and returns the submission object; didtool reads only its `id`,
+   `status`, `submittedAt` and the per-DID results, and ignores the personal data
+   it also contains.
+```
+
+What `trust onboard` does:
+
+1. Fetches the challenges. No challenge at all is an error: the DIDs have to be selected in the portal first.
+2. Skips DIDs whose status is already `VALID`. For every other DID, looks up its key store entry; if any is missing, fails before creating a single proof, since the proofs must be submitted together.
+3. Creates a proof of possession per DID with its assertion key, exactly as `pop create` does: `kid` from the DID's published log, `iss` = DID, `nonce` = the challenge's nonce, `exp = iat + ttl`.
+4. With `--dry-run`, stops here. Otherwise submits all proofs in one request and prints the per-DID status.
+5. If the submission's `status` is still `UNSUBMITTED`, says that the application must be submitted in the portal: accepting the proofs does not submit it. If a submitted DID did not come back as `VALID`, exits with an error naming it.
 
 # Output conventions
 

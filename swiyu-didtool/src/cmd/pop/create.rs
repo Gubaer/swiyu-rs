@@ -83,11 +83,6 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
     }
 
     let entry = resolve_entry(store, &args.did)?;
-    let did = entry.did().to_string();
-
-    let (kid, signer) = resolve_role(store, &entry, &args)?;
-    let alg = signer.alg();
-
     let nonce = match args.nonce {
         Some(n) => n,
         None => {
@@ -97,17 +92,45 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
         }
     };
 
+    let jwt = create_pop_jwt(
+        store,
+        &entry,
+        args.role,
+        args.version,
+        args.input.as_deref(),
+        &nonce,
+        args.ttl,
+    )?;
+
+    write_output(&jwt, args.out.as_deref(), args.force)?;
+    Ok(())
+}
+
+/// Creates a compact PoP JWT for `entry`'s `role` key: header `{alg, kid}`,
+/// payload `{iss, iat, exp, nonce}` with `exp = iat + ttl`. For the P-256
+/// keys the `kid` comes from the DID document (`input`, or the published log
+/// fetched over HTTPS).
+pub(crate) fn create_pop_jwt(
+    store: &KeyStore,
+    entry: &KeyStoreEntry,
+    role: KeyRole,
+    version: Option<u32>,
+    input: Option<&Path>,
+    nonce: &str,
+    ttl: u64,
+) -> Result<String, CreatePopError> {
+    let did = entry.did().to_string();
+    let (kid, signer) = resolve_role(store, entry, role, version, input)?;
+
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let exp = now + args.ttl;
-
-    let header = json!({ "alg": alg, "kid": kid });
+    let header = json!({ "alg": signer.alg(), "kid": kid });
     let payload = json!({
         "iss": did,
         "iat": now,
-        "exp": exp,
+        "exp": now + ttl,
         "nonce": nonce,
     });
 
@@ -119,10 +142,7 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
 
     let signature = signer.sign(signing_input.as_bytes());
     let signature_b64 = URL_SAFE_NO_PAD.encode(&signature);
-    let jwt = format!("{signing_input}.{signature_b64}");
-
-    write_output(&jwt, args.out.as_deref(), args.force)?;
-    Ok(())
+    Ok(format!("{signing_input}.{signature_b64}"))
 }
 
 enum Signer {
@@ -156,11 +176,13 @@ impl Signer {
 fn resolve_role(
     store: &KeyStore,
     entry: &KeyStoreEntry,
-    args: &CreatePopArgs,
+    role: KeyRole,
+    version: Option<u32>,
+    input: Option<&Path>,
 ) -> Result<(String, Signer), CreatePopError> {
-    let (relationship, role_name) = match args.role {
+    let (relationship, role_name) = match role {
         KeyRole::Authorized => {
-            let signing_key = entry.load_eddsa(args.role, args.version)?;
+            let signing_key = entry.load_eddsa(role, version)?;
             let pub_bytes = signing_key.verifying_key().to_bytes();
             let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
             let kid = format!("did:key:{multikey}#{multikey}");
@@ -169,11 +191,11 @@ fn resolve_role(
         KeyRole::Authentication => (Relationship::Authentication, "authentication"),
         KeyRole::Assertion => (Relationship::AssertionMethod, "assertion"),
     };
-    let signing_key = entry.load_ecdsa(args.role, args.version)?;
+    let signing_key = entry.load_ecdsa(role, version)?;
 
     let did = entry.did().to_string();
-    let loaded = match &args.input {
-        Some(path) => load_log(store, None, Some(path.clone()))?,
+    let loaded = match input {
+        Some(path) => load_log(store, None, Some(path.to_path_buf()))?,
         None => load_log(store, Some(did.clone()), None)?,
     };
     let log_did = current_did(&loaded.log).ok_or(CreatePopError::EmptyLog)?;
@@ -187,7 +209,7 @@ fn resolve_role(
             role: role_name,
             relationship: relationship.name(),
             did,
-            version: args.version,
+            version,
         }),
     }
 }

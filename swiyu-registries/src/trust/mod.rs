@@ -1,6 +1,9 @@
 //! Async client for the SWIYU Trust Registry.
 
 mod fetch;
+mod onboarding;
+
+pub use onboarding::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
 
 use crate::common::{RegistryError, default_http_client};
 

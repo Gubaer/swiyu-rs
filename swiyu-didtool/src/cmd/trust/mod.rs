@@ -1,4 +1,5 @@
 pub mod lookup;
+pub mod onboard;
 pub mod verify;
 
 use swiyu_core::did::{DID, DIDError};

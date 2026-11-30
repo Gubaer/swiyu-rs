@@ -297,6 +297,18 @@ enum TrustCommand {
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
         trust_issuer: Option<String>,
     },
+    /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign a proof of possession per DID with its assertion key, and submit them all in one request. The application itself is still submitted in the portal.
+    Onboard {
+        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
+        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
+        trust_registry_api_url: Option<String>,
+        /// Validity of each proof of possession in seconds. The Trust Registry expects 24 hours.
+        #[arg(long, default_value_t = 86400)]
+        ttl: u64,
+        /// Fetch the challenges and create the proofs of possession, but do not submit them.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -625,6 +637,19 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     process::exit(2);
                 }
             },
+            TrustCommand::Onboard {
+                trust_registry_api_url,
+                ttl,
+                dry_run,
+            } => cmd::trust::onboard::cmd_onboard(
+                &store,
+                cmd::trust::onboard::OnboardArgs {
+                    trust_registry_api_url,
+                    ttl,
+                    dry_run,
+                },
+            )
+            .map_err(|e| e.into()),
         },
     }
 }
