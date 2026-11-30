@@ -13,6 +13,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::didlog::eddsa_jcs_2022_hash;
+use crate::multibase::{decode_base58btc, encode_base58btc};
 
 const PROOF_TYPE: &str = "DataIntegrityProof";
 
@@ -177,7 +178,7 @@ impl DataIntegrityProof {
     /// multibase-z encoding the cryptosuite specifies, and returns
     /// the assembled proof.
     pub fn from_signature(config: ProofConfig, signature: &[u8]) -> Self {
-        let proof_value = format!("z{}", bs58::encode(signature).into_string());
+        let proof_value = encode_base58btc(signature);
         Self {
             config,
             proof_value,
@@ -187,12 +188,8 @@ impl DataIntegrityProof {
     /// Decodes `proof_value` from multibase-z (the `z` prefix marks
     /// bs58btc) into the raw signature bytes.
     pub fn decode_signature(&self) -> Result<Vec<u8>, ProofError> {
-        let stripped = self.proof_value.strip_prefix('z').ok_or_else(|| {
-            ProofError::InvalidEncoding("proofValue does not start with multibase-z prefix".into())
-        })?;
-        bs58::decode(stripped)
-            .into_vec()
-            .map_err(|e| ProofError::InvalidEncoding(format!("bs58 decode failed: {e}")))
+        decode_base58btc(&self.proof_value)
+            .map_err(|error| ProofError::InvalidEncoding(format!("proofValue: {error}")))
     }
 }
 

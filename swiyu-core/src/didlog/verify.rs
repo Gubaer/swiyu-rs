@@ -25,6 +25,7 @@ use crate::did::DID;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
 use crate::didlog::{DIDDocState, DIDLog, DIDLogEntry, LogEntryFormat, eddsa_jcs_2022_hash};
+use crate::multibase::decode_base58btc;
 
 #[derive(Debug)]
 pub enum DIDLogVerifyError {
@@ -389,14 +390,12 @@ fn verify_proof(
         });
     }
 
-    let vk_bytes = decode_ed25519_multikey(multikey).map_err(|m| MalformedProof {
-        entry: i,
-        message: m,
-    })?;
-    let vk = VerifyingKey::from_bytes(&vk_bytes).map_err(|e| MalformedProof {
-        entry: i,
-        message: format!("invalid Ed25519 verifying key: {e}"),
-    })?;
+    let vk = PublicKeyMultibase::from_str(multikey)
+        .and_then(|multibase| VerifyingKey::try_from(&multibase))
+        .map_err(|e| MalformedProof {
+            entry: i,
+            message: e.to_string(),
+        })?;
 
     let mut config = proof_obj.clone();
     config.remove("proofValue");
@@ -411,9 +410,9 @@ fn verify_proof(
             entry: i,
             message: "proofValue missing or not a string".into(),
         })?;
-    let pv_bytes = decode_multibase_z(proof_value_str).map_err(|m| MalformedProof {
+    let pv_bytes = decode_base58btc(proof_value_str).map_err(|e| MalformedProof {
         entry: i,
-        message: m,
+        message: format!("proofValue: {e}"),
     })?;
     if pv_bytes.len() != 64 {
         return Err(MalformedProof {
@@ -437,34 +436,6 @@ fn parse_did_key_vm(vm: &str) -> Option<&str> {
         return None;
     }
     Some(mk1)
-}
-
-fn decode_ed25519_multikey(s: &str) -> Result<[u8; 32], String> {
-    let mb = PublicKeyMultibase::from_str(s).map_err(|e| e.to_string())?;
-    let bytes = mb.raw_key();
-    if bytes.len() != 34 {
-        return Err(format!(
-            "Ed25519 multikey must decode to 34 bytes, got {}",
-            bytes.len()
-        ));
-    }
-    if bytes[0] != 0xed || bytes[1] != 0x01 {
-        return Err(format!(
-            "multikey is not Ed25519 (multicodec {:02x}{:02x})",
-            bytes[0], bytes[1]
-        ));
-    }
-    let key: [u8; 32] = bytes[2..].try_into().expect("checked length above");
-    Ok(key)
-}
-
-fn decode_multibase_z(s: &str) -> Result<Vec<u8>, String> {
-    let rest = s
-        .strip_prefix('z')
-        .ok_or_else(|| format!("not a base58btc multibase string (no 'z' prefix): '{s}'"))?;
-    bs58::decode(rest)
-        .into_vec()
-        .map_err(|e| format!("base58 decode failed: {e}"))
 }
 
 #[cfg(test)]

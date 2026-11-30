@@ -2,6 +2,11 @@
 
 mod auth;
 mod error;
+// Only the registry clients use it; without any of their features it would be dead code.
+#[cfg(any(feature = "identifier", feature = "status", feature = "trust"))]
+mod http;
 
 pub use auth::AccessToken;
 pub use error::RegistryError;
+#[cfg(any(feature = "identifier", feature = "status", feature = "trust"))]
+pub(crate) use http::default_http_client;
