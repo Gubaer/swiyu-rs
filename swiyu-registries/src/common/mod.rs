@@ -9,4 +9,4 @@ mod http;
 pub use auth::AccessToken;
 pub use error::RegistryError;
 #[cfg(any(feature = "identifier", feature = "status", feature = "trust"))]
-pub(crate) use http::default_http_client;
+pub(crate) use http::{default_http_client, ensure_success};

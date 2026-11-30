@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tracing::Instrument;
 
-use crate::common::{AccessToken, RegistryError};
+use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
 
 /// Upper bound on pages fetched by [`IdentifierRegistryClient::list_identifier_entries`].
@@ -74,7 +74,11 @@ impl IdentifierRegistryClient {
         token: &AccessToken,
         partner_id: &str,
     ) -> Result<Vec<IdentifierEntry>, RegistryError> {
-        let span = tracing::debug_span!("list_identifier_entries", partner_id = partner_id);
+        let span = tracing::debug_span!(
+            "list_identifier_entries",
+            partner_id = partner_id,
+            status = tracing::field::Empty,
+        );
         async move {
             let mut entries = Vec::new();
             let mut page_number = 0;
@@ -119,15 +123,7 @@ impl IdentifierRegistryClient {
             .send()
             .await
             .map_err(RegistryError::Transport)?;
-
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(RegistryError::HttpStatus {
-                status: status.as_u16(),
-                body,
-            });
-        }
+        let response = ensure_success(response).await?;
 
         response.json().await.map_err(|error| {
             RegistryError::Decode(format!(
