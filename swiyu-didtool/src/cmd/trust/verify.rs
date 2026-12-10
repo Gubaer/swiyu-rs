@@ -10,7 +10,7 @@ use swiyu_core::diddoc::{DIDDoc, PublicKey};
 use swiyu_core::didlog::DIDDocState;
 use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
-use swiyu_core::truststatement::TrustStatement;
+use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::cmd::didlog::fetch_verified_log;
 use crate::cmd::http::{FetchOutcome, fetch_text};
@@ -41,29 +41,23 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     let did = resolve_did(store, &args.did)?;
     let did_str = did.to_string();
 
-    let array = super::fetch_statements(&base_url, &did)?;
+    let jwts = super::fetch_statements(&base_url, &did)?;
 
-    if array.is_empty() {
+    if jwts.is_empty() {
         print_header(&did_str, &expected_issuer);
         println!();
         println!("Verdict: 0 trusted statements out of 0 — entity is untrusted.");
         return Ok(VerifyOutcome::Untrusted);
     }
 
-    let mut decoded = Vec::with_capacity(array.len());
-    for (i, jwt) in array.iter().enumerate() {
-        let s = TrustStatement::try_from_jwt(jwt)
-            .map_err(|source| TrustError::Statement { n: i + 1, source })?;
-        decoded.push(s);
-    }
-    decoded.sort_by_key(|d| std::cmp::Reverse(d.iat));
+    let statements = super::parse_statements(&jwts)?;
 
-    let mut ctx = VerifyContext::new(expected_issuer);
+    let mut ctx = VerifyContext::new(expected_issuer, did_str.clone());
     let now = Utc::now().timestamp().max(0) as u64;
 
-    let mut reports = Vec::with_capacity(decoded.len());
-    for stmt in &decoded {
-        reports.push(verify_one(stmt, now, &mut ctx)?);
+    let mut reports = Vec::with_capacity(statements.len());
+    for statement in &statements {
+        reports.push(verify_one(statement, now, &mut ctx)?);
     }
 
     print_header(&did_str, &ctx.expected_issuer);
@@ -90,17 +84,17 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
 
 /// Per-invocation state threaded through the verification chain.
 ///
-/// Holds the expected SWIYU trust authority DID (used for both the issuer-allowlist check
-/// and the status-list signature check), plus two URL-keyed caches so a single command run
-/// performs at most one fetch per unique issuer DID and one per unique status-list URL,
-/// regardless of how many statements reference them.
+/// Holds the expected SWIYU trust statement issuer and the DID being verified,
+/// plus two caches so a single command run performs at most one fetch per
+/// unique issuer DID and one per unique status-list URL, regardless of how many
+/// statements reference them.
 struct VerifyContext {
-    /// The well-known SWIYU trust issuer DID (from `--trust-issuer` /
-    /// `SWIYU_TRUST_ISSUER_DID`). `payload.iss` of every trust statement must equal this,
-    /// and the status list it points to must be signed by this same DID. Empirically
-    /// confirmed against the SWIYU integration environment: SWIYU signs both the trust
-    /// statement and its status list with the same DID.
+    /// The SWIYU trust statement issuer (from `--trust-issuer` /
+    /// `SWIYU_TRUST_ISSUER_DID`). The DID in every statement's `kid` must equal
+    /// this, and the status list a statement points to must be signed by it.
     expected_issuer: String,
+    /// The DID being verified; every statement's `sub` must equal it.
+    subject: String,
     /// Cache of issuer DID documents, keyed by DID string. Populated on first reference;
     /// re-used for both the trust-statement signature check and the status-list signature
     /// check (which both resolve their `kid` against the issuer DID's verification methods).
@@ -112,9 +106,10 @@ struct VerifyContext {
 }
 
 impl VerifyContext {
-    fn new(expected_issuer: String) -> Self {
+    fn new(expected_issuer: String, subject: String) -> Self {
         Self {
             expected_issuer,
+            subject,
             issuer_docs: HashMap::new(),
             status_lists: HashMap::new(),
         }
@@ -123,8 +118,9 @@ impl VerifyContext {
 
 #[derive(Debug)]
 struct Report<'s> {
-    statement: &'s TrustStatement,
-    iss_check: Check,
+    statement: &'s IdentityTrustStatement,
+    issuer_check: Check,
+    subject_check: Check,
     signature_check: Check,
     freshness_check: Check,
     status_check: Check,
@@ -159,42 +155,39 @@ impl Check {
 }
 
 fn verify_one<'s>(
-    stmt: &'s TrustStatement,
+    statement: &'s IdentityTrustStatement,
     now: u64,
     ctx: &mut VerifyContext,
 ) -> Result<Report<'s>, VerifyError> {
-    // 1. Issuer allowlist.
-    let iss_check = if stmt.iss == ctx.expected_issuer {
-        Check::Ok("matches expected issuer".into())
-    } else {
-        Check::Fail(format!("{} (does not match expected issuer)", stmt.iss))
-    };
+    let issuer_check = check_issuer(statement, &ctx.expected_issuer);
+    let subject_check = check_subject(statement, &ctx.subject);
 
-    // 2-3. Issuer DID resolution + signature.
-    let signature_check = if !iss_check.passed() {
+    // The issuer's key is only fetched for an issuer that is trusted anyway.
+    let signature_check = if issuer_check.passed() {
+        verify_signature(statement, ctx)?
+    } else {
         Check::Skip("(issuer mismatch)".into())
-    } else {
-        verify_signature(stmt, ctx)?
     };
 
-    // 4. Freshness — independent of iss/signature.
-    let freshness_check = check_freshness(stmt, now);
+    let freshness_check = check_freshness(statement, now);
 
-    // 5. Status list — only meaningful if the signature is trusted.
-    let status_check = if !signature_check.passed() {
+    // The status list is only meaningful if the signature is trusted.
+    let status_check = if signature_check.passed() {
+        check_status(statement, ctx)?
+    } else {
         Check::Skip("(would only matter if signature were trusted)".into())
-    } else {
-        check_status(stmt, ctx)?
     };
 
-    let verdict = iss_check.passed()
+    let verdict = issuer_check.passed()
+        && subject_check.passed()
         && signature_check.passed()
         && freshness_check.passed()
         && status_check.passed();
 
     Ok(Report {
-        statement: stmt,
-        iss_check,
+        statement,
+        issuer_check,
+        subject_check,
         signature_check,
         freshness_check,
         status_check,
@@ -202,26 +195,38 @@ fn verify_one<'s>(
     })
 }
 
-fn verify_signature(stmt: &TrustStatement, ctx: &mut VerifyContext) -> Result<Check, VerifyError> {
-    if stmt.alg != "ES256" {
-        return Ok(Check::Fail(format!(
-            "unsupported alg '{}' (expected ES256)",
-            stmt.alg
-        )));
+fn check_issuer(statement: &IdentityTrustStatement, expected_issuer: &str) -> Check {
+    if statement.issuer() == expected_issuer {
+        Check::Ok("matches expected issuer".into())
+    } else {
+        Check::Fail(format!(
+            "{} (does not match expected issuer)",
+            statement.issuer()
+        ))
     }
-    let kid_did = match stmt.kid.split_once('#') {
-        Some((d, _)) => d,
-        None => return Ok(Check::Fail(format!("kid '{}' has no fragment", stmt.kid))),
-    };
+}
 
-    let doc = load_issuer_doc(kid_did, &mut ctx.issuer_docs)?;
-    let vk = match find_verifying_key(doc, &stmt.kid) {
-        Ok(vk) => vk,
+fn check_subject(statement: &IdentityTrustStatement, subject: &str) -> Check {
+    if statement.sub == subject {
+        Check::Ok("matches the verified DID".into())
+    } else {
+        Check::Fail(format!("{} (not the verified DID)", statement.sub))
+    }
+}
+
+fn verify_signature(
+    statement: &IdentityTrustStatement,
+    ctx: &mut VerifyContext,
+) -> Result<Check, VerifyError> {
+    // Parsing guarantees ES256 and a kid of the form `<issuer DID>#<key id>`.
+    let doc = load_issuer_doc(statement.issuer(), &mut ctx.issuer_docs)?;
+    let key = match find_verifying_key(doc, &statement.kid) {
+        Ok(key) => key,
         Err(reason) => return Ok(Check::Fail(reason)),
     };
 
-    match vk.verify(stmt.signing_input.as_bytes(), &stmt.signature) {
-        Ok(()) => Ok(Check::Ok(format!("valid (kid: {})", stmt.kid))),
+    match key.verify(statement.signing_input.as_bytes(), &statement.signature) {
+        Ok(()) => Ok(Check::Ok(format!("valid (kid: {})", statement.kid))),
         Err(JwsVerifyError::InvalidSignatureLength { .. }) => Ok(Check::Fail(
             "signature bytes are not a valid ES256 signature".into(),
         )),
@@ -229,39 +234,39 @@ fn verify_signature(stmt: &TrustStatement, ctx: &mut VerifyContext) -> Result<Ch
     }
 }
 
-fn check_freshness(stmt: &TrustStatement, now: u64) -> Check {
-    if let Some(nbf) = stmt.nbf
-        && now < nbf
+fn check_freshness(statement: &IdentityTrustStatement, now: u64) -> Check {
+    if let Some(not_before) = statement.nbf
+        && now < not_before
     {
-        return Check::Fail(format!("now < nbf ({} < {})", iso8601(now), iso8601(nbf)));
+        return Check::Fail(format!(
+            "now < nbf ({} < {})",
+            iso8601(now),
+            iso8601(not_before)
+        ));
     }
-    if let Some(exp) = stmt.exp
-        && now >= exp
-    {
-        return Check::Fail(format!("expired at {}", iso8601(exp)));
+    if now >= statement.exp {
+        return Check::Fail(format!("expired at {}", iso8601(statement.exp)));
     }
-    let nbf = stmt.nbf.map(iso8601).unwrap_or_else(|| "—".into());
-    let exp = stmt.exp.map(iso8601).unwrap_or_else(|| "—".into());
-    Check::Ok(format!("now within nbf..exp ({nbf}..{exp})"))
+    let not_before = statement.nbf.map(iso8601).unwrap_or_else(|| "—".into());
+    Check::Ok(format!(
+        "now within nbf..exp ({not_before}..{})",
+        iso8601(statement.exp)
+    ))
 }
 
-fn check_status(stmt: &TrustStatement, ctx: &mut VerifyContext) -> Result<Check, VerifyError> {
-    let info = match &stmt.status {
-        Some(s) => s,
-        None => return Ok(Check::Fail("no status_list claim in payload".into())),
-    };
-    let list = load_status_list(info.uri(), ctx)?;
+fn check_status(
+    statement: &IdentityTrustStatement,
+    ctx: &mut VerifyContext,
+) -> Result<Check, VerifyError> {
+    let pointer = &statement.status;
+    let list = load_status_list(pointer.uri(), ctx)?;
     let bits = list.bits();
-    let value = list.value_at(info.idx())?;
-    Ok(match value {
-        StatusValue::Valid => Check::Ok(format!("valid (idx={}, bits={bits})", info.idx())),
-        StatusValue::Revoked => Check::Fail(format!("revoked (idx={}, bits={bits})", info.idx())),
-        StatusValue::Suspended => {
-            Check::Fail(format!("suspended (idx={}, bits={bits})", info.idx()))
-        }
-        StatusValue::Reserved(n) => {
-            Check::Fail(format!("reserved={n} (idx={}, bits={bits})", info.idx()))
-        }
+    let idx = pointer.idx();
+    Ok(match list.value_at(idx)? {
+        StatusValue::Valid => Check::Ok(format!("valid (idx={idx}, bits={bits})")),
+        StatusValue::Revoked => Check::Fail(format!("revoked (idx={idx}, bits={bits})")),
+        StatusValue::Suspended => Check::Fail(format!("suspended (idx={idx}, bits={bits})")),
+        StatusValue::Reserved(n) => Check::Fail(format!("reserved={n} (idx={idx}, bits={bits})")),
     })
 }
 
@@ -385,7 +390,8 @@ fn parse_and_verify_status_list(
                 reason: format!("signature not base64url: {e}"),
             })?;
 
-    // Verify alg is ES256 and kid points at the expected issuer DID.
+    // The status list must be signed by the statement's issuer. A status list
+    // is only checked for a statement whose issuer is the expected one.
     let alg = header
         .get("alg")
         .and_then(Value::as_str)
@@ -448,43 +454,29 @@ fn print_header(did: &str, expected_issuer: &str) {
 }
 
 fn print_report(n: usize, r: &Report<'_>) {
-    let s = r.statement;
-    println!("#{n}  {}", s.vct);
-    println!("  iat (issued at):    {}", iso8601(s.iat));
+    let statement = r.statement;
     println!(
-        "  iss (issuer):       {} {}",
-        r.iss_check.marker(),
-        r.iss_check.message()
+        "#{n}  identity trust statement ({})",
+        statement.profile_version
     );
+    println!("  iat (issued at):    {}", iso8601(statement.iat));
+    print_check("issuer:", &r.issuer_check);
+    print_check("subject:", &r.subject_check);
+    print_check("signature:", &r.signature_check);
+    print_check("freshness:", &r.freshness_check);
+    print_check("status:", &r.status_check);
+    println!("  entity name:        {}", statement.entity_name);
+    for (language_tag, name) in &statement.entity_name_localized {
+        println!("                      {language_tag}: {name}");
+    }
     println!(
-        "  signature:          {} {}",
-        r.signature_check.marker(),
-        r.signature_check.message()
-    );
-    println!(
-        "  freshness:          {} {}",
-        r.freshness_check.marker(),
-        r.freshness_check.message()
-    );
-    println!(
-        "  status:             {} {}",
-        r.status_check.marker(),
-        r.status_check.message()
-    );
-    if !s.entity_name.is_empty() {
-        let mut first = true;
-        for (lang, name) in &s.entity_name {
-            if first {
-                println!("  entity name:        {lang}: {name}");
-                first = false;
-            } else {
-                println!("                      {lang}: {name}");
-            }
+        "  state actor:        {}",
+        if statement.is_state_actor {
+            "yes"
+        } else {
+            "no"
         }
-    }
-    if let Some(b) = s.is_state_actor {
-        println!("  state actor:        {}", if b { "yes" } else { "no" });
-    }
+    );
     println!(
         "  verdict:            {}  {}",
         if r.verdict { "[ok]  " } else { "[fail]" },
@@ -492,48 +484,92 @@ fn print_report(n: usize, r: &Report<'_>) {
     );
 }
 
+fn print_check(label: &str, check: &Check) {
+    println!("  {label:<19} {} {}", check.marker(), check.message());
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::build_identity_statement_jwt;
     use super::*;
+    use serde_json::json;
 
     // Bitstring slot-reading is exhaustively covered by `swiyu_core::statuslist`'s
     // unit tests; we don't duplicate that surface here.
 
+    const SUBJECT: &str = "did:webvh:QmSubject:actor.example.com";
+    const ISSUER: &str = "did:webvh:QmIssuer:trust.example.com";
+
+    fn statement(payload_overrides: serde_json::Value) -> IdentityTrustStatement {
+        build_identity_statement_jwt(SUBJECT, payload_overrides)
+            .parse()
+            .unwrap()
+    }
+
+    fn window(not_before: Option<u64>, expires: u64) -> IdentityTrustStatement {
+        let mut overrides = json!({ "exp": expires });
+        if let Some(not_before) = not_before {
+            overrides["nbf"] = json!(not_before);
+        }
+        statement(overrides)
+    }
+
     #[test]
     fn check_freshness_within_window() {
-        let stmt = stub_statement(Some(1000), Some(2000));
-        let c = check_freshness(&stmt, 1500);
-        assert!(c.passed());
+        assert!(check_freshness(&window(Some(1000), 2000), 1500).passed());
+    }
+
+    #[test]
+    fn check_freshness_without_nbf() {
+        assert!(check_freshness(&window(None, 2000), 1500).passed());
     }
 
     #[test]
     fn check_freshness_before_nbf() {
-        let stmt = stub_statement(Some(1000), Some(2000));
-        let c = check_freshness(&stmt, 500);
-        assert!(matches!(c, Check::Fail(_)));
+        let check = check_freshness(&window(Some(1000), 2000), 500);
+        assert!(matches!(check, Check::Fail(_)));
     }
 
     #[test]
     fn check_freshness_after_exp() {
-        let stmt = stub_statement(Some(1000), Some(2000));
-        let c = check_freshness(&stmt, 3000);
-        assert!(matches!(c, Check::Fail(_)));
+        let check = check_freshness(&window(Some(1000), 2000), 3000);
+        assert!(matches!(check, Check::Fail(_)));
     }
 
-    fn stub_statement(nbf: Option<u64>, exp: Option<u64>) -> TrustStatement {
-        TrustStatement {
-            vct: "TrustStatementIdentityV1".into(),
-            iss: "did:tdw:abc".into(),
-            iat: 1000,
-            nbf,
-            exp,
-            entity_name: Default::default(),
-            is_state_actor: None,
-            status: None,
-            kid: "did:tdw:abc#assert-key-02".into(),
-            alg: "ES256".into(),
-            signing_input: String::new(),
-            signature: vec![],
-        }
+    #[test]
+    fn issuer_is_taken_from_the_kid() {
+        let statement = statement(json!({}));
+        assert!(check_issuer(&statement, ISSUER).passed());
+        assert!(matches!(
+            check_issuer(&statement, "did:webvh:QmOther:trust.example.com"),
+            Check::Fail(_)
+        ));
+    }
+
+    #[test]
+    fn statement_about_another_did_fails_the_subject_check() {
+        let statement = statement(json!({}));
+        assert!(check_subject(&statement, SUBJECT).passed());
+        assert!(matches!(
+            check_subject(&statement, "did:webvh:QmOther:actor.example.com"),
+            Check::Fail(_)
+        ));
+    }
+
+    // With a foreign issuer, no network access happens: the signature and
+    // status checks are skipped, so the context's caches stay empty.
+    #[test]
+    fn foreign_issuer_is_untrusted_without_fetching_anything() {
+        let statement = statement(json!({ "exp": 4_000_000_000u64 }));
+        let mut ctx =
+            VerifyContext::new("did:webvh:QmOther:trust.example.com".into(), SUBJECT.into());
+        let report = verify_one(&statement, 1_800_000_000, &mut ctx).unwrap();
+
+        assert!(!report.verdict);
+        assert!(matches!(report.signature_check, Check::Skip(_)));
+        assert!(matches!(report.status_check, Check::Skip(_)));
+        assert!(report.freshness_check.passed());
+        assert!(ctx.issuer_docs.is_empty());
+        assert!(ctx.status_lists.is_empty());
     }
 }

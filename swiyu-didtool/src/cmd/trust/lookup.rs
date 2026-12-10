@@ -5,7 +5,7 @@ use swiyu_core::truststatement::IdentityTrustStatement;
 use crate::cmd::{iso8601, resolve_did};
 use crate::keystore::KeyStore;
 
-use super::TrustError;
+use super::{TrustError, parse_statements};
 
 // Re-export the shared error type as `LookupError` for clarity at call sites.
 pub use super::TrustError as LookupError;
@@ -57,22 +57,6 @@ fn process_statements(
         print!("{}", describe_statement(index + 1, statement, did));
     }
     Ok(LookupOutcome::Found)
-}
-
-/// Parses the statements, newest first.
-fn parse_statements(jwts: &[String]) -> Result<Vec<IdentityTrustStatement>, LookupError> {
-    let mut statements = Vec::with_capacity(jwts.len());
-    for (index, jwt) in jwts.iter().enumerate() {
-        let statement = jwt.parse::<IdentityTrustStatement>().map_err(|source| {
-            TrustError::IdentityStatement {
-                n: index + 1,
-                source,
-            }
-        })?;
-        statements.push(statement);
-    }
-    statements.sort_by_key(|statement| std::cmp::Reverse(statement.iat));
-    Ok(statements)
 }
 
 fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_did: &str) -> String {
@@ -127,6 +111,7 @@ fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_di
 mod tests {
     use super::super::build_identity_statement_jwt;
     use super::*;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
 
     const SUBJECT: &str = "did:webvh:QmSubject:actor.example.com";
@@ -159,7 +144,8 @@ mod tests {
 
     #[test]
     fn a_trust_protocol_1_statement_is_rejected_with_a_clear_message() {
-        let v1 = super::super::build_jwt(json!({}), vec![]);
+        let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"vc+sd-jwt","alg":"ES256"}"#);
+        let v1 = format!("{header}.e30.c2ln~");
         let error = process_statements(SUBJECT, vec![v1], false).unwrap_err();
         assert!(error.to_string().contains("Trust Protocol 1.0"));
     }

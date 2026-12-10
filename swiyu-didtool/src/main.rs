@@ -293,7 +293,7 @@ enum TrustCommand {
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
-        /// The well-known SWIYU trust authority's DID. Allowlist for `payload.iss` and signer of the status list.
+        /// DID of the SWIYU trust statement issuer. Every statement must be signed by it (the DID in its `kid`), and so must the status list the statement points to.
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
         trust_issuer: Option<String>,
     },
