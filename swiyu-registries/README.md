@@ -10,7 +10,7 @@ Each registry has its own submodule, gated behind a Cargo feature of the same na
 |---------------|---------------|------------------------------|-------------------------------------------------------------------------------------------------|
 | `identifier`  | `identifier`  | `IdentifierRegistryClient`   | Allocate identifier entries, publish DIDLog lines, fetch DIDLogs via the public resolver URL.   |
 | `status`      | `status`      | `StatusRegistryClient`       | Create, list, and update status-list entries.                                                   |
-| `trust`       | —             | —                            | Reserved for the upcoming Trust Registry client. Not implemented yet.                           |
+| `trust`       | `trust`       | `TrustRegistryClient`        | Fetch identity trust statements (Trust Protocol 2.0), submit trust-onboarding proofs of possession. |
 
 The `identifier` feature is enabled by default.
 
@@ -55,7 +55,7 @@ Work in progress. APIs are not yet stable.
 |-----------------------|-----------------------------------------------------------|
 | Identifier Registry   | yes                                                       |
 | Status Registry       | partial — exercised in unit tests against `wiremock`      |
-| Trust Registry        | not implemented                                           |
+| Trust Registry        | partial — onboarding endpoint reached (no open submission yet); statement fetch in unit tests only |
 
 ## License
 

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tracing::Instrument;
 
-use crate::common::{AccessToken, RegistryError, ensure_success};
+use crate::common::{AccessToken, ListPage, RegistryError, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
 
 /// Upper bound on pages fetched by [`IdentifierRegistryClient::list_identifier_entries`].
@@ -39,19 +39,6 @@ impl IdentifierEntry {
     }
 }
 
-#[derive(Deserialize)]
-struct EntryPage {
-    content: Vec<IdentifierEntry>,
-    page: PageInfo,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PageInfo {
-    number: u32,
-    total_pages: u32,
-}
-
 impl IdentifierRegistryClient {
     /// Lists all identifier entries of `partner_id`, following the
     /// registry's pagination.
@@ -85,10 +72,12 @@ impl IdentifierRegistryClient {
             loop {
                 let page = self.fetch_entry_page(token, partner_id, page_number).await?;
                 entries.extend(page.content);
-                if page.page.number + 1 >= page.page.total_pages {
+                if page.page.is_last() {
                     return Ok(entries);
                 }
-                page_number = page.page.number + 1;
+                // Counted here, not taken from the response, so a registry that
+                // keeps answering with the same page cannot loop forever.
+                page_number += 1;
                 if page_number >= MAX_PAGES {
                     return Err(RegistryError::Decode(format!(
                         "registry reports {} pages of identifier entries, more than the {MAX_PAGES} supported",
@@ -106,7 +95,7 @@ impl IdentifierRegistryClient {
         token: &AccessToken,
         partner_id: &str,
         page_number: u32,
-    ) -> Result<EntryPage, RegistryError> {
+    ) -> Result<ListPage<IdentifierEntry>, RegistryError> {
         // The trailing slash is part of the path as the registry serves it.
         let endpoint = format!(
             "{}/api/v1/identifier/business-entities/{}/identifier/",
