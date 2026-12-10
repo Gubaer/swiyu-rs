@@ -5,7 +5,7 @@ pub mod verify;
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::statuslist::StatusListError;
-use swiyu_core::truststatement::TrustStatementError;
+use swiyu_core::truststatement::{IdentityTrustStatementError, TrustStatementError};
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::trust::TrustRegistryClient;
 
@@ -31,6 +31,12 @@ pub enum TrustError {
         n: usize,
         #[source]
         source: TrustStatementError,
+    },
+    #[error("trust statement #{n} is malformed: {source}")]
+    IdentityStatement {
+        n: usize,
+        #[source]
+        source: IdentityTrustStatementError,
     },
     #[error("cannot resolve issuer DID log for '{iss}': {reason}")]
     IssuerResolution { iss: String, reason: String },
@@ -121,7 +127,39 @@ pub(crate) fn build_jwt(payload_extra: Value, disclosures: Vec<serde_json::Value
     out
 }
 
+/// Builds an identity trust statement (Trust Protocol 2.0) about `subject`,
+/// issued by `did:webvh:QmIssuer:trust.example.com`. `payload_overrides`
+/// replace or add payload claims. The signature segment is junk.
 #[cfg(test)]
-pub(crate) fn is_state_actor_disclosure(b: bool) -> serde_json::Value {
-    serde_json::json!(["rIPBffSxmopF09SQ2-gjaQ", "isStateActor", b])
+pub(crate) fn build_identity_statement_jwt(subject: &str, payload_overrides: Value) -> String {
+    use serde_json::json;
+    let header = json!({
+        "typ": "swiyu-identity-trust-statement+jwt",
+        "profile_version": "swiss-profile-trust:1.0.0",
+        "alg": "ES256",
+        "kid": "did:webvh:QmIssuer:trust.example.com#assert-key-01",
+    });
+    let mut payload = json!({
+        "sub": subject,
+        "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
+        "iat": 1776683538u64,
+        "exp": 1798761600u64,
+        "status": {
+            "status_list": {
+                "idx": 7,
+                "uri": "https://status-reg.example.com/api/v1/statuslist/abc.jwt",
+            }
+        },
+        "entity_name": "Example AG",
+        "is_state_actor": false,
+    });
+    if let Some(overrides) = payload_overrides.as_object() {
+        for (claim, value) in overrides {
+            payload[claim] = value.clone();
+        }
+    }
+    let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
+    let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
+    let signature_b64 = URL_SAFE_NO_PAD.encode(b"junk-signature-not-verified");
+    format!("{header_b64}.{payload_b64}.{signature_b64}")
 }
