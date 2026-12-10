@@ -101,8 +101,10 @@ impl std::error::Error for StatusListError {}
 pub struct StatusListPointer {
     /// Issuer-supplied type tag, e.g. `"SwissTokenStatusList-1.0"`. Stored
     /// verbatim; not interpreted by this crate (slot-width interpretation comes
-    /// from the fetched list's `bits` field, not this tag).
-    type_: String,
+    /// from the fetched list's `bits` field, not this tag). `None` when absent:
+    /// the Token Status List draft defines only `idx` and `uri`, and Trust
+    /// Protocol 2.0 trust statements omit the tag.
+    type_: Option<String>,
     /// 0-based index of this credential's slot in the bitstring.
     idx: u64,
     /// HTTPS URL where the status-list JWT is served.
@@ -111,11 +113,15 @@ pub struct StatusListPointer {
 
 impl StatusListPointer {
     pub fn new(type_: String, idx: u64, uri: String) -> Self {
-        Self { type_, idx, uri }
+        Self {
+            type_: Some(type_),
+            idx,
+            uri,
+        }
     }
 
-    pub fn type_(&self) -> &str {
-        &self.type_
+    pub fn type_(&self) -> Option<&str> {
+        self.type_.as_deref()
     }
 
     pub fn idx(&self) -> u64 {
@@ -128,7 +134,7 @@ impl StatusListPointer {
 }
 
 /// Parses the `status_list` object embedded inside an SD-JWT VC's
-/// `payload.status` claim. Expects `type`, `idx`, `uri` fields.
+/// `payload.status` claim. Requires `idx` and `uri`; `type` is optional.
 impl TryFrom<&Value> for StatusListPointer {
     type Error = StatusListError;
 
@@ -136,12 +142,15 @@ impl TryFrom<&Value> for StatusListPointer {
         let obj = v
             .as_object()
             .ok_or(StatusListError::InvalidFieldType("status_list"))?;
-        let type_ = obj
-            .get("type")
-            .ok_or(StatusListError::MissingField("type"))?
-            .as_str()
-            .ok_or(StatusListError::InvalidFieldType("type"))?
-            .to_string();
+        let type_ = match obj.get("type") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .ok_or(StatusListError::InvalidFieldType("type"))?
+                    .to_string(),
+            ),
+        };
         let idx = obj
             .get("idx")
             .ok_or(StatusListError::MissingField("idx"))?
@@ -161,11 +170,14 @@ impl TryFrom<&Value> for StatusListPointer {
 /// `payload.status.status_list`. Inverse of `TryFrom<&Value>`.
 impl From<&StatusListPointer> for Value {
     fn from(pointer: &StatusListPointer) -> Self {
-        json!({
-            "type": pointer.type_,
+        let mut value = json!({
             "idx": pointer.idx,
             "uri": pointer.uri,
-        })
+        });
+        if let Some(type_) = &pointer.type_ {
+            value["type"] = json!(type_);
+        }
+        value
     }
 }
 
@@ -747,9 +759,27 @@ mod tests {
             "uri": "https://status-reg.example.com/list.jwt",
         });
         let p = StatusListPointer::try_from(&v).unwrap();
-        assert_eq!(p.type_(), "SwissTokenStatusList-1.0");
+        assert_eq!(p.type_(), Some("SwissTokenStatusList-1.0"));
         assert_eq!(p.idx(), 643);
         assert_eq!(p.uri(), "https://status-reg.example.com/list.jwt");
+    }
+
+    #[test]
+    fn pointer_without_type_is_accepted() {
+        let v = json!({ "idx": 23u64, "uri": "https://status-reg.example.com/list.jwt" });
+        let p = StatusListPointer::try_from(&v).unwrap();
+        assert_eq!(p.type_(), None);
+        assert_eq!(p.idx(), 23);
+        assert_eq!(Value::from(&p), v);
+    }
+
+    #[test]
+    fn pointer_type_wrong_type() {
+        let v = json!({ "type": 1, "idx": 23u64, "uri": "y" });
+        assert_eq!(
+            StatusListPointer::try_from(&v).unwrap_err(),
+            StatusListError::InvalidFieldType("type")
+        );
     }
 
     #[test]

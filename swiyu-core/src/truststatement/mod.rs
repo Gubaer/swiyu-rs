@@ -8,6 +8,15 @@
 //!
 //! Pure: no I/O, no async, no signature verification. Fetching from the trust
 //! registry and verifying signatures live in the consuming application.
+//!
+//! [`IdentityTrustStatement`] is the Trust Protocol 2.0 identity trust
+//! statement, which replaces [`TrustStatement`].
+
+mod identity;
+
+pub use identity::{
+    IDENTITY_TRUST_STATEMENT_TYP, IdentityTrustStatement, IdentityTrustStatementError, RegistryId,
+};
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;

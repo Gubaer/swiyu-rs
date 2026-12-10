@@ -98,7 +98,11 @@ fn print_statement(n: usize, s: &TrustStatement) {
         }
     );
     if let Some(st) = &s.status {
-        println!("  status:            {} idx={}", st.type_(), st.idx());
+        println!(
+            "  status:            {} idx={}",
+            st.type_().unwrap_or("(no type)"),
+            st.idx()
+        );
         println!("                     {}", st.uri());
     }
 }

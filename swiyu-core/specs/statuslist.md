@@ -8,7 +8,7 @@ The module is **I/O-free**. Fetching a status-list JWT and verifying its signatu
 
 Two distinct types:
 
-* **`StatusListPointer`** — the small object embedded at `payload.status.status_list` of an SD-JWT VC. Tells a verifier which list to fetch and which slot within it represents the credential. Fields: `type`, `idx`, `uri`.
+* **`StatusListPointer`** — the small object embedded at `payload.status.status_list` of an SD-JWT VC. Tells a verifier which list to fetch and which slot within it represents the credential. Fields: `idx`, `uri`, and an optional `type` (the Token Status List draft defines only `idx` and `uri`; Trust Protocol 2.0 trust statements omit `type`).
 * **`StatusList`** — the decoded, decompressed bitstring carried by the status-list JWT itself. Constructed from the JWT's `payload.status_list` object; queried by 0-based slot index.
 
 Slot values are interpreted via **`StatusValue`**:
@@ -29,7 +29,7 @@ Slot values are interpreted via **`StatusValue`**:
 
 ## Public types
 
-* `StatusListPointer` — a public struct with private fields `type_`, `idx`, `uri`. Provide `new`, getters (`type_()`, `idx()`, `uri()`), and the conversion traits `TryFrom<&Value>` (parse) and `From<&StatusListPointer> for Value` (serialise).
+* `StatusListPointer` — a public struct with private fields `type_`, `idx`, `uri`. Provide `new`, getters (`type_()` returning `Option<&str>`, `idx()`, `uri()`), and the conversion traits `TryFrom<&Value>` (parse) and `From<&StatusListPointer> for Value` (serialise).
 * `StatusList` — a public struct with private fields `bits` and `bytes`. Provide `new`, `from_raw`, `bits()`, `as_bytes()`, `len()`, `is_empty()`, `value_at()`, `set_at()`, plus the conversion traits `TryFrom<&Value>` (parse) and `From<&StatusList> for Value` (serialise).
 * `StatusValue` — a public enum with variants `Valid`, `Revoked`, `Suspended`, `Reserved(u8)`. Provide `is_valid()`, plus the width-agnostic numeric conversions `From<StatusValue> for u8` (`Valid=0`, `Revoked=1`, `Suspended=2`, `Reserved(n)=n`) and `From<u8> for StatusValue` (`0/1/2` map to the named variants, anything else falls into `Reserved`). The width-aware encoder used by `StatusList::set_at` (which fails when a value doesn't fit in `bits`) is an internal helper.
 * `StatusListJwtHeader` — a public struct with private fields `alg`, `typ`, `kid`. Provide `new`, getters, and `TryFrom<&Value>` / `From<&StatusListJwtHeader> for Value`. Application policy on `alg` (e.g. requiring `ES256`) and on `kid` (anchoring to a known DID) lives in the consumer; this struct only owns the wire shape.
@@ -47,8 +47,8 @@ Top-level constants on the module, holding the values producer (issuer) and cons
 
 ## Operations on `StatusListPointer`
 
-* `TryFrom<&Value> for StatusListPointer` — parses a JSON object with required string `type`, integer `idx`, string `uri`. Missing or wrong-typed fields return the corresponding `StatusListError` variant.
-* `From<&StatusListPointer> for Value` — emits `{ "type": <type_>, "idx": <idx>, "uri": <uri> }`. Inverse of `TryFrom<&Value>`.
+* `TryFrom<&Value> for StatusListPointer` — parses a JSON object with required integer `idx`, required string `uri` and optional string `type`. Missing or wrong-typed fields return the corresponding `StatusListError` variant.
+* `From<&StatusListPointer> for Value` — emits `{ "idx": <idx>, "uri": <uri> }`, plus `"type": <type_>` when a type is set. Inverse of `TryFrom<&Value>`.
 
 ## Operations on `StatusList`
 
