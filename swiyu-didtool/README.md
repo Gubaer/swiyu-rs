@@ -184,34 +184,37 @@ didtool pop verify --jwt "$(cat pop.jwt)"
 didtool pop verify --jwt-file pop.jwt --did did:tdw:Qmb7D2murY... --nonce "<challenge>"
 ```
 
-Look up the SWIYU trust granted to a DID — displays the disclosed claims
-(entity name per locale, state-actor flag, status list pointer). Display only;
-signatures and revocation are not checked. Exit codes are `0` (statements
-found), `1` (none found — i.e. *untrusted*), `2` (operational error):
+Look up the SWIYU trust granted to a DID — displays its identity trust
+statements (Trust Protocol 2.0): issuer, subject, validity, entity name with
+localized variants, state-actor flag, registry IDs (e.g. the Swiss UID) and
+status list pointer. Display only; signatures and revocation are not checked.
+Exit codes are `0` (statements found), `1` (none found — i.e. *untrusted*), `2`
+(operational error):
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL set in .env.
-didtool trust lookup --did did:tdw:QmPAaz...
+didtool trust lookup --did did:webvh:QmdPxn...
 
 # Or via the flag.
-didtool trust lookup --did did:tdw:QmPAaz... \
+didtool trust lookup --did did:webvh:QmdPxn... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch
 ```
 
-Verify that a DID is currently vouched-for by SWIYU — checks the issuer
-allowlist, ES256 signature, freshness (`nbf`/`exp`), and revocation via the
-issuer-signed status list. Reports a per-statement breakdown plus an overall
-verdict. Exit codes are `0` (trusted), `1` (untrusted — no statement passes
-all checks), `2` (operational error):
+Verify that a DID is currently vouched-for by SWIYU — checks per statement that
+it comes from the expected trust statement issuer, is about this DID, carries a
+valid ES256 signature, is fresh (`nbf`/`exp`), and is not revoked according to
+the issuer-signed status list. Reports a per-statement breakdown plus an overall
+verdict. Exit codes are `0` (trusted), `1` (untrusted — no statement passes all
+checks), `2` (operational error):
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL and SWIYU_TRUST_ISSUER_DID set in .env.
-didtool trust verify --did did:tdw:QmPAaz...
+didtool trust verify --did did:webvh:QmdPxn...
 
 # Or with the flags.
-didtool trust verify --did did:tdw:QmPAaz... \
+didtool trust verify --did did:webvh:QmdPxn... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch \
-    --trust-issuer did:tdw:QmWrXW...:2e246676-...
+    --trust-issuer did:webvh:QmdVPc...:4c131dc4-...
 ```
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the

@@ -41,7 +41,7 @@ ENV DIDTOOL_KEYSTORE=/data/keys \
     SWIYU_IDENTIFIER_REGISTRY_URL=https://identifier-reg-api.trust-infra.swiyu-int.admin.ch \
     SWIYU_TRUST_REGISTRY_URL=https://trust-reg.trust-infra.swiyu-int.admin.ch \
     SWIYU_TRUST_REGISTRY_API_URL=https://trust-reg-api.trust-infra.swiyu-int.admin.ch \
-    SWIYU_TRUST_ISSUER_DID=did:tdw:QmWrXWFEDenvoYWFXxSQGFCa6Pi22Cdsg2r6weGhY2ChiQ:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2e246676-209a-4c21-aceb-721f8a90b212
+    SWIYU_TRUST_ISSUER_DID=did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
 
 RUN mkdir -p /data/keys && chown -R didtool:didtool /data
 

@@ -295,58 +295,69 @@ Mit freundlichen Grüssen
 Vorname, Nachname
 ```
 
-The SWIYU organisation will respond by email within a few business days. After that confirmation, you can verify whether the DID is bound to the business partner. The example below uses a DID that has already been successfully bound to the business partner kacon gmbh:
+The SWIYU organisation will respond by email within a few business days. After that confirmation, you can verify whether the DID is bound to the business partner.
+
+Since the switch to Trust Protocol 2.0, the trust registry only serves identity trust statements issued under the new protocol. The kacon gmbh DID above was onboarded under Trust Protocol 1.0 and has no such statement, so the example below uses the DID of the "Beta Credential Service", which has:
 
 ```bash
 # look up whether the DID is bound to a business partner
 didtool trust lookup \
-    --did did:tdw:QmPAazvipE6c5RgGhR5moLsrerxhbd1r6nm8kwryo9eATk:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:fce949f2-32c4-4915-8b60-0ee2f705231d
+    --did did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
 ```
 
-Output:
+Output (shortened to the newest of several statements):
 
 ```
-Trust statements for did:tdw:QmPAazvipE6c5RgGhR5moLsrerxhbd1r6nm8kwryo9eATk:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:fce949f2-32c4-4915-8b60-0ee2f705231d
+Trust statements for did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
 
-#1  TrustStatementIdentityV1
-  issuer:            did:tdw:QmWrXWFEDenvoYWFXxSQGFCa6Pi22Cdsg2r6weGhY2ChiQ:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2e246676-209a-4c21-aceb-721f8a90b212
-  iat (issued at):   2026-04-20T11:12:18Z
-  nbf (not before):  2026-01-01T00:00:00Z
-  exp (expires):     2027-01-01T00:00:00Z
-  entity name:       de-CH: kacon GmbH
-  state actor:       no
-  status:            SwissTokenStatusList-1.0 idx=643
-                     https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/ad94b60b-9efa-4dae-9dd1-4fc33a95bd95.jwt
+#1  identity trust statement (swiss-profile-trust:1.0.0)
+  issuer:            did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
+  signing key:       did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01
+  subject:           did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
+  id (jti):          4c2026fb-954d-4c29-ae02-d030bd35e5e8
+  iat (issued at):   2026-12-02T11:09:09Z
+  nbf (not before):  2026-12-02T11:09:09Z
+  exp (expires):     2027-06-02T10:09:09Z
+  entity name:       Beta Credential Service
+  state actor:       yes
+  registry ids:      UID CHE-444.796.174
+  status:            idx=23
+                     https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/68e099e5-9794-48be-af52-24505c4ed830.jwt
 ```
 
-This DID is bound to the business partner kacon gmbh, which isn't a state actor.
+This DID is bound to the business partner "Beta Credential Service" (Swiss UID CHE-444.796.174), which is a state actor.
 
-How can we be sure this Trust Statement is trustworthy? Is it still valid, or has the issuer revoked it? Did a trustworthy issuer issue the trust statement? Can we validate the signatures? Let's run the verification:
+How can we be sure this Trust Statement is trustworthy? Is it still valid, or has the issuer revoked it? Did a trustworthy issuer issue the trust statement? Is it really about this DID? Can we validate the signatures? Let's run the verification:
 
 ```bash
 # verify the trust statement for a DID
 didtool trust verify \
-    --did did:tdw:QmPAazvipE6c5RgGhR5moLsrerxhbd1r6nm8kwryo9eATk:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:fce949f2-32c4-4915-8b60-0ee2f705231d
+    --did did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
 ```
 
-Output:
+Output (shortened to the newest statement and the overall verdict):
 
 ```
-Trust statements for did:tdw:QmPAazvipE6c5RgGhR5moLsrerxhbd1r6nm8kwryo9eATk:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:fce949f2-32c4-4915-8b60-0ee2f705231d
-Expected issuer:    did:tdw:QmWrXWFEDenvoYWFXxSQGFCa6Pi22Cdsg2r6weGhY2ChiQ:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2e246676-209a-4c21-aceb-721f8a90b212
+Trust statements for did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
+Expected issuer:    did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
 
-#1  TrustStatementIdentityV1
-  iat (issued at):    2026-04-20T11:12:18Z
-  iss (issuer):       [ok]   matches expected issuer
-  signature:          [ok]   valid (kid: did:tdw:QmWrXWFEDenvoYWFXxSQGFCa6Pi22Cdsg2r6weGhY2ChiQ:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2e246676-209a-4c21-aceb-721f8a90b212#assert-key-02)
-  freshness:          [ok]   now within nbf..exp (2026-01-01T00:00:00Z..2027-01-01T00:00:00Z)
-  status:             [ok]   valid (idx=643, bits=2)
-  entity name:        de-CH: kacon GmbH
-  state actor:        no
+#1  identity trust statement (swiss-profile-trust:1.0.0)
+  iat (issued at):    2026-12-02T11:09:09Z
+  issuer:             [ok]   matches expected issuer
+  subject:            [ok]   matches the verified DID
+  signature:          [ok]   valid (kid: did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01)
+  freshness:          [ok]   now within nbf..exp (2026-12-02T11:09:09Z..2027-06-02T10:09:09Z)
+  status:             [ok]   valid (idx=23, bits=2)
+  entity name:        Beta Credential Service
+  state actor:        yes
   verdict:            [ok]    trusted
+
+...
+
+Verdict: 11 trusted statements out of 11 — entity is trusted.
 ```
 
-The output confirms that the trust statement was issued by the expected SWIYU issuer, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
+The output confirms that the trust statement was issued by the expected SWIYU trust statement issuer, is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
 
 ## Using `didtool` to manage a DID
 
