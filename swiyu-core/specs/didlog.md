@@ -149,7 +149,7 @@ Add a module `didlog::scid`.
 
 Provide a struct for a SCID with an `impl` block:
 - No constructors
-- `TryFrom` implementation for parsing
+- `FromStr` implementation for parsing
 - `Display` implementation
 - Getters for the hash algorithm, hash length, and raw hash value
 

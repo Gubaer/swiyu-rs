@@ -7,6 +7,7 @@
 use multihash::Multihash;
 use serde_json::Value;
 use std::fmt;
+use std::str::FromStr;
 
 pub type SCIDResult<T> = Result<T, SCIDError>;
 
@@ -80,15 +81,15 @@ impl fmt::Display for SCID {
 /// let mh = Code::Sha2_256.digest(b"inception entry data");
 /// let encoded = bs58::encode(mh.to_bytes()).into_string();
 ///
-/// let scid = SCID::try_from(encoded.as_str()).unwrap();
+/// let scid: SCID = encoded.parse().unwrap();
 /// assert_eq!(scid.hash_algorithm(), 0x12); // SHA2-256
 /// assert_eq!(scid.hash_length(), 32);
 /// assert_eq!(scid.to_string(), encoded);
 /// ```
-impl TryFrom<&str> for SCID {
-    type Error = SCIDError;
+impl FromStr for SCID {
+    type Err = SCIDError;
 
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bytes = bs58::decode(s)
             .into_vec()
             .map_err(|e| SCIDError::InvalidEncoding(e.to_string()))?;
@@ -101,14 +102,6 @@ impl TryFrom<&str> for SCID {
             size: mh.size(),
             digest: mh.digest().to_vec(),
         })
-    }
-}
-
-impl TryFrom<String> for SCID {
-    type Error = SCIDError;
-
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        Self::try_from(s.as_str())
     }
 }
 
@@ -160,7 +153,7 @@ mod tests {
     #[test]
     fn parse_valid_scid() {
         let s = sample_scid_string();
-        let scid = SCID::try_from(s.as_str()).unwrap();
+        let scid = SCID::from_str(&s).unwrap();
         assert_eq!(scid.hash_algorithm(), 0x12); // SHA2-256
         assert_eq!(scid.hash_length(), 32);
         assert_eq!(scid.raw_hash().len(), 32);
@@ -169,27 +162,20 @@ mod tests {
     #[test]
     fn to_string_roundtrip() {
         let s = sample_scid_string();
-        let scid = SCID::try_from(s.as_str()).unwrap();
+        let scid = SCID::from_str(&s).unwrap();
         assert_eq!(scid.to_string(), s);
     }
 
     #[test]
-    fn try_from_string_type() {
-        let s: SCID = sample_scid_string().try_into().unwrap();
-        assert_eq!(s.hash_length(), 32);
-    }
-
-    #[test]
-    fn try_from_str_type() {
-        let s = sample_scid_string();
-        let scid: SCID = s.as_str().try_into().unwrap();
+    fn parse_via_str_parse() {
+        let scid: SCID = sample_scid_string().parse().unwrap();
         assert_eq!(scid.hash_length(), 32);
     }
 
     #[test]
     fn invalid_base58() {
         assert!(matches!(
-            SCID::try_from("not$valid$base58"),
+            SCID::from_str("not$valid$base58"),
             Err(SCIDError::InvalidEncoding(_))
         ));
     }
@@ -199,7 +185,7 @@ mod tests {
         // Valid base58 but not a valid multihash.
         let s = bs58::encode(b"not a multihash").into_string();
         assert!(matches!(
-            SCID::try_from(s.as_str()),
+            SCID::from_str(s.as_str()),
             Err(SCIDError::InvalidMultihash(_))
         ));
     }
