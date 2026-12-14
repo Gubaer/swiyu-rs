@@ -19,7 +19,9 @@ impl StatusRegistryClient {
     /// signing the JWT; this client treats it as opaque bytes.
     ///
     /// Sends `Authorization: Bearer <token>` from the supplied
-    /// [`AccessToken`](crate::common::AccessToken).
+    /// [`AccessToken`](crate::common::AccessToken). The token is passed
+    /// per call rather than held on the client, so a single client can
+    /// serve every tenant in a multi-tenant process.
     ///
     /// Errors:
     /// - [`RegistryError::Transport`] for network failures before a

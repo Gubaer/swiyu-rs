@@ -11,25 +11,15 @@ pub use list::IdentifierEntry;
 use crate::common::{RegistryError, default_http_client};
 
 /// Async HTTP client for the SWIYU Identifier Registry.
-///
-/// `new` builds a hardened default `reqwest::Client` (30 s request
-/// timeout, 10 s connect timeout, HTTPS-only, identifying user
-/// agent). `with_http` injects a pre-configured client — used by
-/// tests against local mock servers and by callers that want to
-/// share a connection pool across multiple registries.
-///
-/// Methods take `&self`, and `reqwest::Client` is internally
-/// `Arc`-shared, so a single instance can serve a worker pool
-/// without further wrapping. The `AccessToken` for protected
-/// operations is supplied per call rather than held on the client,
-/// so a single instance can serve every tenant in a multi-tenant
-/// process.
 pub struct IdentifierRegistryClient {
     base_url: String,
     http: reqwest::Client,
 }
 
 impl IdentifierRegistryClient {
+    /// Builds the client with a hardened default `reqwest::Client` (30 s
+    /// request timeout, 10 s connect timeout, HTTPS-only, identifying user
+    /// agent).
     pub fn new(base_url: String) -> Result<Self, RegistryError> {
         let http = default_http_client(concat!(
             "swiyu-identifier-registry-client/",
@@ -38,6 +28,9 @@ impl IdentifierRegistryClient {
         Ok(Self::with_http(base_url, http))
     }
 
+    /// Builds the client with a pre-configured `reqwest::Client` — used by
+    /// tests against local mock servers and by callers that want to share a
+    /// connection pool across multiple registries.
     pub fn with_http(base_url: String, http: reqwest::Client) -> Self {
         Self { base_url, http }
     }

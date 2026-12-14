@@ -65,10 +65,13 @@ impl StatusRegistryClient {
     /// Idempotent and safe to retry.
     ///
     /// Sends `Authorization: Bearer <token>` from the supplied
-    /// [`AccessToken`](crate::common::AccessToken). Pagination is
-    /// encoded as the `page`, `size` and (zero or more) `sort` query
-    /// parameters, matching the Spring conventions of the upstream
-    /// service.
+    /// [`AccessToken`](crate::common::AccessToken). The token is passed
+    /// per call rather than held on the client, so a single client can
+    /// serve every tenant in a multi-tenant process.
+    ///
+    /// Pagination is encoded as the `page`, `size` and (zero or more)
+    /// `sort` query parameters, matching the Spring conventions of the
+    /// upstream service.
     ///
     /// Errors:
     /// - [`RegistryError::Transport`] for network failures before a
