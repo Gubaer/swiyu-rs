@@ -1,26 +1,40 @@
 //! SWIYU OID4VCI profile constants.
 //!
-//! The four protocol values the SWIYU profile fixes regardless of
-//! credential type — credential format, credential signing
-//! algorithm, holder-key binding methods, and proof types —
+//! The protocol values the Swiss profile for issuance
+//! (`swiss-profile-issuance:1.0.0`, OID4VCI 1.0) fixes regardless of
+//! credential type — profile version, credential format, signing
+//! algorithms, holder-key binding method, and proof type —
 //! centralised so every SWIYU producer (issuer binaries) and
 //! consumer (verifiers, test crates) reads from one source of
 //! truth instead of duplicating string literals.
 //!
-//! OID4VCI permits per-credential-type variation on these fields
-//! in general; the SWIYU profile collapses that variation to
-//! constants, which is why they live here as profile-level facts
-//! rather than per-row columns in any issuer's database.
+//! One value is not a pure profile constant: the profile allows two
+//! signing algorithms, and an issuer's
+//! `credential_signing_alg_values_supported` must match the signing
+//! key it is configured with. [`SIGNING_ALGS`] lists what the profile
+//! allows; an issuer with a single key advertises only that key's
+//! algorithm.
 
 use serde_json::{Value, json};
 
-/// OID4VCI credential format identifier for SD-JWT Verifiable
-/// Credentials.
-pub const FORMAT: &str = "vc+sd-jwt";
+/// `profile_version` an issuer's credential issuer metadata must carry.
+pub const PROFILE_VERSION: &str = "swiss-profile-issuance:1.0.0";
 
-/// JOSE algorithm SWIYU uses to sign credentials' assertions and
-/// to verify the holder's proof JWTs. ES256 over the P-256 curve.
-pub const CREDENTIAL_SIGNING_ALG: &str = "ES256";
+/// OID4VCI credential format identifier for IETF SD-JWT Verifiable
+/// Credentials. The former `vc+sd-jwt` is no longer accepted by the
+/// SWIYU issuer.
+pub const FORMAT: &str = "dc+sd-jwt";
+
+/// JOSE algorithm ES256: ECDSA over the P-256 curve.
+pub const SIGNING_ALG_ES256: &str = "ES256";
+
+/// JOSE algorithm Ed25519 (RFC 9864), the fully-specified name for
+/// EdDSA over Ed25519. SWIYU uses this name, not `EdDSA`.
+pub const SIGNING_ALG_ED25519: &str = "Ed25519";
+
+/// The JOSE algorithms the Swiss profile allows for credentials and
+/// holder proof JWTs, ES256 first.
+pub const SIGNING_ALGS: [&str; 2] = [SIGNING_ALG_ES256, SIGNING_ALG_ED25519];
 
 /// Cryptographic-binding method SWIYU advertises in the OID4VCI
 /// metadata: the holder key embedded as a JWK in the credential's
@@ -32,9 +46,9 @@ pub const CRYPTOGRAPHIC_BINDING_METHOD_JWK: &str = "jwk";
 pub const PROOF_TYPE_JWT: &str = "jwt";
 
 /// `credential_signing_alg_values_supported` array for the SWIYU
-/// profile. Always `["ES256"]`.
+/// profile: every algorithm in [`SIGNING_ALGS`].
 pub fn credential_signing_alg_values_supported() -> Value {
-    json!([CREDENTIAL_SIGNING_ALG])
+    json!(SIGNING_ALGS)
 }
 
 /// `cryptographic_binding_methods_supported` array for the SWIYU
@@ -45,13 +59,12 @@ pub fn cryptographic_binding_methods_supported() -> Value {
 
 /// `proof_types_supported` object for the SWIYU profile. One entry
 /// keyed by [`PROOF_TYPE_JWT`] whose
-/// `proof_signing_alg_values_supported` advertises
-/// [`CREDENTIAL_SIGNING_ALG`] as the only acceptable holder-proof
-/// signing algorithm.
+/// `proof_signing_alg_values_supported` advertises every algorithm in
+/// [`SIGNING_ALGS`].
 pub fn proof_types_supported() -> Value {
     json!({
         PROOF_TYPE_JWT: {
-            "proof_signing_alg_values_supported": [CREDENTIAL_SIGNING_ALG]
+            "proof_signing_alg_values_supported": SIGNING_ALGS
         }
     })
 }
@@ -61,8 +74,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn credential_signing_alg_values_round_trips() {
-        assert_eq!(credential_signing_alg_values_supported(), json!(["ES256"]));
+    fn format_is_dc_sd_jwt() {
+        assert_eq!(FORMAT, "dc+sd-jwt");
+    }
+
+    #[test]
+    fn credential_signing_alg_values_list_es256_and_ed25519() {
+        assert_eq!(
+            credential_signing_alg_values_supported(),
+            json!(["ES256", "Ed25519"])
+        );
     }
 
     #[test]
@@ -71,11 +92,11 @@ mod tests {
     }
 
     #[test]
-    fn proof_types_advertises_jwt_with_es256() {
+    fn proof_types_advertises_jwt_with_es256_and_ed25519() {
         let v = proof_types_supported();
         assert_eq!(
             v["jwt"]["proof_signing_alg_values_supported"],
-            json!(["ES256"])
+            json!(["ES256", "Ed25519"])
         );
     }
 }
