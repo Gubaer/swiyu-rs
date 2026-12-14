@@ -74,8 +74,7 @@ mod tests {
     const PARTNER: &str = "4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef";
     const IDENTIFIER: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
     const ENDPOINT: &str = "/api/v1/identifier/business-entities/4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef/identifier-entries/fce949f2-32c4-4915-8b60-0ee2f705231d";
-    const ENTRY: &str =
-        r#"["1-abc","2026-05-04T00:00:00Z",{"method":"did:tdw:0.3"},{"value":"did:tdw:abc"}]"#;
+    const ENTRY: &str = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:abc:example.com"}}"#;
 
     fn client(server: &MockServer) -> IdentifierRegistryClient {
         IdentifierRegistryClient::with_http(server.uri(), reqwest::Client::new())

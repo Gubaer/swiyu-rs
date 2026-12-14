@@ -71,7 +71,7 @@ mod tests {
     #[tokio::test]
     async fn happy_path_returns_body_verbatim() {
         let server = MockServer::start().await;
-        let body = "did:tdw log line 1\ndid:tdw log line 2";
+        let body = "did:webvh log line 1\ndid:webvh log line 2";
         Mock::given(method("GET"))
             .and(path(ENDPOINT))
             .respond_with(ResponseTemplate::new(200).set_body_string(body))

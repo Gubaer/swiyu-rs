@@ -48,8 +48,7 @@ async fn allocate_did_returns_allocation() {
 #[tokio::test]
 async fn publish_log_entry_succeeds() {
     let (server, client) = fixture().await;
-    let entry =
-        r#"["1-abc","2026-05-04T00:00:00Z",{"method":"did:tdw:0.3"},{"value":"did:tdw:abc"}]"#;
+    let entry = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:abc:example.com"}}"#;
 
     Mock::given(method("PUT"))
         .and(path(format!(
