@@ -36,8 +36,8 @@ RUN addgroup -S swiyu-cli && adduser -S -G swiyu-cli swiyu-cli
 
 COPY --from=builder /usr/local/bin/swiyu-cli /usr/local/bin/swiyu-cli
 
-ENV DIDTOOL_KEYSTORE=/data/keys \
-    DIDTOOL_TOKEN_CACHE=/data/tokens.json \
+ENV SWIYU_CLI_KEYSTORE=/data/keys \
+    SWIYU_CLI_TOKEN_CACHE=/data/tokens.json \
     SWIYU_IDENTIFIER_REGISTRY_URL=https://identifier-reg-api.trust-infra.swiyu-int.admin.ch \
     SWIYU_TRUST_REGISTRY_URL=https://trust-reg.trust-infra.swiyu-int.admin.ch \
     SWIYU_TRUST_REGISTRY_API_URL=https://trust-reg-api.trust-infra.swiyu-int.admin.ch \

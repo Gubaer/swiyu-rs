@@ -9,10 +9,10 @@ key generation, DID creation and updates, and key store access.
 
 | Flag | Env var | Default | Description |
 |---|---|---|---|
-| `--keystore <path>` | `DIDTOOL_KEYSTORE` | `~/.didtool/keys` | Key store root directory |
+| `--keystore <path>` | `SWIYU_CLI_KEYSTORE` | `~/.swiyu-cli/keys` | Key store root directory |
 | `--verbose` | — | off | Enable DEBUG-level log output to stderr |
 
-Priority for `--keystore`: flag > `DIDTOOL_KEYSTORE` env var > default.
+Priority for `--keystore`: flag > `SWIYU_CLI_KEYSTORE` env var > default.
 
 Example:
 
@@ -32,7 +32,7 @@ Commands that call a protected SWIYU API (today: `did create`, `did rotate` and 
 | `SWIYU_<API>_REGISTRY_BOOTSTRAP_REFRESH_TOKEN` | Refresh token from the API Self-Service portal; seeds the token cache |
 | `SWIYU_<API>_REGISTRY_ACCESS_TOKEN` | Optional access token, used as is while valid |
 | `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, `SWIYU_BOOTSTRAP_REFRESH_TOKEN`, `SWIYU_ACCESS_TOKEN` | Generic set, the fallback for every API without its own set |
-| `DIDTOOL_TOKEN_CACHE` | Token cache location (default `~/.didtool/tokens.json`) |
+| `SWIYU_CLI_TOKEN_CACHE` | Token cache location (default `~/.swiyu-cli/tokens.json`) |
 
 `<API>` is `IDENTIFIER`, `TRUST` or `STATUS`. Only `IDENTIFIER` is read today; the trust and status names are reserved until a command calls an authenticated endpoint on those registries.
 

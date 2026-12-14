@@ -17,8 +17,8 @@ use swiyu_cli::keystore::{self, KeyRole, KeyStore};
 #[derive(Parser)]
 #[command(name = "swiyu-cli", about = "Manage did:tdw and did:webvh identities")]
 struct Cli {
-    /// Path to the key store root directory (overrides DIDTOOL_KEYSTORE and the default).
-    #[arg(long, env = "DIDTOOL_KEYSTORE", global = true)]
+    /// Path to the key store root directory (overrides SWIYU_CLI_KEYSTORE and the default).
+    #[arg(long, env = "SWIYU_CLI_KEYSTORE", global = true)]
     keystore: Option<PathBuf>,
 
     /// Enable DEBUG-level log output to stderr.

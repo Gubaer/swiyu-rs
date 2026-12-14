@@ -28,7 +28,7 @@ Old snapshots are retained so that signatures on past DID log entries and verifi
 
 The subdirectory number matches the sequence number that prefixes the `versionId` of the corresponding DID log entry (e.g. `versionId` `2-QmHash…` → subdirectory `0002`). The 4-digit zero-padding ensures lexicographic and numeric order agree; it accommodates up to 9 999 updates per DID, which is sufficient for any realistic key-rotation cadence.
 
-The default root directory is `~/.didtool/keys` (the user's home directory, resolved at runtime).
+The default root directory is `~/.swiyu-cli/keys` (the user's home directory, resolved at runtime).
 
 Each entry's subdirectory name is derived automatically as the first 12 hex characters of the BLAKE3 hash of the DID string (48 bits, sufficient collision resistance for the number of DIDs a single user manages). Example: `did:webvh:abc123:example.com` → `3f7a2c91b04e`
 
@@ -56,7 +56,7 @@ Opens the `KeyStore` at `path`, creating the root directory if it does not alrea
 KeyStore::default() -> Result<KeyStore, KeyStoreError>
 ```
 
-Equivalent to `open_or_create("~/.didtool/keys")`.
+Equivalent to `open_or_create("~/.swiyu-cli/keys")`.
 
 # Key pairs
 

@@ -1,6 +1,6 @@
 //! Persistent storage of key pairs for DIDs managed by `swiyu-cli`.
 //!
-//! Each DID gets its own subdirectory under a configurable root (default `~/.didtool/keys`).
+//! Each DID gets its own subdirectory under a configurable root (default `~/.swiyu-cli/keys`).
 //! The subdirectory name is the first 12 hex characters of the BLAKE3 hash of the DID string,
 //! which serves as a short, stable handle that users can type on the command line instead of
 //! the full DID.
@@ -348,11 +348,11 @@ impl KeyStore {
         })
     }
 
-    /// Opens the default key store at `~/.didtool/keys`, creating it if necessary.
+    /// Opens the default key store at `~/.swiyu-cli/keys`, creating it if necessary.
     pub fn open_default() -> KeyStoreResult<Self> {
         let root = dirs::home_dir()
             .ok_or(KeyStoreError::HomeDirNotFound)?
-            .join(".didtool")
+            .join(".swiyu-cli")
             .join("keys");
         debug!("resolved default key store path: {}", root.display());
         Self::open_or_create(&root)

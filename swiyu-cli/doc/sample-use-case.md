@@ -52,7 +52,7 @@ After logging in, follow the steps in the [SWIYU onboarding guide][swiyu-onboard
 
 A business partner for kacon gmbh is created in the Base Registry and assigned a unique **Business Partner ID** (e.g. `45ff7b48-446f-11f1-b925-a734ec758462`). Write it down, we will use it in later steps.
 
-Next, follow the manual steps described in *Get API keys to access swiyu APIs* of the same guide. Of the credentials you obtain, you need the **customer key**, the **customer secret**, and the **bootstrap refresh token**. swiyu-cli exchanges the refresh token for a short-lived access token and keeps the rotated refresh token in its token cache (`~/.didtool/tokens.json`), so you do not paste an access token by hand. Save these and treat the secret and refresh token as secrets.
+Next, follow the manual steps described in *Get API keys to access swiyu APIs* of the same guide. Of the credentials you obtain, you need the **customer key**, the **customer secret**, and the **bootstrap refresh token**. swiyu-cli exchanges the refresh token for a short-lived access token and keeps the rotated refresh token in its token cache (`~/.swiyu-cli/tokens.json`), so you do not paste an access token by hand. Save these and treat the secret and refresh token as secrets.
 
 ## Configure `swiyu-cli`
 

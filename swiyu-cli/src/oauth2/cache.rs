@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use super::OAuth2Error;
 use super::credentials::EXPIRY_MARGIN_SECS;
 
-const CACHE_PATH_VARIABLE: &str = "DIDTOOL_TOKEN_CACHE";
+const CACHE_PATH_VARIABLE: &str = "SWIYU_CLI_TOKEN_CACHE";
 
 /// Tokens persisted between runs, keyed by customer key.
 ///
@@ -75,7 +75,7 @@ pub(super) fn seed_sha256(bootstrap_refresh_token: &str) -> String {
     hex
 }
 
-/// `DIDTOOL_TOKEN_CACHE` if set, otherwise `~/.didtool/tokens.json`.
+/// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
 pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
     if let Ok(path) = std::env::var(CACHE_PATH_VARIABLE)
         && !path.trim().is_empty()
@@ -83,7 +83,7 @@ pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
         return Ok(PathBuf::from(path));
     }
     let home = dirs::home_dir().ok_or(OAuth2Error::HomeDirNotFound)?;
-    Ok(home.join(".didtool").join("tokens.json"))
+    Ok(home.join(".swiyu-cli").join("tokens.json"))
 }
 
 pub(super) fn load(path: &Path) -> Result<TokenCache, OAuth2Error> {
