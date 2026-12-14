@@ -47,7 +47,7 @@ The DID Document is synthesised on the fly:
 
 ## Module placement
 
-* The module must live in `swiyu-core` as `didjwk` (file: `src/didjwk/mod.rs`).
+* The module must live in `swiyu-core` as `didjwk` (file: `src/didjwk.rs`).
 * The module must be re-exported from `lib.rs` so it is reachable as `swiyu_core::didjwk`.
 
 ## Public types
@@ -144,7 +144,7 @@ Synthesised DID Document (abridged):
 
 # Testing
 
-* Unit tests in `src/didjwk/mod.rs` under `#[cfg(test)]`:
+* Unit tests in `src/didjwk.rs` under `#[cfg(test)]`:
     * Parse the spec example above and check the decoded JWK.
     * Round-trip `DIDJwk::try_from` → `parse` and confirm the JWK matches.
     * Reject inputs missing the `did:jwk:` prefix.

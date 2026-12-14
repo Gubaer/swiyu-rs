@@ -24,7 +24,7 @@ Slot values are interpreted via **`StatusValue`**:
 
 ## Module placement
 
-* The module must live in `swiyu-core` as `statuslist` (file: `src/statuslist/mod.rs`).
+* The module must live in `swiyu-core` as `statuslist` (file: `src/statuslist.rs`).
 * The module must be re-exported from `lib.rs` so it is reachable as `swiyu_core::statuslist`.
 
 ## Public types
