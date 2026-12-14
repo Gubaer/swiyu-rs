@@ -9,9 +9,8 @@
 //! through the typed model would invalidate any hash already
 //! computed over a prior form.
 //!
-//! [`sign_entry`], [`finish_genesis_entry`] and [`finish_update_entry`]
-//! hold the rules for signing, so callers never decide themselves what a
-//! proof covers.
+//! [`finish_genesis_entry`] and [`finish_update_entry`] hold the rules
+//! for signing, so callers never decide themselves what a proof covers.
 //!
 //! Pure: no I/O, no async, no dependence on any specific keystore.
 //! Callers — `swiyu-cli` for CLI flows, `swiyu-issuer` for the
@@ -41,21 +40,19 @@ pub fn set_version_id(entry: &mut Value, version_id: &str) {
     }
 }
 
-/// Appends a Data Integrity proof to a serialised entry. The proof
-/// arrives as a single object and is wrapped in a one-element JSON array
-/// per the cryptosuite convention.
-pub fn append_proof(entry: &mut Value, proof: Value) {
+// The proof is wrapped in a one-element JSON array per the cryptosuite
+// convention.
+fn append_proof(entry: &mut Value, proof: Value) {
     if let Some(obj) = entry.as_object_mut() {
         obj.insert("proof".into(), json!([proof]));
     }
 }
 
-/// Signs a serialised entry and appends the proof. The entry must have its
-/// final `versionId` and no proof yet. The proof signs the whole entry
-/// without proof, references the signing key as
-/// `did:key:<multikey>#<multikey>`, and uses `eddsa-jcs-2022` with
-/// `proofPurpose` `assertionMethod`.
-pub fn sign_entry(entry: &mut Value, signing_key: &SigningKey, created: &str) {
+// The entry must already carry its final `versionId`, which the proof
+// covers. Any existing proof is removed first: the proof signs the entry
+// without proof.
+fn sign_entry(entry: &mut Value, signing_key: &SigningKey, created: &str) {
+    strip_proof_slot(entry);
     let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
     let config = ProofConfig {
         cryptosuite: Cryptosuite::EddsaJcs2022,
@@ -170,6 +167,16 @@ mod tests {
         assert!(proof.get("challenge").is_none());
         assert_eq!(proof["proofPurpose"], "assertionMethod");
         verify(&unsigned, proof);
+    }
+
+    #[test]
+    fn sign_entry_replaces_an_existing_proof() {
+        let unsigned = json!({"versionId": "2-QmHash", "versionTime": "now", "parameters": {}, "state": {"id": "did:webvh:x"}});
+        let mut entry = unsigned.clone();
+        entry["proof"] = json!([{"proofValue": "zStale"}]);
+        sign_entry(&mut entry, &signing_key(), "now");
+        assert_eq!(entry["proof"].as_array().unwrap().len(), 1);
+        verify(&unsigned, &entry["proof"][0]);
     }
 
     #[test]
