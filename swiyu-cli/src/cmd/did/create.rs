@@ -4,8 +4,8 @@ use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_genesis_entry;
-use swiyu_core::didlog::{DIDLogEntry, LogEntryFormat};
 
 use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 
@@ -137,7 +137,6 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     // --- genesis log entry (with {SCID} placeholders, no proof slot yet) ---
     let now = now_iso8601();
     let entry_template = DIDLogEntry::new_genesis(
-        &LogEntryFormat::WebVH10,
         &authorized_multikey,
         &did_placeholder_str,
         &staged.authentication_key_coords(),
@@ -307,7 +306,7 @@ fn build_did(
     domain: &str,
     path: Option<&str>,
 ) -> Result<DID, swiyu_core::did::DIDError> {
-    DID::try_new_webvh(scid, domain.to_string(), path.map(str::to_string))
+    DID::try_new(scid, domain.to_string(), path.map(str::to_string))
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {

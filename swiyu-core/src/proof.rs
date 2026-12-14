@@ -1,8 +1,8 @@
 //! Data Integrity proofs for DID-log entries.
 //!
 //! Currently supports the eddsa-jcs-2022 cryptosuite from W3C
-//! VC Data Integrity EdDSA Cryptosuites, used by both did:tdw 0.3
-//! and did:webvh 1.0. The module exposes typed wrappers around the
+//! VC Data Integrity EdDSA Cryptosuites, used by did:webvh 1.0. The
+//! module exposes typed wrappers around the
 //! JSON shape so write-side code (issuer, swiyu-cli) constructs proofs
 //! through one path and read-side code (verifier) destructures them
 //! consistently.
@@ -50,8 +50,7 @@ pub enum Cryptosuite {
     /// `eddsa-jcs-2022` from the W3C VC Data Integrity EdDSA
     /// Cryptosuites spec. Signs the 64-byte concatenation
     /// `SHA-256(JCS(proof_config)) || SHA-256(JCS(document))` with
-    /// plain Ed25519 (not Ed25519ph). Used by `did:tdw` 0.3 and
-    /// `did:webvh` 1.0.
+    /// plain Ed25519 (not Ed25519ph). Used by `did:webvh` 1.0.
     EddsaJcs2022,
 }
 
@@ -76,13 +75,9 @@ impl FromStr for Cryptosuite {
 
 /// The role the proof key plays for the document being signed.
 /// Mapped to the `proofPurpose` field of the proof and constrained
-/// to the two purposes used by the SWIYU DID methods.
+/// to the purpose used by did:webvh log entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProofPurpose {
-    /// `authentication`. Used by `did:tdw` 0.3 — the genesis and
-    /// every subsequent log entry are signed under this purpose.
-    Authentication,
-
     /// `assertionMethod`. Used by `did:webvh` 1.0 log entries.
     AssertionMethod,
 }
@@ -90,7 +85,6 @@ pub enum ProofPurpose {
 impl ProofPurpose {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Authentication => "authentication",
             Self::AssertionMethod => "assertionMethod",
         }
     }
@@ -101,7 +95,6 @@ impl FromStr for ProofPurpose {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "authentication" => Ok(Self::Authentication),
             "assertionMethod" => Ok(Self::AssertionMethod),
             other => Err(ProofError::UnknownProofPurpose(other.into())),
         }
@@ -116,10 +109,6 @@ pub struct ProofConfig {
     pub cryptosuite: Cryptosuite,
     pub verification_method: String,
     pub proof_purpose: ProofPurpose,
-    /// `did:tdw` 0.3 sets the entry's `versionId` as the challenge;
-    /// `did:webvh` 1.0 proofs carry no challenge. `None` omits the
-    /// field, which changes the signed bytes.
-    pub challenge: Option<String>,
     pub created: String,
 }
 
@@ -138,17 +127,13 @@ impl ProofConfig {
 
 impl From<ProofConfig> for Value {
     fn from(config: ProofConfig) -> Self {
-        let mut value = json!({
+        json!({
             "type": PROOF_TYPE,
             "cryptosuite": config.cryptosuite.as_str(),
             "verificationMethod": config.verification_method,
             "proofPurpose": config.proof_purpose.as_str(),
             "created": config.created,
-        });
-        if let Some(challenge) = config.challenge {
-            value["challenge"] = Value::String(challenge);
-        }
-        value
+        })
     }
 }
 
@@ -228,16 +213,6 @@ impl TryFrom<&Value> for DataIntegrityProof {
         let cryptosuite = Cryptosuite::from_str(&string_field(obj, "cryptosuite")?)?;
         let verification_method = string_field(obj, "verificationMethod")?;
         let proof_purpose = ProofPurpose::from_str(&string_field(obj, "proofPurpose")?)?;
-        let challenge = match obj.get("challenge") {
-            None => None,
-            Some(Value::String(challenge)) => Some(challenge.clone()),
-            Some(_) => {
-                return Err(ProofError::InvalidField {
-                    field: "challenge",
-                    message: "must be a string".into(),
-                });
-            }
-        };
         let created = string_field(obj, "created")?;
         let proof_value = string_field(obj, "proofValue")?;
 
@@ -246,7 +221,6 @@ impl TryFrom<&Value> for DataIntegrityProof {
                 cryptosuite,
                 verification_method,
                 proof_purpose,
-                challenge,
                 created,
             },
             proof_value,
@@ -273,33 +247,9 @@ mod tests {
         ProofConfig {
             cryptosuite: Cryptosuite::EddsaJcs2022,
             verification_method: "did:key:z6Mk-abc#z6Mk-abc".into(),
-            proof_purpose: ProofPurpose::Authentication,
-            challenge: Some("1-Qm-entryhash".into()),
+            proof_purpose: ProofPurpose::AssertionMethod,
             created: "2026-05-04T12:00:00Z".into(),
         }
-    }
-
-    fn fixture_config_without_challenge() -> ProofConfig {
-        ProofConfig {
-            challenge: None,
-            proof_purpose: ProofPurpose::AssertionMethod,
-            ..fixture_config()
-        }
-    }
-
-    #[test]
-    fn proof_config_without_challenge_omits_the_field() {
-        let value = Value::from(fixture_config_without_challenge());
-        assert!(value.get("challenge").is_none());
-        assert_eq!(value["proofPurpose"], "assertionMethod");
-    }
-
-    #[test]
-    fn proof_without_challenge_round_trips() {
-        let proof =
-            DataIntegrityProof::from_signature(fixture_config_without_challenge(), &[1; 64]);
-        let parsed = DataIntegrityProof::try_from(&Value::from(proof.clone())).unwrap();
-        assert_eq!(parsed, proof);
     }
 
     #[test]
@@ -318,14 +268,14 @@ mod tests {
 
     #[test]
     fn proof_purpose_round_trips() {
-        for purpose in [ProofPurpose::Authentication, ProofPurpose::AssertionMethod] {
-            assert_eq!(ProofPurpose::from_str(purpose.as_str()).unwrap(), purpose);
-        }
+        let purpose = ProofPurpose::AssertionMethod;
+        assert_eq!(ProofPurpose::from_str(purpose.as_str()).unwrap(), purpose);
     }
 
     #[test]
     fn proof_purpose_parse_rejects_unknown() {
         assert!(ProofPurpose::from_str("capabilityInvocation").is_err());
+        assert!(ProofPurpose::from_str("authentication").is_err());
     }
 
     #[test]
@@ -334,14 +284,13 @@ mod tests {
         assert_eq!(value["type"], "DataIntegrityProof");
         assert_eq!(value["cryptosuite"], "eddsa-jcs-2022");
         assert_eq!(value["verificationMethod"], "did:key:z6Mk-abc#z6Mk-abc");
-        assert_eq!(value["proofPurpose"], "authentication");
-        assert_eq!(value["challenge"], "1-Qm-entryhash");
+        assert_eq!(value["proofPurpose"], "assertionMethod");
         assert_eq!(value["created"], "2026-05-04T12:00:00Z");
     }
 
     #[test]
     fn signing_input_for_eddsa_jcs_2022_is_64_bytes() {
-        let document = json!({"id": "did:tdw:example:abc"});
+        let document = json!({"id": "did:webvh:abc:example.com"});
         let input = fixture_config().signing_input(&document);
         assert_eq!(input.len(), 64);
     }
@@ -358,7 +307,7 @@ mod tests {
     fn sign_produces_proof_that_self_verifies() {
         use ed25519_dalek::Verifier;
         let signer = SigningKey::from_bytes(&[7u8; 32]);
-        let document = json!({"id": "did:tdw:example:abc"});
+        let document = json!({"id": "did:webvh:abc:example.com"});
 
         let proof = DataIntegrityProof::sign(&signer, &document, fixture_config());
 

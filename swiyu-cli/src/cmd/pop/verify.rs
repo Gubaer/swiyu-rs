@@ -8,7 +8,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKey, PublicKeyMultibase};
-use swiyu_core::didlog::{DIDDocState, DIDLog};
+use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
 
 use crate::cmd::didlog::{LogError, current_did, load_log};
@@ -66,8 +66,6 @@ pub enum VerifyPopError {
     DidMismatch { kid_did: String, source_did: String },
     #[error("no entry found for '{0}'")]
     NotFound(String),
-    #[error("DID document state is a JSON Patch; verify-pop only supports full snapshots")]
-    PreviousStateIsPatch,
     #[error("verification-method publicKey is not a JWK; only publicKeyJwk is supported")]
     UnsupportedKeyMaterial,
     #[error("DID log is empty")]
@@ -379,11 +377,7 @@ fn latest_update_keys(log: &DIDLog) -> Vec<String> {
 
 fn find_vm_key_in_log(log: &DIDLog, kid: &str) -> Result<VerifyingKey, VerifyPopError> {
     let last = log.entries().last().ok_or(VerifyPopError::EmptyLog)?;
-    let doc_value = match last.did_doc_state() {
-        DIDDocState::Value(v) => v,
-        DIDDocState::Patch(_) => return Err(VerifyPopError::PreviousStateIsPatch),
-    };
-    let doc = DIDDoc::try_from(doc_value)?;
+    let doc = DIDDoc::try_from(last.did_doc())?;
     let vm = doc
         .verification_method()
         .iter()

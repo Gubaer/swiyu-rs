@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::{DIDDoc, PublicKey};
-use swiyu_core::didlog::DIDDocState;
 use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
@@ -292,16 +291,7 @@ fn load_issuer_doc<'a>(
                 iss: iss_did.to_string(),
                 reason: "log is empty".into(),
             })?;
-        let doc_value = match last.did_doc_state() {
-            DIDDocState::Value(v) => v,
-            DIDDocState::Patch(_) => {
-                return Err(VerifyError::IssuerResolution {
-                    iss: iss_did.to_string(),
-                    reason: "latest entry's state is a JSON Patch".into(),
-                });
-            }
-        };
-        let doc = DIDDoc::try_from(doc_value)?;
+        let doc = DIDDoc::try_from(last.did_doc())?;
         cache.insert(iss_did.to_string(), doc);
     }
     Ok(cache.get(iss_did).expect("just inserted"))

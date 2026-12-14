@@ -17,8 +17,8 @@ use std::str::FromStr;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::{DIDDoc, PublicKey};
+use swiyu_core::didlog::DIDLog;
 use swiyu_core::didlog::verify::verify_log;
-use swiyu_core::didlog::{DIDDocState, DIDLog};
 use swiyu_core::jws::VerifyingKey;
 use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId};
 
@@ -36,10 +36,7 @@ fn issuer_key(kid: &str) -> VerifyingKey {
     let did = DID::from_str(ISSUER).unwrap();
     let log = DIDLog::try_from_jsonl(ISSUER_LOG).unwrap();
     verify_log(&log, &did).expect("the issuer's DID log verifies");
-    let DIDDocState::Value(document) = log.entries().last().unwrap().did_doc_state() else {
-        panic!("the issuer's DID log holds a full document");
-    };
-    let document = DIDDoc::try_from(document).unwrap();
+    let document = DIDDoc::try_from(log.entries().last().unwrap().did_doc()).unwrap();
     let method = document
         .verification_method()
         .iter()

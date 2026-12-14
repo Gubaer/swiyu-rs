@@ -4,8 +4,8 @@ use std::str::FromStr;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
+use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
-use swiyu_core::didlog::{DIDDocState, DIDLogEntry};
 
 use crate::cmd::did::rotate::{
     build_updated_log, compute_version_time, extract_registry_identifier,
@@ -29,10 +29,8 @@ pub enum DeactivateError {
     AlreadyDeactivated,
     #[error("DID log is empty — nothing to deactivate")]
     EmptyLog,
-    #[error("could not extract a DID from the log (no entry has a Value state)")]
+    #[error("could not extract a DID from the log (the latest DID document has no id)")]
     DidNotInLog,
-    #[error("latest entry's state is a Patch — full DID document required for deactivate")]
-    PreviousStateIsPatch,
     #[error("invalid DID '{0}': {1}")]
     Did(String, DIDError),
     #[error("no key store entry for DID '{0}' — cannot sign deactivate entry")]
@@ -85,7 +83,6 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
         return Err(DeactivateError::EmptyLog);
     }
     let last = loaded.log.entries().last().unwrap();
-    let format = last.format().clone();
     if last.parameters().deactivated() == Some(true) {
         return Err(DeactivateError::AlreadyDeactivated);
     }
@@ -93,10 +90,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     let prev_version_time = last.version_time().to_string();
 
     // --- previous DID document (used unchanged in the deactivation entry) ---
-    let prev_doc = match last.did_doc_state() {
-        DIDDocState::Value(v) => v.clone(),
-        DIDDocState::Patch(_) => return Err(DeactivateError::PreviousStateIsPatch),
-    };
+    let prev_doc = last.did_doc().clone();
 
     // --- resolve DID + previous key store entry ---
     let did_str = current_did(&loaded.log).ok_or(DeactivateError::DidNotInLog)?;
@@ -112,7 +106,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
 
     // --- entry: signed by the current authorized key ---
     let deactivation_entry =
-        DIDLogEntry::new_deactivation(&format, &prev_version_id, prev_doc, &new_version_time);
+        DIDLogEntry::new_deactivation(&prev_version_id, prev_doc, &new_version_time);
     let next_seq = loaded.log.entries().len() as u32 + 1;
     let (entry_value, new_version_id) =
         finish_update_entry(deactivation_entry, next_seq, &prev_authorized);

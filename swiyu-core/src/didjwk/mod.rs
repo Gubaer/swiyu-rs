@@ -48,7 +48,7 @@ impl std::error::Error for DIDJwkError {}
 /// directly in the identifier, so no registry lookup is required to resolve it.
 /// In the Swiss Trust Infrastructure context, `did:jwk` is used to identify
 /// credential holders (wallet keys), while issuers and verifiers use
-/// `did:tdw` / `did:webvh`.
+/// `did:webvh`.
 ///
 /// [did-jwk-spec]: https://github.com/quartzjer/did-jwk/blob/main/spec.md
 #[derive(Debug, Clone, PartialEq)]
@@ -277,7 +277,7 @@ mod tests {
     #[test]
     fn missing_prefix_is_rejected() {
         assert_eq!(
-            DIDJwk::from_str("did:tdw:somethingelse"),
+            DIDJwk::from_str("did:webvh:somethingelse"),
             Err(DIDJwkError::MissingPrefix)
         );
     }

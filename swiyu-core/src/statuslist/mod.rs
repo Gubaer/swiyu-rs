@@ -1046,7 +1046,7 @@ mod tests {
         let original = StatusListJwtHeader::new(
             "ES256".to_string(),
             STATUSLIST_JWT_TYP.to_string(),
-            "did:tdw:example.com:abc#assertion-key-01".to_string(),
+            "did:webvh:abc:example.com#assert-key-01".to_string(),
         );
         let value = Value::from(&original);
         let parsed = StatusListJwtHeader::try_from(&value).unwrap();
@@ -1077,7 +1077,7 @@ mod tests {
         list.set_at(5, StatusValue::Revoked).unwrap();
 
         let original = StatusListJwtPayload::new(
-            "did:tdw:example.com:abc".to_string(),
+            "did:webvh:abc:example.com".to_string(),
             "https://status-reg.example.com/lists/abc.jwt".to_string(),
             1_700_000_000,
             Some(1_800_000_000),

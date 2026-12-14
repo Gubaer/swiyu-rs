@@ -13,9 +13,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 
 use swiyu_core::diddoc::public_keys::P256PublicKey;
+use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::{set_version_id, strip_proof_slot};
 use swiyu_core::didlog::scid::{derive_entry_hash, derive_scid};
-use swiyu_core::didlog::{DIDLogEntry, LogEntryFormat};
 
 const FIXTURE: &str = include_str!("fixtures/valid_webvh_log.jsonl");
 const DID_PLACEHOLDER: &str = "did:webvh:{SCID}:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
@@ -44,7 +44,6 @@ fn rebuild_preliminary_entry(fixture: &Value) -> Value {
     let update_key = fixture["parameters"]["updateKeys"][0].as_str().unwrap();
     let version_time = fixture["versionTime"].as_str().unwrap();
     let entry = DIDLogEntry::new_genesis(
-        &LogEntryFormat::WebVH10,
         update_key,
         DID_PLACEHOLDER,
         &p256_key_of(fixture, 0),
@@ -52,7 +51,7 @@ fn rebuild_preliminary_entry(fixture: &Value) -> Value {
         version_time,
     );
     let mut preliminary = Value::from(entry);
-    strip_proof_slot(&mut preliminary, &LogEntryFormat::WebVH10);
+    strip_proof_slot(&mut preliminary);
     preliminary
 }
 
@@ -71,9 +70,9 @@ fn genesis_entry_matches_did_toolbox() {
     assert_eq!(version_id, fixture["versionId"].as_str().unwrap());
 
     let mut rebuilt = with_scid;
-    set_version_id(&mut rebuilt, &version_id, &LogEntryFormat::WebVH10);
+    set_version_id(&mut rebuilt, &version_id);
     let mut expected = fixture.clone();
-    strip_proof_slot(&mut expected, &LogEntryFormat::WebVH10);
+    strip_proof_slot(&mut expected);
     assert_eq!(rebuilt, expected);
 }
 
@@ -81,6 +80,5 @@ fn genesis_entry_matches_did_toolbox() {
 fn fixture_round_trips_through_the_typed_model() {
     let fixture = fixture_entry();
     let entry = DIDLogEntry::try_from(&fixture).expect("fixture parses");
-    assert_eq!(entry.format(), &LogEntryFormat::WebVH10);
     assert_eq!(Value::from(entry), fixture);
 }

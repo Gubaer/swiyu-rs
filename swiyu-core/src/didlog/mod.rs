@@ -30,76 +30,10 @@ impl fmt::Display for DIDLogError {
 
 impl std::error::Error for DIDLogError {}
 
-/// Identifies the wire format of a DID log entry.
-///
-/// `did:tdw` v0.3 and `did:webvh` v1.0 are the same DID method under two names, but they use
-/// incompatible wire formats: v0.3 encodes each log entry as a five-element JSON array, while
-/// v1.0 uses a named-field JSON object. Both formats are in active use — v0.3 in the current
-/// Beta Swiss Trust Infrastructure, v1.0 in the future production infrastructure — so full
-/// round-trip support for both is required.
-///
-/// This enum is carried by [`DIDLogEntry`] and [`LogParameters`] to drive format-specific
-/// parsing and serialisation without affecting any other logic.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LogEntryFormat {
-    /// `did:tdw` v0.3 — log entry is a five-element JSON array.
-    TDW03,
-    /// `did:webvh` v1.0 — log entry is a named-field JSON object.
-    WebVH10,
-}
-
-/// The state of the DID document in a log entry — either a full replacement or an incremental patch.
-#[derive(Debug, Clone)]
-pub enum DIDDocState {
-    Value(Value),
-    Patch(Value),
-}
-
-impl DIDDocState {
-    /// `did:tdw` 0.3 wraps the document as `{"value": …}` or `{"patch": …}`;
-    /// in `did:webvh` 1.0 `state` is the DID document itself.
-    fn try_from_json(v: &Value, format: &LogEntryFormat) -> DIDLogResult<Self> {
-        if *format == LogEntryFormat::WebVH10 {
-            if !v.is_object() {
-                return Err(DIDLogError::InvalidFieldType(
-                    "state must be a JSON object (the DID document)".into(),
-                ));
-            }
-            return Ok(DIDDocState::Value(v.clone()));
-        }
-        let obj = v.as_object().ok_or_else(|| {
-            DIDLogError::InvalidFieldType("DIDDocState must be a JSON object".into())
-        })?;
-        if let Some(value) = obj.get("value") {
-            Ok(DIDDocState::Value(value.clone()))
-        } else if let Some(patch) = obj.get("patch") {
-            Ok(DIDDocState::Patch(patch.clone()))
-        } else {
-            Err(DIDLogError::InvalidFormat(
-                "DIDDocState must contain 'value' or 'patch'".into(),
-            ))
-        }
-    }
-
-    fn to_json(&self, format: &LogEntryFormat) -> Value {
-        match (format, self) {
-            (LogEntryFormat::WebVH10, DIDDocState::Value(v)) => v.clone(),
-            (_, DIDDocState::Value(v)) => json!({ "value": v }),
-            // did:webvh 1.0 has no patches and parsing never produces one;
-            // the wrapped form keeps serialisation total.
-            (_, DIDDocState::Patch(p)) => json!({ "patch": p }),
-        }
-    }
-}
-
 /// The parameters field of a log entry, controlling DID generation and verification.
-///
-/// Covers both `did:tdw` v0.3 and `did:webvh` v1.0. Fields introduced in v1.0 are noted inline.
 #[derive(Debug, Clone)]
 pub struct LogParameters {
-    format: LogEntryFormat,
-    /// The DID method version string (e.g. `did:tdw:0.3` or `did:webvh:1.0`). Present only in
-    /// the first log entry.
+    /// The DID method version string (`did:webvh:1.0`). Present only in the first log entry.
     method: Option<String>,
     /// The self-certifying identifier hash. Present only in the first log entry.
     scid: Option<String>,
@@ -114,66 +48,19 @@ pub struct LogParameters {
     portable: Option<bool>,
     /// When `true`, the DID is deactivated and resolvers withhold the DID document.
     deactivated: Option<bool>,
-    /// How long resolvers may cache the DID document, in seconds. Defaults to 3600 s in
-    /// `did:webvh` 1.0 when absent.
+    /// How long resolvers may cache the DID document, in seconds. Defaults to 3600 s when
+    /// absent.
     ttl: Option<u64>,
-    /// Witness configuration. Uses a weighted-approval model in `did:tdw` v0.3 and a
-    /// simpler count-based model in `did:webvh` 1.0.
+    /// Witness configuration.
     witness: Option<Value>,
-    /// URLs of monitoring services that independently cache and observe the DID log. Introduced
-    /// in `did:webvh` 1.0.
+    /// URLs of monitoring services that independently cache and observe the DID log.
     watchers: Option<Vec<String>>,
 }
 
 impl LogParameters {
     // The parameters object in the DID log spec has this many fields by design.
     #[allow(clippy::too_many_arguments)]
-    pub fn new_tdw(
-        method: Option<String>,
-        scid: Option<String>,
-        update_keys: Option<Vec<String>>,
-        prerotation: Option<bool>,
-        next_key_hashes: Option<Vec<String>>,
-        portable: Option<bool>,
-        deactivated: Option<bool>,
-        ttl: Option<u64>,
-        witness: Option<Value>,
-    ) -> Self {
-        Self {
-            format: LogEntryFormat::TDW03,
-            method,
-            scid,
-            update_keys,
-            prerotation,
-            next_key_hashes,
-            portable,
-            deactivated,
-            ttl,
-            witness,
-            watchers: None,
-        }
-    }
-
-    /// Convenience constructor for the common did:tdw genesis-entry shape:
-    /// `method`, `scid`, and `update_keys` are explicit; every other
-    /// parameter is `None`.
-    pub fn new_tdw_minimal(method: String, scid: String, update_keys: Vec<String>) -> Self {
-        Self::new_tdw(
-            Some(method),
-            Some(scid),
-            Some(update_keys),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-
-    // The parameters object in the DID log spec has this many fields by design.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_webvh(
+    pub fn new(
         method: Option<String>,
         scid: Option<String>,
         update_keys: Option<Vec<String>>,
@@ -186,7 +73,6 @@ impl LogParameters {
         watchers: Option<Vec<String>>,
     ) -> Self {
         Self {
-            format: LogEntryFormat::WebVH10,
             method,
             scid,
             update_keys,
@@ -200,11 +86,10 @@ impl LogParameters {
         }
     }
 
-    /// Convenience constructor for the common did:webvh genesis-entry
-    /// shape: `method`, `scid`, and `update_keys` are explicit; every
-    /// other parameter is `None`.
-    pub fn new_webvh_minimal(method: String, scid: String, update_keys: Vec<String>) -> Self {
-        Self::new_webvh(
+    /// Convenience constructor for the common genesis-entry shape: `method`,
+    /// `scid`, and `update_keys` are explicit; every other parameter is `None`.
+    pub fn new_minimal(method: String, scid: String, update_keys: Vec<String>) -> Self {
+        Self::new(
             Some(method),
             Some(scid),
             Some(update_keys),
@@ -218,38 +103,27 @@ impl LogParameters {
         )
     }
 
-    fn try_from_json(v: &Value, format: LogEntryFormat) -> DIDLogResult<Self> {
+    /// Parameters with every field unset.
+    fn empty() -> Self {
+        Self::new(None, None, None, None, None, None, None, None, None, None)
+    }
+
+    fn try_from_json(v: &Value) -> DIDLogResult<Self> {
         let obj = v.as_object().ok_or_else(|| {
             DIDLogError::InvalidFieldType("parameters must be a JSON object".into())
         })?;
 
-        let method = string_field(obj, "method")?;
-        let scid = string_field(obj, "scid")?;
-        let update_keys = string_array_field(obj, "updateKeys")?;
-        let prerotation = bool_field(obj, "prerotation")?;
-        let next_key_hashes = string_array_field(obj, "nextKeyHashes")?;
-        let portable = bool_field(obj, "portable")?;
-        let deactivated = bool_field(obj, "deactivated")?;
-        let ttl = u64_field(obj, "ttl")?;
-        let witness = obj.get("witness").cloned();
-        let watchers = if format == LogEntryFormat::WebVH10 {
-            string_array_field(obj, "watchers")?
-        } else {
-            None
-        };
-
         Ok(Self {
-            format,
-            method,
-            scid,
-            update_keys,
-            prerotation,
-            next_key_hashes,
-            portable,
-            deactivated,
-            ttl,
-            witness,
-            watchers,
+            method: string_field(obj, "method")?,
+            scid: string_field(obj, "scid")?,
+            update_keys: string_array_field(obj, "updateKeys")?,
+            prerotation: bool_field(obj, "prerotation")?,
+            next_key_hashes: string_array_field(obj, "nextKeyHashes")?,
+            portable: bool_field(obj, "portable")?,
+            deactivated: bool_field(obj, "deactivated")?,
+            ttl: u64_field(obj, "ttl")?,
+            witness: obj.get("witness").cloned(),
+            watchers: string_array_field(obj, "watchers")?,
         })
     }
 
@@ -271,11 +145,10 @@ impl LogParameters {
             map.insert("nextKeyHashes".into(), json!(v));
         }
         // Genesis entries (the ones carrying `scid`) emit `portable`
-        // explicitly to mirror the Java DID Toolbox, for both formats. The
-        // field is part of the JCS-canonicalised input the SCID and proof
-        // are computed over, so omitting it would change those bytes.
-        // Subsequent entries inherit the genesis value and stay silent on
-        // round-trip.
+        // explicitly to mirror the Java DID Toolbox. The field is part of the
+        // JCS-canonicalised input the SCID and proof are computed over, so
+        // omitting it would change those bytes. Subsequent entries inherit
+        // the genesis value and stay silent on round-trip.
         let is_genesis = self.scid.is_some();
         match (is_genesis, self.portable) {
             (_, Some(v)) => {
@@ -295,16 +168,10 @@ impl LogParameters {
         if let Some(v) = &self.witness {
             map.insert("witness".into(), v.clone());
         }
-        if self.format == LogEntryFormat::WebVH10
-            && let Some(v) = &self.watchers
-        {
+        if let Some(v) = &self.watchers {
             map.insert("watchers".into(), json!(v));
         }
         Value::Object(map)
-    }
-
-    pub fn format(&self) -> &LogEntryFormat {
-        &self.format
     }
 
     pub fn method(&self) -> Option<&str> {
@@ -348,12 +215,9 @@ impl LogParameters {
     }
 }
 
-/// A single entry in the DID log. The internal representation is identical for both versions;
-/// `format` records only the wire format used for parsing and serialisation.
+/// A single entry in the DID log.
 #[derive(Debug, Clone)]
 pub struct DIDLogEntry {
-    /// Wire format of this entry, determines how it is parsed and serialised.
-    format: LogEntryFormat,
     /// Unique identifier for this version of the DID document, composed of the sequence number
     /// and a hash of the entry (e.g. `1-QmHash…`).
     version_id: String,
@@ -362,43 +226,25 @@ pub struct DIDLogEntry {
     /// Control parameters for this log entry, such as update keys, pre-rotation commitments,
     /// and witness configuration.
     parameters: LogParameters,
-    /// The DID document state introduced by this entry — either a full replacement or a patch.
-    did_doc_state: DIDDocState,
+    /// The DID document of this version (the entry's `state`).
+    did_doc: Value,
     /// Data integrity proofs authorising this log entry.
     data_integrity_proofs: Vec<Value>,
 }
 
 impl DIDLogEntry {
-    pub fn new_tdw(
+    pub fn new(
         version_id: String,
         version_time: String,
         parameters: LogParameters,
-        did_doc_state: DIDDocState,
+        did_doc: Value,
         data_integrity_proofs: Vec<Value>,
     ) -> Self {
         Self {
-            format: LogEntryFormat::TDW03,
             version_id,
             version_time,
             parameters,
-            did_doc_state,
-            data_integrity_proofs,
-        }
-    }
-
-    pub fn new_webvh(
-        version_id: String,
-        version_time: String,
-        parameters: LogParameters,
-        did_doc_state: DIDDocState,
-        data_integrity_proofs: Vec<Value>,
-    ) -> Self {
-        Self {
-            format: LogEntryFormat::WebVH10,
-            version_id,
-            version_time,
-            parameters,
-            did_doc_state,
+            did_doc,
             data_integrity_proofs,
         }
     }
@@ -414,52 +260,25 @@ impl DIDLogEntry {
     /// `parameters.updateKeys`); the caller is responsible for
     /// converting from whatever keystore shape they use.
     pub fn new_genesis(
-        format: &LogEntryFormat,
         authorized_multikey: &str,
         did_placeholder: &str,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
         now: &str,
     ) -> Self {
-        let method_str = match format {
-            LogEntryFormat::TDW03 => "did:tdw:0.3",
-            LogEntryFormat::WebVH10 => "did:webvh:1.0",
-        };
-
-        // Wire-format quirks (e.g. did:tdw emitting `portable: false`
-        // explicitly) are encoded inside `LogParameters::to_json`; the
-        // construction site here stays format-agnostic.
-        let parameters = match format {
-            LogEntryFormat::TDW03 => LogParameters::new_tdw_minimal(
-                method_str.into(),
-                "{SCID}".into(),
-                vec![authorized_multikey.into()],
-            ),
-            LogEntryFormat::WebVH10 => LogParameters::new_webvh_minimal(
-                method_str.into(),
-                "{SCID}".into(),
-                vec![authorized_multikey.into()],
-            ),
-        };
-
-        let genesis_doc = match format {
-            LogEntryFormat::TDW03 => {
-                DIDDoc::new_genesis(did_placeholder, authentication, assertion)
-            }
-            LogEntryFormat::WebVH10 => {
-                DIDDoc::new_webvh_genesis(did_placeholder, authentication, assertion)
-            }
-        };
-        let state = DIDDocState::Value(Value::from(genesis_doc));
-
-        match format {
-            LogEntryFormat::TDW03 => {
-                Self::new_tdw("{SCID}".into(), now.into(), parameters, state, vec![])
-            }
-            LogEntryFormat::WebVH10 => {
-                Self::new_webvh("{SCID}".into(), now.into(), parameters, state, vec![])
-            }
-        }
+        let parameters = LogParameters::new_minimal(
+            "did:webvh:1.0".into(),
+            "{SCID}".into(),
+            vec![authorized_multikey.into()],
+        );
+        let genesis_doc = DIDDoc::new_genesis(did_placeholder, authentication, assertion);
+        Self::new(
+            "{SCID}".into(),
+            now.into(),
+            parameters,
+            Value::from(genesis_doc),
+            vec![],
+        )
     }
 
     /// Constructs a key-rotation DID-log entry with `version_id` set to the
@@ -467,44 +286,27 @@ impl DIDLogEntry {
     /// [`entry_edits::finish_update_entry`].
     ///
     /// `new_did_doc` is the complete new DID document: an update entry's
-    /// `state` always carries the full document, in both formats.
-    /// `new_update_key` is the multikey of a new authorized key and goes into
-    /// `parameters.updateKeys`. `None` keeps the current update key and leaves
-    /// `parameters` empty, since update entries carry only changed parameters.
+    /// `state` always carries the full document. `new_update_key` is the
+    /// multikey of a new authorized key and goes into `parameters.updateKeys`.
+    /// `None` keeps the current update key and leaves `parameters` empty,
+    /// since update entries carry only changed parameters.
     ///
     /// The entry is signed with the update key active *before* it, so a new
     /// update key only signs the next entry.
     pub fn new_rotation(
-        format: &LogEntryFormat,
         prev_version_id: &str,
         new_did_doc: DIDDoc,
         new_update_key: Option<&str>,
         new_version_time: &str,
     ) -> Self {
-        let update_keys = new_update_key.map(|key| vec![key.to_string()]);
-        let parameters = match format {
-            LogEntryFormat::TDW03 => {
-                LogParameters::new_tdw(None, None, update_keys, None, None, None, None, None, None)
-            }
-            LogEntryFormat::WebVH10 => LogParameters::new_webvh(
-                None,
-                None,
-                update_keys,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ),
-        };
-        Self::new_update(
-            format,
-            prev_version_id,
-            new_version_time,
+        let mut parameters = LogParameters::empty();
+        parameters.update_keys = new_update_key.map(|key| vec![key.to_string()]);
+        Self::new(
+            prev_version_id.to_string(),
+            new_version_time.to_string(),
             parameters,
             Value::from(new_did_doc),
+            vec![],
         )
     }
 
@@ -514,153 +316,24 @@ impl DIDLogEntry {
     ///
     /// `parameters` is `{"deactivated": true, "updateKeys": []}`, so no
     /// further entry can be signed. `previous_did_doc` is the DID document of
-    /// the latest entry:
-    ///
-    /// - `did:tdw` 0.3 carries it forward unchanged, as JSON, so fields this
-    ///   crate does not model survive.
-    /// - `did:webvh` 1.0 reduces it to `id` and, if present,
-    ///   `profile_version`, as the DID Toolbox does: a deactivated DID no
-    ///   longer lists any keys.
+    /// the latest entry; it is reduced to `id` and, if present,
+    /// `profile_version`, as the DID Toolbox does: a deactivated DID no longer
+    /// lists any keys.
     pub fn new_deactivation(
-        format: &LogEntryFormat,
         prev_version_id: &str,
         previous_did_doc: Value,
         new_version_time: &str,
     ) -> Self {
-        let parameters = match format {
-            LogEntryFormat::TDW03 => LogParameters::new_tdw(
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-                None,
-                Some(true),
-                None,
-                None,
-            ),
-            LogEntryFormat::WebVH10 => LogParameters::new_webvh(
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-                None,
-                Some(true),
-                None,
-                None,
-                None,
-            ),
-        };
-        let did_doc = match format {
-            LogEntryFormat::TDW03 => previous_did_doc,
-            LogEntryFormat::WebVH10 => deactivated_webvh_did_doc(&previous_did_doc),
-        };
-        Self::new_update(
-            format,
-            prev_version_id,
-            new_version_time,
+        let mut parameters = LogParameters::empty();
+        parameters.update_keys = Some(vec![]);
+        parameters.deactivated = Some(true);
+        Self::new(
+            prev_version_id.to_string(),
+            new_version_time.to_string(),
             parameters,
-            did_doc,
+            deactivated_did_doc(&previous_did_doc),
+            vec![],
         )
-    }
-
-    fn new_update(
-        format: &LogEntryFormat,
-        prev_version_id: &str,
-        new_version_time: &str,
-        parameters: LogParameters,
-        did_doc: Value,
-    ) -> Self {
-        Self {
-            format: format.clone(),
-            version_id: prev_version_id.to_string(),
-            version_time: new_version_time.to_string(),
-            parameters,
-            did_doc_state: DIDDocState::Value(did_doc),
-            data_integrity_proofs: vec![],
-        }
-    }
-
-    fn try_from_json_array(v: &Value) -> DIDLogResult<Self> {
-        let arr = v.as_array().unwrap(); // caller verified v.is_array()
-        if arr.len() != 5 {
-            return Err(DIDLogError::InvalidFormat(format!(
-                "v0.3 log entry must have exactly 5 elements, got {}",
-                arr.len()
-            )));
-        }
-
-        let version_id = arr[0]
-            .as_str()
-            .ok_or_else(|| DIDLogError::InvalidFieldType("versionId must be a string".into()))?
-            .to_string();
-
-        let version_time = arr[1]
-            .as_str()
-            .ok_or_else(|| DIDLogError::InvalidFieldType("versionTime must be a string".into()))?
-            .to_string();
-
-        let parameters = LogParameters::try_from_json(&arr[2], LogEntryFormat::TDW03)?;
-        let did_doc_state = DIDDocState::try_from_json(&arr[3], &LogEntryFormat::TDW03)?;
-
-        let data_integrity_proofs = arr[4]
-            .as_array()
-            .ok_or_else(|| {
-                DIDLogError::InvalidFieldType("DataIntegrityProof must be a JSON array".into())
-            })?
-            .clone();
-
-        Ok(Self {
-            format: LogEntryFormat::TDW03,
-            version_id,
-            version_time,
-            parameters,
-            did_doc_state,
-            data_integrity_proofs,
-        })
-    }
-
-    fn try_from_json_object(v: &Value) -> DIDLogResult<Self> {
-        let obj = v.as_object().unwrap(); // caller verified v.is_object()
-
-        let version_id = string_field(obj, "versionId")?
-            .ok_or_else(|| DIDLogError::MissingField("versionId".into()))?;
-
-        let version_time = string_field(obj, "versionTime")?
-            .ok_or_else(|| DIDLogError::MissingField("versionTime".into()))?;
-
-        let parameters = LogParameters::try_from_json(
-            obj.get("parameters")
-                .ok_or_else(|| DIDLogError::MissingField("parameters".into()))?,
-            LogEntryFormat::WebVH10,
-        )?;
-
-        let did_doc_state = DIDDocState::try_from_json(
-            obj.get("state")
-                .ok_or_else(|| DIDLogError::MissingField("state".into()))?,
-            &LogEntryFormat::WebVH10,
-        )?;
-
-        let data_integrity_proofs = obj
-            .get("proof")
-            .ok_or_else(|| DIDLogError::MissingField("proof".into()))?
-            .as_array()
-            .ok_or_else(|| DIDLogError::InvalidFieldType("proof must be a JSON array".into()))?
-            .clone();
-
-        Ok(Self {
-            format: LogEntryFormat::WebVH10,
-            version_id,
-            version_time,
-            parameters,
-            did_doc_state,
-            data_integrity_proofs,
-        })
-    }
-
-    pub fn format(&self) -> &LogEntryFormat {
-        &self.format
     }
 
     pub fn version_id(&self) -> &str {
@@ -675,8 +348,9 @@ impl DIDLogEntry {
         &self.parameters
     }
 
-    pub fn did_doc_state(&self) -> &DIDDocState {
-        &self.did_doc_state
+    /// The DID document of this version (the entry's `state`).
+    pub fn did_doc(&self) -> &Value {
+        &self.did_doc
     }
 
     pub fn data_integrity_proofs(&self) -> &[Value] {
@@ -686,27 +360,13 @@ impl DIDLogEntry {
 
 impl From<DIDLogEntry> for Value {
     fn from(entry: DIDLogEntry) -> Self {
-        match entry.format {
-            LogEntryFormat::TDW03 => json!([
-                entry.version_id,
-                entry.version_time,
-                entry.parameters.to_json(),
-                entry.did_doc_state.to_json(&LogEntryFormat::TDW03),
-                entry.data_integrity_proofs,
-            ]),
-            LogEntryFormat::WebVH10 => {
-                let mut map = Map::new();
-                map.insert("versionId".into(), Value::String(entry.version_id));
-                map.insert("versionTime".into(), Value::String(entry.version_time));
-                map.insert("parameters".into(), entry.parameters.to_json());
-                map.insert(
-                    "state".into(),
-                    entry.did_doc_state.to_json(&LogEntryFormat::WebVH10),
-                );
-                map.insert("proof".into(), Value::Array(entry.data_integrity_proofs));
-                Value::Object(map)
-            }
-        }
+        let mut map = Map::new();
+        map.insert("versionId".into(), Value::String(entry.version_id));
+        map.insert("versionTime".into(), Value::String(entry.version_time));
+        map.insert("parameters".into(), entry.parameters.to_json());
+        map.insert("state".into(), entry.did_doc);
+        map.insert("proof".into(), Value::Array(entry.data_integrity_proofs));
+        Value::Object(map)
     }
 }
 
@@ -714,19 +374,48 @@ impl TryFrom<&Value> for DIDLogEntry {
     type Error = DIDLogError;
 
     fn try_from(v: &Value) -> Result<Self, Self::Error> {
-        if v.is_array() {
-            Self::try_from_json_array(v)
-        } else if v.is_object() {
-            Self::try_from_json_object(v)
-        } else {
-            Err(DIDLogError::InvalidFormat(
-                "log entry must be a JSON array (v0.3) or object (v1.0)".into(),
-            ))
+        let obj = v
+            .as_object()
+            .ok_or_else(|| DIDLogError::InvalidFormat("log entry must be a JSON object".into()))?;
+
+        let version_id = string_field(obj, "versionId")?
+            .ok_or_else(|| DIDLogError::MissingField("versionId".into()))?;
+
+        let version_time = string_field(obj, "versionTime")?
+            .ok_or_else(|| DIDLogError::MissingField("versionTime".into()))?;
+
+        let parameters = LogParameters::try_from_json(
+            obj.get("parameters")
+                .ok_or_else(|| DIDLogError::MissingField("parameters".into()))?,
+        )?;
+
+        let did_doc = obj
+            .get("state")
+            .ok_or_else(|| DIDLogError::MissingField("state".into()))?;
+        if !did_doc.is_object() {
+            return Err(DIDLogError::InvalidFieldType(
+                "state must be a JSON object (the DID document)".into(),
+            ));
         }
+
+        let data_integrity_proofs = obj
+            .get("proof")
+            .ok_or_else(|| DIDLogError::MissingField("proof".into()))?
+            .as_array()
+            .ok_or_else(|| DIDLogError::InvalidFieldType("proof must be a JSON array".into()))?
+            .clone();
+
+        Ok(Self {
+            version_id,
+            version_time,
+            parameters,
+            did_doc: did_doc.clone(),
+            data_integrity_proofs,
+        })
     }
 }
 
-fn deactivated_webvh_did_doc(previous_did_doc: &Value) -> Value {
+fn deactivated_did_doc(previous_did_doc: &Value) -> Value {
     let mut reduced = Map::new();
     for field in ["id", "profile_version"] {
         if let Some(value) = previous_did_doc.get(field) {
@@ -874,26 +563,10 @@ mod tests {
     }
 
     #[test]
-    fn new_genesis_tdw_carries_scid_placeholder() {
+    fn new_genesis_carries_scid_placeholder() {
         let entry = DIDLogEntry::new_genesis(
-            &LogEntryFormat::TDW03,
             "z6Mk-authorized",
-            "did:tdw:example.com:{SCID}",
-            &fixture_p256(),
-            &fixture_p256(),
-            "2026-05-03T12:00:00Z",
-        );
-        let value = Value::from(entry);
-        assert_eq!(value[0], "{SCID}");
-        assert_eq!(value[1], "2026-05-03T12:00:00Z");
-    }
-
-    #[test]
-    fn new_genesis_webvh_carries_scid_placeholder() {
-        let entry = DIDLogEntry::new_genesis(
-            &LogEntryFormat::WebVH10,
-            "z6Mk-authorized",
-            "did:webvh:example.com:{SCID}",
+            "did:webvh:{SCID}:example.com",
             &fixture_p256(),
             &fixture_p256(),
             "2026-05-03T12:00:00Z",
@@ -901,14 +574,11 @@ mod tests {
         let value = Value::from(entry);
         assert_eq!(value["versionId"], "{SCID}");
         assert_eq!(value["versionTime"], "2026-05-03T12:00:00Z");
+        assert_eq!(value["parameters"]["method"], "did:webvh:1.0");
     }
 
     fn fixture_did_doc() -> DIDDoc {
-        DIDDoc::new_genesis("did:tdw:example.com:abc", &fixture_p256(), &fixture_p256())
-    }
-
-    fn fixture_webvh_did_doc() -> DIDDoc {
-        DIDDoc::new_webvh_genesis(
+        DIDDoc::new_genesis(
             "did:webvh:abc:example.com",
             &fixture_p256(),
             &fixture_p256(),
@@ -916,27 +586,10 @@ mod tests {
     }
 
     #[test]
-    fn new_deactivation_tdw_parameters_hold_only_deactivated_and_empty_update_keys() {
+    fn new_deactivation_reduces_the_document_to_id_and_profile_version() {
         let entry = DIDLogEntry::new_deactivation(
-            &LogEntryFormat::TDW03,
             "1-QmPrevHash",
             Value::from(fixture_did_doc()),
-            "2026-05-04T09:00:00Z",
-        );
-        let value = Value::from(entry);
-        assert_eq!(value[0], "1-QmPrevHash");
-        assert_eq!(value[1], "2026-05-04T09:00:00Z");
-        assert_eq!(value[2], json!({ "deactivated": true, "updateKeys": [] }));
-        assert_eq!(value[3]["value"], Value::from(fixture_did_doc()));
-        assert_eq!(value[4], json!([]));
-    }
-
-    #[test]
-    fn new_deactivation_webvh_reduces_the_document_to_id_and_profile_version() {
-        let entry = DIDLogEntry::new_deactivation(
-            &LogEntryFormat::WebVH10,
-            "1-QmPrevHash",
-            Value::from(fixture_webvh_did_doc()),
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
@@ -956,50 +609,22 @@ mod tests {
     }
 
     #[test]
-    fn new_rotation_tdw_with_new_update_key() {
+    fn new_rotation_without_new_update_key_has_empty_parameters() {
         let entry = DIDLogEntry::new_rotation(
-            &LogEntryFormat::TDW03,
             "2-QmPrevHash",
             fixture_did_doc(),
-            Some("z6Mk-new-authorized"),
+            None,
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);
-        assert_eq!(value[0], "2-QmPrevHash");
-        assert_eq!(value[1], "2026-05-04T09:00:00Z");
-        assert_eq!(value[2], json!({ "updateKeys": ["z6Mk-new-authorized"] }));
-        assert_eq!(value[3]["value"]["id"], "did:tdw:example.com:abc");
-        assert_eq!(value[4], json!([]));
+        assert_eq!(value["parameters"], json!({}));
     }
 
     #[test]
-    fn new_rotation_without_new_update_key_has_empty_parameters() {
-        for (format, did_doc) in [
-            (LogEntryFormat::TDW03, fixture_did_doc()),
-            (LogEntryFormat::WebVH10, fixture_webvh_did_doc()),
-        ] {
-            let entry = DIDLogEntry::new_rotation(
-                &format,
-                "2-QmPrevHash",
-                did_doc,
-                None,
-                "2026-05-04T09:00:00Z",
-            );
-            let value = Value::from(entry);
-            let parameters = match format {
-                LogEntryFormat::TDW03 => &value[2],
-                LogEntryFormat::WebVH10 => &value["parameters"],
-            };
-            assert_eq!(parameters, &json!({}));
-        }
-    }
-
-    #[test]
-    fn new_rotation_webvh_puts_the_document_directly_into_state() {
+    fn new_rotation_puts_the_document_directly_into_state() {
         let entry = DIDLogEntry::new_rotation(
-            &LogEntryFormat::WebVH10,
             "2-QmPrevHash",
-            fixture_webvh_did_doc(),
+            fixture_did_doc(),
             Some("z6Mk-new-authorized"),
             "2026-05-04T09:00:00Z",
         );
@@ -1009,13 +634,13 @@ mod tests {
             value["parameters"],
             json!({ "updateKeys": ["z6Mk-new-authorized"] })
         );
-        assert_eq!(value["state"], Value::from(fixture_webvh_did_doc()));
+        assert_eq!(value["state"], Value::from(fixture_did_doc()));
         assert_eq!(value["proof"], json!([]));
     }
 
-    fn tdw_genesis_with_portable(portable: Option<bool>) -> LogParameters {
-        let mut params = LogParameters::new_tdw(
-            Some("did:tdw:0.3".into()),
+    fn genesis_parameters_with_portable(portable: Option<bool>) -> LogParameters {
+        LogParameters::new(
+            Some("did:webvh:1.0".into()),
             Some("Qm-scid".into()),
             Some(vec!["z6Mk-auth".into()]),
             None,
@@ -1024,79 +649,32 @@ mod tests {
             None,
             None,
             None,
-        );
-        // scid being Some marks this as a genesis entry, which is what
-        // drives the to_json portable rule. Use a non-genesis fixture by
-        // clearing scid below in the relevant tests.
-        params.scid = Some("Qm-scid".into());
-        params
+            None,
+        )
     }
 
     #[test]
-    fn tdw_genesis_to_json_emits_portable_false_when_unset() {
-        let params = tdw_genesis_with_portable(None);
-        let value = params.to_json();
+    fn genesis_to_json_emits_portable_false_when_unset() {
+        let value = genesis_parameters_with_portable(None).to_json();
         assert_eq!(value["portable"], json!(false));
     }
 
     #[test]
-    fn tdw_genesis_to_json_preserves_explicit_portable() {
-        let params = tdw_genesis_with_portable(Some(true));
-        let value = params.to_json();
+    fn genesis_to_json_preserves_explicit_portable() {
+        let value = genesis_parameters_with_portable(Some(true)).to_json();
         assert_eq!(value["portable"], json!(true));
     }
 
     #[test]
-    fn tdw_subsequent_to_json_omits_portable_when_unset() {
-        let mut params = tdw_genesis_with_portable(None);
+    fn subsequent_to_json_omits_portable_when_unset() {
+        let mut params = genesis_parameters_with_portable(None);
         params.scid = None;
         params.method = None;
         let value = params.to_json();
         assert!(value.as_object().unwrap().get("portable").is_none());
     }
 
-    #[test]
-    fn webvh_genesis_to_json_emits_portable_false_when_unset() {
-        let params = LogParameters::new_webvh(
-            Some("did:webvh:1.0".into()),
-            Some("Qm-scid".into()),
-            Some(vec!["z6Mk-auth".into()]),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
-        let value = params.to_json();
-        assert_eq!(value["portable"], json!(false));
-    }
-
-    fn tdw_entry_json() -> Value {
-        json!([
-            "1-QmdwvukAYUU6VYwqM4jQbSiKk1ctg12j5hMTY6EfbbkyEJ",
-            "2024-07-29T17:00:27Z",
-            {
-                "method": "did:tdw:0.3",
-                "scid": "QmZz",
-                "updateKeys": ["z6Mk..."],
-                "prerotation": false,
-                "portable": true
-            },
-            {
-                "value": {
-                    "id": "did:tdw:QmZz:example.com",
-                    "@context": ["https://www.w3.org/ns/did/v1"]
-                }
-            },
-            [
-                { "type": "DataIntegrityProof", "cryptosuite": "eddsa-jcs-2022" }
-            ]
-        ])
-    }
-
-    fn webvh_entry_json() -> Value {
+    fn entry_json() -> Value {
         json!({
             "versionId": "1-QmdwvukAYUU6VYwqM4jQbSiKk1ctg12j5hMTY6EfbbkyEJ",
             "versionTime": "2024-07-29T17:00:27Z",
@@ -1119,78 +697,43 @@ mod tests {
     }
 
     #[test]
-    fn parse_tdw_entry() {
-        let entry = DIDLogEntry::try_from(&tdw_entry_json()).unwrap();
-        assert_eq!(entry.format(), &LogEntryFormat::TDW03);
-        assert_eq!(
-            entry.version_id(),
-            "1-QmdwvukAYUU6VYwqM4jQbSiKk1ctg12j5hMTY6EfbbkyEJ"
-        );
-        assert_eq!(entry.version_time(), "2024-07-29T17:00:27Z");
-        assert_eq!(entry.parameters().method(), Some("did:tdw:0.3"));
-        assert_eq!(entry.parameters().scid(), Some("QmZz"));
-        assert_eq!(entry.parameters().prerotation(), Some(false));
-        assert_eq!(entry.parameters().portable(), Some(true));
-        assert_eq!(entry.parameters().watchers(), None);
-        assert_eq!(entry.data_integrity_proofs().len(), 1);
-    }
-
-    #[test]
-    fn parse_webvh_entry() {
-        let entry = DIDLogEntry::try_from(&webvh_entry_json()).unwrap();
-        assert_eq!(entry.format(), &LogEntryFormat::WebVH10);
+    fn parse_entry() {
+        let entry = DIDLogEntry::try_from(&entry_json()).unwrap();
         assert_eq!(
             entry.version_id(),
             "1-QmdwvukAYUU6VYwqM4jQbSiKk1ctg12j5hMTY6EfbbkyEJ"
         );
         assert_eq!(entry.version_time(), "2024-07-29T17:00:27Z");
         assert_eq!(entry.parameters().method(), Some("did:webvh:1.0"));
+        assert_eq!(entry.parameters().scid(), Some("QmZz"));
+        assert_eq!(entry.parameters().prerotation(), Some(false));
+        assert_eq!(entry.parameters().portable(), Some(true));
         assert_eq!(
             entry.parameters().watchers(),
             Some(&[String::from("https://watcher.example.com/")][..])
         );
+        assert_eq!(entry.did_doc()["id"], "did:webvh:QmZz:example.com");
         assert_eq!(entry.data_integrity_proofs().len(), 1);
     }
 
     #[test]
-    fn roundtrip_tdw() {
-        let original = tdw_entry_json();
+    fn roundtrip() {
+        let original = entry_json();
         let entry = DIDLogEntry::try_from(&original).unwrap();
         assert_eq!(Value::from(entry), original);
     }
 
+    // A did:tdw 0.3 entry is a five-element JSON array; did:tdw is no longer
+    // supported.
     #[test]
-    fn roundtrip_webvh() {
-        let original = webvh_entry_json();
-        let entry = DIDLogEntry::try_from(&original).unwrap();
-        assert_eq!(Value::from(entry), original);
-    }
-
-    #[test]
-    fn tdw_does_not_emit_watchers() {
-        // watchers must not appear in v0.3 output even if the struct field were set
-        let entry = DIDLogEntry::try_from(&tdw_entry_json()).unwrap();
-        let json = Value::from(entry);
-        let params = &json.as_array().unwrap()[2];
-        assert!(params.get("watchers").is_none());
-    }
-
-    #[test]
-    fn parse_tdw_entry_with_patch() {
+    fn did_tdw_array_entry_is_rejected() {
         let v = json!([
-            "2-Qm...",
-            "2024-07-30T10:00:00Z",
-            {},
-            { "patch": [{ "op": "add", "path": "/service", "value": [] }] },
+            "1-Qm",
+            "2024-07-29T17:00:27Z",
+            { "method": "did:tdw:0.3" },
+            { "value": { "id": "did:tdw:QmZz:example.com" } },
             []
         ]);
-        let entry = DIDLogEntry::try_from(&v).unwrap();
-        assert!(matches!(entry.did_doc_state(), DIDDocState::Patch(_)));
-    }
-
-    #[test]
-    fn parse_wrong_element_count() {
-        let v = json!(["a", "b", {}, {}]);
         assert!(matches!(
             DIDLogEntry::try_from(&v).unwrap_err(),
             DIDLogError::InvalidFormat(_)
@@ -1198,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_not_array_or_object() {
+    fn parse_not_an_object() {
         let v = json!("a string");
         assert!(matches!(
             DIDLogEntry::try_from(&v).unwrap_err(),
@@ -1207,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_webvh_missing_field() {
+    fn parse_missing_field() {
         let v = json!({
             "versionId": "1-Qm",
             "versionTime": "2024-07-29T17:00:27Z",
@@ -1217,6 +760,16 @@ mod tests {
         assert!(matches!(
             DIDLogEntry::try_from(&v).unwrap_err(),
             DIDLogError::MissingField(_)
+        ));
+    }
+
+    #[test]
+    fn parse_state_that_is_not_an_object() {
+        let mut v = entry_json();
+        v["state"] = json!([]);
+        assert!(matches!(
+            DIDLogEntry::try_from(&v).unwrap_err(),
+            DIDLogError::InvalidFieldType(_)
         ));
     }
 
@@ -1254,7 +807,7 @@ mod tests {
 
     #[test]
     fn log_entries_getter() {
-        let entry = DIDLogEntry::try_from(&tdw_entry_json()).unwrap();
+        let entry = DIDLogEntry::try_from(&entry_json()).unwrap();
         let log = DIDLog::new(vec![entry]);
         assert_eq!(log.entries().len(), 1);
         assert_eq!(
@@ -1264,8 +817,8 @@ mod tests {
     }
 
     #[test]
-    fn try_from_jsonl_parses_tdw_entries() {
-        let line = serde_json::to_string(&tdw_entry_json()).unwrap();
+    fn try_from_jsonl_parses_entries() {
+        let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\n{line}\n");
         let log = DIDLog::try_from_jsonl(&text).unwrap();
         assert_eq!(log.entries().len(), 2);
@@ -1273,7 +826,7 @@ mod tests {
 
     #[test]
     fn try_from_jsonl_skips_blank_lines() {
-        let line = serde_json::to_string(&webvh_entry_json()).unwrap();
+        let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("\n{line}\n\n{line}\n  \n");
         let log = DIDLog::try_from_jsonl(&text).unwrap();
         assert_eq!(log.entries().len(), 2);
@@ -1281,7 +834,7 @@ mod tests {
 
     #[test]
     fn try_from_jsonl_reports_line_number_on_invalid_json() {
-        let line = serde_json::to_string(&tdw_entry_json()).unwrap();
+        let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\nthis is not json\n");
         let err = DIDLog::try_from_jsonl(&text).unwrap_err();
         match err {
@@ -1302,7 +855,7 @@ mod tests {
 
     #[test]
     fn into_entries_returns_owned_vec() {
-        let line = serde_json::to_string(&tdw_entry_json()).unwrap();
+        let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\n{line}\n");
         let log = DIDLog::try_from_jsonl(&text).unwrap();
         let entries = log.into_entries();

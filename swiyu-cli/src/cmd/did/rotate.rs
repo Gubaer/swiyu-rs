@@ -1,13 +1,14 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
+use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
-use swiyu_core::didlog::{DIDDocState, DIDLogEntry, LogEntryFormat};
 
 use crate::cmd::didlog::{LoadedLog, LogError, current_did, load_log};
 use crate::crypto::{
@@ -48,7 +49,7 @@ pub enum RotateError {
     WriteLog(#[from] crate::cmd::file::WriteLogError),
     #[error("DID log is empty — nothing to update against")]
     EmptyLog,
-    #[error("could not extract a DID from the log (no entry has a Value state)")]
+    #[error("could not extract a DID from the log (the latest DID document has no id)")]
     DidNotInLog,
     #[error("cannot determine the key ids of the previous DID document: {0}")]
     PreviousKeyIds(String),
@@ -110,7 +111,6 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
         return Err(RotateError::EmptyLog);
     }
     let last = loaded.log.entries().last().unwrap();
-    let format = last.format().clone();
     let prev_version_id = last.version_id().to_string();
     let prev_version_time = last.version_time().to_string();
 
@@ -142,27 +142,21 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let new_version_time = compute_version_time(&prev_version_time);
     debug!("new versionTime: {}", new_version_time);
 
-    // --- new DID document: the full document, with the key ids per method ---
+    // --- new DID document, with the rotated roles' key ids counted up ---
     let authentication = staged.authentication_key_coords();
     let assertion = staged.assertion_key_coords();
-    let new_did_doc = match format {
-        LogEntryFormat::TDW03 => DIDDoc::new_genesis(&did_str, &authentication, &assertion),
-        LogEntryFormat::WebVH10 => {
-            let key_ids = webvh_key_ids(last.did_doc_state(), &plan)?;
-            DIDDoc::new_webvh(
-                &did_str,
-                &authentication,
-                &assertion,
-                &key_ids.authentication,
-                &key_ids.assertion,
-            )
-        }
-    };
+    let key_ids = rotated_key_ids(last.did_doc(), &plan)?;
+    let new_did_doc = DIDDoc::new_with_key_ids(
+        &did_str,
+        &authentication,
+        &assertion,
+        &key_ids.authentication,
+        &key_ids.assertion,
+    );
 
     // --- entry: signed by the previous authorized key ---
     let new_update_key = authorized_rotated.then_some(new_authorized_multikey.as_str());
     let rotation_entry = DIDLogEntry::new_rotation(
-        &format,
         &prev_version_id,
         new_did_doc,
         new_update_key,
@@ -247,7 +241,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
 /// Key ids (verification method fragments and JWK `kid`s) of a did:webvh
 /// rotation entry.
 #[derive(Debug, PartialEq)]
-struct WebvhKeyIds {
+struct KeyIds {
     authentication: String,
     assertion: String,
 }
@@ -255,12 +249,7 @@ struct WebvhKeyIds {
 /// A rotated role gets its previous key id with the number counted up
 /// (`assert-key-01` → `assert-key-02`), so a `kid` never names two different
 /// keys over the DID's history; a role that is kept keeps its id.
-fn webvh_key_ids(previous_state: &DIDDocState, plan: &Plan) -> Result<WebvhKeyIds, RotateError> {
-    let DIDDocState::Value(previous_document) = previous_state else {
-        return Err(RotateError::PreviousKeyIds(
-            "the latest entry's state is a patch".into(),
-        ));
-    };
+fn rotated_key_ids(previous_document: &Value, plan: &Plan) -> Result<KeyIds, RotateError> {
     let previous_document = DIDDoc::try_from(previous_document)
         .map_err(|error| RotateError::PreviousKeyIds(error.to_string()))?;
     let previous_authentication = first_key_id(previous_document.authentication())
@@ -276,7 +265,7 @@ fn webvh_key_ids(previous_state: &DIDDocState, plan: &Plan) -> Result<WebvhKeyId
         Action::Keep => previous_assertion,
         Action::Generate | Action::Import(_) => next_key_id(&previous_assertion),
     };
-    Ok(WebvhKeyIds {
+    Ok(KeyIds {
         authentication,
         assertion,
     })

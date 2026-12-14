@@ -11,8 +11,8 @@ pub type DIDDocResult<T> = Result<T, DIDDocError>;
 /// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
 pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
 
-const WEBVH_GENESIS_AUTHENTICATION_KEY_ID: &str = "auth-key-01";
-const WEBVH_GENESIS_ASSERTION_KEY_ID: &str = "assert-key-01";
+const GENESIS_AUTHENTICATION_KEY_ID: &str = "auth-key-01";
+const GENESIS_ASSERTION_KEY_ID: &str = "assert-key-01";
 
 #[derive(Debug, PartialEq)]
 pub enum DIDDocError {
@@ -42,7 +42,7 @@ pub struct VerificationMethod {
     type_: String,
     /// DID of the entity that controls this key.
     controller: String,
-    /// The public key material. Required here because did:tdw always embeds key material
+    /// The public key material. Required here because did:webvh always embeds key material
     /// directly in the verification method rather than referencing it externally.
     public_key: PublicKey,
 }
@@ -164,67 +164,21 @@ impl DIDDoc {
         }
     }
 
-    /// Constructs the DID document for a freshly created DID, given the
-    /// `authentication` and `assertion` P-256 public keys.
-    ///
-    /// The authorized (update) key is **not** embedded as a verification
-    /// method — it lives only in `parameters.updateKeys` of the DID log
-    /// entry as a multikey, and the proof references it via `did:key`.
-    /// Callers therefore pass only the two roles whose public keys appear
-    /// in the document: `authentication` and `assertion`.
+    /// Constructs the genesis DID document of a `did:webvh` DID in the
+    /// Swiss profile, exactly as DID Toolbox 2.3.0 produces it: the document
+    /// of [`Self::new_with_key_ids`] with the verification methods
+    /// `#auth-key-01` and `#assert-key-01`.
     pub fn new_genesis(
         did: &str,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
     ) -> Self {
-        let auth_vm_id = format!("{did}#authentication-key-01");
-        let assert_vm_id = format!("{did}#assertion-key-01");
-
-        let auth_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
-            ECKey::from_p256_coordinates(&authentication.x, &authentication.y)
-                .with_kid("authentication-key-01".into()),
-        )));
-        let assert_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
-            ECKey::from_p256_coordinates(&assertion.x, &assertion.y)
-                .with_kid("assertion-key-01".into()),
-        )));
-
-        DIDDoc::new(did.to_string())
-            .with_context(json!([
-                "https://www.w3.org/ns/did/v1",
-                "https://w3id.org/security/jwk/v1"
-            ]))
-            .add_verification_method(VerificationMethod::new(
-                auth_vm_id.clone(),
-                "JsonWebKey2020".into(),
-                did.to_string(),
-                auth_key,
-            ))
-            .add_verification_method(VerificationMethod::new(
-                assert_vm_id.clone(),
-                "JsonWebKey2020".into(),
-                did.to_string(),
-                assert_key,
-            ))
-            .add_authentication(VerificationMethodOrRef::Reference(auth_vm_id))
-            .add_assertion_method(VerificationMethodOrRef::Reference(assert_vm_id))
-    }
-
-    /// Constructs the genesis DID document of a `did:webvh` DID in the
-    /// Swiss profile, exactly as DID Toolbox 2.3.0 produces it: the document
-    /// of [`Self::new_webvh`] with the verification methods `#auth-key-01`
-    /// and `#assert-key-01`.
-    pub fn new_webvh_genesis(
-        did: &str,
-        authentication: &P256PublicKey,
-        assertion: &P256PublicKey,
-    ) -> Self {
-        Self::new_webvh(
+        Self::new_with_key_ids(
             did,
             authentication,
             assertion,
-            WEBVH_GENESIS_AUTHENTICATION_KEY_ID,
-            WEBVH_GENESIS_ASSERTION_KEY_ID,
+            GENESIS_AUTHENTICATION_KEY_ID,
+            GENESIS_ASSERTION_KEY_ID,
         )
     }
 
@@ -236,7 +190,7 @@ impl DIDDoc {
     ///
     /// The authorized (update) key is not part of the document; it lives in
     /// `parameters.updateKeys` of the DID log entry.
-    pub fn new_webvh(
+    pub fn new_with_key_ids(
         did: &str,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
@@ -676,13 +630,13 @@ mod tests {
     fn sample_doc_json() -> Value {
         json!({
             "@context": ["https://www.w3.org/ns/did/v1"],
-            "id": "did:tdw:abc123:example.com",
+            "id": "did:webvh:abc123:example.com",
             "alsoKnownAs": ["https://example.com/user/alice"],
-            "controller": "did:tdw:abc123:example.com",
+            "controller": "did:webvh:abc123:example.com",
             "verificationMethod": [{
-                "id": "did:tdw:abc123:example.com#key-1",
+                "id": "did:webvh:abc123:example.com#key-1",
                 "type": "JsonWebKey2020",
-                "controller": "did:tdw:abc123:example.com",
+                "controller": "did:webvh:abc123:example.com",
                 "publicKeyJwk": {
                     "kty": "OKP",
                     "crv": "Ed25519",
@@ -690,16 +644,16 @@ mod tests {
                 }
             }],
             "authentication": [
-                "did:tdw:abc123:example.com#key-1",
+                "did:webvh:abc123:example.com#key-1",
                 {
-                    "id": "did:tdw:abc123:example.com#key-2",
+                    "id": "did:webvh:abc123:example.com#key-2",
                     "type": "Ed25519VerificationKey2020",
-                    "controller": "did:tdw:abc123:example.com",
+                    "controller": "did:webvh:abc123:example.com",
                     "publicKeyMultibase": "z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
                 }
             ],
             "service": [{
-                "id": "did:tdw:abc123:example.com#linked-domain",
+                "id": "did:webvh:abc123:example.com#linked-domain",
                 "type": "LinkedDomains",
                 "serviceEndpoint": "https://example.com"
             }]
@@ -709,9 +663,9 @@ mod tests {
     #[test]
     fn parse_full_doc() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
-        assert_eq!(doc.id(), "did:tdw:abc123:example.com");
+        assert_eq!(doc.id(), "did:webvh:abc123:example.com");
         assert_eq!(doc.also_known_as(), &["https://example.com/user/alice"]);
-        assert_eq!(doc.controller(), &["did:tdw:abc123:example.com"]);
+        assert_eq!(doc.controller(), &["did:webvh:abc123:example.com"]);
         assert_eq!(doc.verification_method().len(), 1);
         assert_eq!(doc.authentication().len(), 2);
         assert_eq!(doc.service().len(), 1);
@@ -721,9 +675,9 @@ mod tests {
     fn parse_verification_method_jwk() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         let vm = &doc.verification_method()[0];
-        assert_eq!(vm.id(), "did:tdw:abc123:example.com#key-1");
+        assert_eq!(vm.id(), "did:webvh:abc123:example.com#key-1");
         assert_eq!(vm.type_(), "JsonWebKey2020");
-        assert_eq!(vm.controller(), "did:tdw:abc123:example.com");
+        assert_eq!(vm.controller(), "did:webvh:abc123:example.com");
         let PublicKey::Jwk(jwk) = vm.public_key() else {
             panic!("expected Jwk");
         };
@@ -750,7 +704,7 @@ mod tests {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         assert!(matches!(
             &doc.authentication()[0],
-            VerificationMethodOrRef::Reference(s) if s == "did:tdw:abc123:example.com#key-1"
+            VerificationMethodOrRef::Reference(s) if s == "did:webvh:abc123:example.com#key-1"
         ));
         assert!(matches!(
             &doc.authentication()[1],
@@ -762,7 +716,7 @@ mod tests {
     fn parse_service() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         let svc = &doc.service()[0];
-        assert_eq!(svc.id(), "did:tdw:abc123:example.com#linked-domain");
+        assert_eq!(svc.id(), "did:webvh:abc123:example.com#linked-domain");
         assert_eq!(svc.type_(), &["LinkedDomains"]);
     }
 
@@ -778,9 +732,9 @@ mod tests {
     }
 
     #[test]
-    fn new_webvh_genesis_follows_the_swiss_profile() {
+    fn new_genesis_follows_the_swiss_profile() {
         let did = "did:webvh:QmScid:example.com";
-        let doc = DIDDoc::new_webvh_genesis(did, &fixture_p256(), &fixture_p256());
+        let doc = DIDDoc::new_genesis(did, &fixture_p256(), &fixture_p256());
         let value = Value::from(doc);
 
         assert!(value.get("@context").is_none());
@@ -823,11 +777,11 @@ mod tests {
 
     #[test]
     fn new_constructor() {
-        let doc = DIDDoc::new("did:tdw:abc:example.com".into());
-        assert_eq!(doc.id(), "did:tdw:abc:example.com");
+        let doc = DIDDoc::new("did:webvh:abc:example.com".into());
+        assert_eq!(doc.id(), "did:webvh:abc:example.com");
         assert!(doc.service().is_empty());
         let v = Value::from(doc);
-        assert_eq!(v["id"], "did:tdw:abc:example.com");
+        assert_eq!(v["id"], "did:webvh:abc:example.com");
         assert!(v.get("service").is_none());
     }
 
@@ -843,7 +797,7 @@ mod tests {
 
     #[test]
     fn new_genesis_embeds_did_and_two_verification_methods() {
-        let did = "did:tdw:example.com:abc";
+        let did = "did:webvh:abc:example.com";
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
@@ -852,13 +806,13 @@ mod tests {
         assert_eq!(doc.id(), did);
         assert_eq!(doc.verification_method().len(), 2);
         let ids: Vec<&str> = doc.verification_method().iter().map(|vm| vm.id()).collect();
-        assert!(ids.contains(&format!("{did}#authentication-key-01").as_str()));
-        assert!(ids.contains(&format!("{did}#assertion-key-01").as_str()));
+        assert!(ids.contains(&format!("{did}#auth-key-01").as_str()));
+        assert!(ids.contains(&format!("{did}#assert-key-01").as_str()));
     }
 
     #[test]
     fn new_genesis_does_not_embed_authorized_key() {
-        let did = "did:tdw:example.com:abc";
+        let did = "did:webvh:abc:example.com";
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
@@ -873,7 +827,7 @@ mod tests {
 
     #[test]
     fn new_genesis_uses_p256_jwk_for_both_keys() {
-        let did = "did:tdw:example.com:abc";
+        let did = "did:webvh:abc:example.com";
         let auth = fixture_p256();
         let assertion = fixture_p256();
 

@@ -3,7 +3,7 @@
 /// Every issuer holds three private keys, one per role.
 ///
 /// - `Authorized` — signs DID log entries (e.g. the
-///   `DataIntegrityStatement` for `did:tdw` / `did:webvh`).
+///   `DataIntegrityStatement` for `did:webvh`).
 /// - `Authentication` — its public key is embedded in DID log entries
 ///   for the DID's `authentication` verification relationship.
 /// - `Assertion` — signs verifiable credentials issued by the DID

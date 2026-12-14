@@ -10,8 +10,8 @@
 //! computed over a prior form.
 //!
 //! [`sign_entry`], [`finish_genesis_entry`] and [`finish_update_entry`]
-//! hold the format rules for
-//! signing, so callers never decide themselves what a proof covers.
+//! hold the rules for signing, so callers never decide themselves what a
+//! proof covers.
 //!
 //! Pure: no I/O, no async, no dependence on any specific keystore.
 //! Callers — `swiyu-cli` for CLI flows, `swiyu-issuer` for the
@@ -21,103 +21,50 @@
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
+use super::DIDLogEntry;
 use super::scid::{derive_entry_hash, derive_scid};
-use super::{DIDLogEntry, LogEntryFormat};
 use crate::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use crate::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
 
-/// Removes the proof slot from a serialised entry so the SCID and
-/// entryHash can be computed over the four-element preliminary form.
-///
-/// Both formats follow the same convention: `did:tdw` 0.3 stores the
-/// proof as the trailing element of a five-element JSON array;
-/// `did:webvh` 1.0 carries it as the `proof` field of the entry object.
-pub fn strip_proof_slot(entry: &mut Value, format: &LogEntryFormat) {
-    match format {
-        LogEntryFormat::TDW03 => {
-            if let Some(arr) = entry.as_array_mut() {
-                arr.pop();
-            }
-        }
-        LogEntryFormat::WebVH10 => {
-            if let Some(obj) = entry.as_object_mut() {
-                obj.remove("proof");
-            }
-        }
+/// Removes the `proof` field from a serialised entry so the SCID and
+/// entryHash can be computed over the preliminary form.
+pub fn strip_proof_slot(entry: &mut Value) {
+    if let Some(obj) = entry.as_object_mut() {
+        obj.remove("proof");
     }
 }
 
-/// Sets the `versionId` of a serialised entry. For `did:tdw` 0.3 the
-/// `versionId` is the first element of the JSON array; for `did:webvh`
-/// 1.0 it is the `versionId` field of the entry object.
-pub fn set_version_id(entry: &mut Value, version_id: &str, format: &LogEntryFormat) {
-    match format {
-        LogEntryFormat::TDW03 => {
-            if let Some(arr) = entry.as_array_mut()
-                && let Some(slot) = arr.first_mut()
-            {
-                *slot = json!(version_id);
-            }
-        }
-        LogEntryFormat::WebVH10 => {
-            if let Some(obj) = entry.as_object_mut() {
-                obj.insert("versionId".into(), json!(version_id));
-            }
-        }
+/// Sets the `versionId` field of a serialised entry.
+pub fn set_version_id(entry: &mut Value, version_id: &str) {
+    if let Some(obj) = entry.as_object_mut() {
+        obj.insert("versionId".into(), json!(version_id));
     }
 }
 
 /// Appends a Data Integrity proof to a serialised entry. The proof
-/// arrives as a single object; both formats wrap it in a one-element
-/// JSON array per the cryptosuite convention.
-pub fn append_proof(entry: &mut Value, proof: Value, format: &LogEntryFormat) {
-    match format {
-        LogEntryFormat::TDW03 => {
-            if let Some(arr) = entry.as_array_mut() {
-                arr.push(json!([proof]));
-            }
-        }
-        LogEntryFormat::WebVH10 => {
-            if let Some(obj) = entry.as_object_mut() {
-                obj.insert("proof".into(), json!([proof]));
-            }
-        }
+/// arrives as a single object and is wrapped in a one-element JSON array
+/// per the cryptosuite convention.
+pub fn append_proof(entry: &mut Value, proof: Value) {
+    if let Some(obj) = entry.as_object_mut() {
+        obj.insert("proof".into(), json!([proof]));
     }
 }
 
 /// Signs a serialised entry and appends the proof. The entry must have its
-/// final `versionId` and no proof yet. The proof references the signing key
-/// as `did:key:<multikey>#<multikey>` and uses `eddsa-jcs-2022`.
-///
-/// - `did:tdw` 0.3: signs only the DID document (`state.value`), with
-///   `proofPurpose` `authentication` and the `versionId` as `challenge`,
-///   as the DID Toolbox does.
-/// - `did:webvh` 1.0: signs the whole entry without proof, with
-///   `proofPurpose` `assertionMethod` and no `challenge`.
-pub fn sign_entry(
-    entry: &mut Value,
-    format: &LogEntryFormat,
-    signing_key: &SigningKey,
-    created: &str,
-) {
+/// final `versionId` and no proof yet. The proof signs the whole entry
+/// without proof, references the signing key as
+/// `did:key:<multikey>#<multikey>`, and uses `eddsa-jcs-2022` with
+/// `proofPurpose` `assertionMethod`.
+pub fn sign_entry(entry: &mut Value, signing_key: &SigningKey, created: &str) {
     let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
-    let (document, proof_purpose, challenge) = match format {
-        LogEntryFormat::TDW03 => (
-            entry[3]["value"].clone(),
-            ProofPurpose::Authentication,
-            entry[0].as_str().map(str::to_string),
-        ),
-        LogEntryFormat::WebVH10 => (entry.clone(), ProofPurpose::AssertionMethod, None),
-    };
     let config = ProofConfig {
         cryptosuite: Cryptosuite::EddsaJcs2022,
         verification_method: format!("did:key:{multikey}#{multikey}"),
-        proof_purpose,
-        challenge,
+        proof_purpose: ProofPurpose::AssertionMethod,
         created: created.to_string(),
     };
-    let proof = DataIntegrityProof::sign(signing_key, &document, config);
-    append_proof(entry, Value::from(proof), format);
+    let proof = DataIntegrityProof::sign(signing_key, entry, config);
+    append_proof(entry, Value::from(proof));
 }
 
 /// Completes a genesis entry built by [`DIDLogEntry::new_genesis`] (with
@@ -129,18 +76,17 @@ pub fn sign_entry(
 /// Returns the signed entry and the SCID. The proof's `created` is the
 /// entry's `versionTime`.
 pub fn finish_genesis_entry(entry: DIDLogEntry, signing_key: &SigningKey) -> (Value, String) {
-    let format = entry.format().clone();
     let created = entry.version_time().to_string();
 
     let mut value = Value::from(entry);
-    strip_proof_slot(&mut value, &format);
+    strip_proof_slot(&mut value);
     let scid = derive_scid(&value);
     // After this the versionId is the bare SCID, the input the entry hash needs.
     replace_in_strings(&mut value, SCID_PLACEHOLDER, &scid);
 
     let entry_hash = derive_entry_hash(&value);
-    set_version_id(&mut value, &format!("1-{entry_hash}"), &format);
-    sign_entry(&mut value, &format, signing_key, &created);
+    set_version_id(&mut value, &format!("1-{entry_hash}"));
+    sign_entry(&mut value, signing_key, &created);
     (value, scid)
 }
 
@@ -180,15 +126,14 @@ pub fn finish_update_entry(
     sequence_number: u32,
     signing_key: &SigningKey,
 ) -> (Value, String) {
-    let format = entry.format().clone();
     let created = entry.version_time().to_string();
 
     let mut value = Value::from(entry);
-    strip_proof_slot(&mut value, &format);
+    strip_proof_slot(&mut value);
     let entry_hash = derive_entry_hash(&value);
     let version_id = format!("{sequence_number}-{entry_hash}");
-    set_version_id(&mut value, &version_id, &format);
-    sign_entry(&mut value, &format, signing_key, &created);
+    set_version_id(&mut value, &version_id);
+    sign_entry(&mut value, signing_key, &created);
     (value, version_id)
 }
 
@@ -217,20 +162,10 @@ mod tests {
     }
 
     #[test]
-    fn sign_entry_tdw_signs_the_document_with_version_id_as_challenge() {
-        let mut entry = json!(["2-QmHash", "now", {}, {"value": {"id": "did:tdw:x"}}]);
-        sign_entry(&mut entry, &LogEntryFormat::TDW03, &signing_key(), "now");
-        let proof = &entry[4][0];
-        assert_eq!(proof["challenge"], "2-QmHash");
-        assert_eq!(proof["proofPurpose"], "authentication");
-        verify(&json!({"id": "did:tdw:x"}), proof);
-    }
-
-    #[test]
-    fn sign_entry_webvh_signs_the_whole_entry_without_challenge() {
+    fn sign_entry_signs_the_whole_entry_without_challenge() {
         let unsigned = json!({"versionId": "2-QmHash", "versionTime": "now", "parameters": {}, "state": {"id": "did:webvh:x"}});
         let mut entry = unsigned.clone();
-        sign_entry(&mut entry, &LogEntryFormat::WebVH10, &signing_key(), "now");
+        sign_entry(&mut entry, &signing_key(), "now");
         let proof = &entry["proof"][0];
         assert!(proof.get("challenge").is_none());
         assert_eq!(proof["proofPurpose"], "assertionMethod");
@@ -240,7 +175,6 @@ mod tests {
     #[test]
     fn finish_genesis_entry_substitutes_the_scid_everywhere() {
         let entry = DIDLogEntry::new_genesis(
-            &LogEntryFormat::WebVH10,
             "z6Mk-authorized",
             "did:webvh:{SCID}:example.com",
             &crate::diddoc::public_keys::P256PublicKey {
@@ -266,7 +200,6 @@ mod tests {
     #[test]
     fn finish_update_entry_numbers_and_signs_the_entry() {
         let entry = DIDLogEntry::new_deactivation(
-            &LogEntryFormat::WebVH10,
             "1-QmPrevious",
             json!({"id": "did:webvh:x"}),
             "2026-05-04T09:00:00Z",
@@ -278,50 +211,25 @@ mod tests {
     }
 
     #[test]
-    fn strip_proof_slot_drops_array_tail_for_tdw() {
-        let mut entry = json!(["v1", "now", {}, {"value": {}}, [{"proofValue": "..."}]]);
-        strip_proof_slot(&mut entry, &LogEntryFormat::TDW03);
-        let arr = entry.as_array().unwrap();
-        assert_eq!(arr.len(), 4);
-    }
-
-    #[test]
-    fn strip_proof_slot_removes_proof_field_for_webvh() {
+    fn strip_proof_slot_removes_the_proof_field() {
         let mut entry = json!({"versionId": "v1", "proof": [{"proofValue": "..."}]});
-        strip_proof_slot(&mut entry, &LogEntryFormat::WebVH10);
+        strip_proof_slot(&mut entry);
         assert!(entry.as_object().unwrap().get("proof").is_none());
         assert_eq!(entry["versionId"], "v1");
     }
 
     #[test]
-    fn set_version_id_replaces_placeholder_in_tdw() {
-        let mut entry = json!(["{SCID}", "now", {}, {"value": {}}]);
-        set_version_id(&mut entry, "1-abcdef", &LogEntryFormat::TDW03);
-        assert_eq!(entry[0], "1-abcdef");
-    }
-
-    #[test]
-    fn set_version_id_writes_field_in_webvh() {
+    fn set_version_id_writes_the_field() {
         let mut entry = json!({"versionId": "{SCID}"});
-        set_version_id(&mut entry, "1-abcdef", &LogEntryFormat::WebVH10);
+        set_version_id(&mut entry, "1-abcdef");
         assert_eq!(entry["versionId"], "1-abcdef");
     }
 
     #[test]
-    fn append_proof_adds_array_element_for_tdw() {
-        let mut entry = json!(["v1", "now", {}, {"value": {}}]);
-        let proof = json!({"proofValue": "..."});
-        append_proof(&mut entry, proof, &LogEntryFormat::TDW03);
-        let arr = entry.as_array().unwrap();
-        assert_eq!(arr.len(), 5);
-        assert!(arr[4].is_array());
-    }
-
-    #[test]
-    fn append_proof_adds_proof_field_for_webvh() {
+    fn append_proof_adds_the_proof_field() {
         let mut entry = json!({"versionId": "v1"});
         let proof = json!({"proofValue": "..."});
-        append_proof(&mut entry, proof, &LogEntryFormat::WebVH10);
+        append_proof(&mut entry, proof);
         assert!(entry["proof"].is_array());
         assert_eq!(entry["proof"][0]["proofValue"], "...");
     }

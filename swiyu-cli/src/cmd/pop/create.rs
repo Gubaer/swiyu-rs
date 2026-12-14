@@ -12,7 +12,7 @@ use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{
     DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
 };
-use swiyu_core::didlog::{DIDDocState, DIDLog};
+use swiyu_core::didlog::DIDLog;
 
 use crate::cmd::didlog::{LogError, current_did, load_log};
 use crate::cmd::{ResolveError, resolve_entry};
@@ -62,8 +62,6 @@ pub enum CreatePopError {
     DidMismatch { did: String, log_did: String },
     #[error("the DID log is empty")]
     EmptyLog,
-    #[error("the latest DID document is a JSON Patch; only full documents are supported")]
-    PatchState,
     #[error(transparent)]
     DidDoc(#[from] DIDDocError),
     #[error(transparent)]
@@ -231,10 +229,7 @@ impl Relationship {
 
 fn latest_did_document(log: &DIDLog) -> Result<DIDDoc, CreatePopError> {
     let last = log.entries().last().ok_or(CreatePopError::EmptyLog)?;
-    let DIDDocState::Value(document) = last.did_doc_state() else {
-        return Err(CreatePopError::PatchState);
-    };
-    Ok(DIDDoc::try_from(document)?)
+    Ok(DIDDoc::try_from(last.did_doc())?)
 }
 
 /// The id of the verification method in `relationship` whose public key is

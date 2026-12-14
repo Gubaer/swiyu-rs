@@ -1,5 +1,4 @@
-//! Verifies a DID log against the chain integrity rules of did:tdw 0.3 and
-//! did:webvh 1.0.
+//! Verifies a DID log against the chain integrity rules of did:webvh 1.0.
 //!
 //! For every fetched DID log this module:
 //! - re-derives the SCID from the genesis entry's preliminary form and matches
@@ -10,10 +9,8 @@
 //!   authorized keys in `parameters.updateKeys` (carried forward from the
 //!   previous entry unless rotated).
 //!
-//! The two formats differ in what is hashed and signed: did:tdw 0.3 hashes the
-//! four-element entry array and signs only the DID document (with the
-//! `versionId` as proof challenge); did:webvh 1.0 hashes the entry object and
-//! signs the whole entry without its proof.
+//! The entry hash is computed over the entry object without its proof; the
+//! proof signs the whole entry without its proof.
 
 use std::fmt;
 use std::str::FromStr;
@@ -24,7 +21,7 @@ use serde_json::Value;
 use crate::did::DID;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
-use crate::didlog::{DIDDocState, DIDLog, DIDLogEntry, LogEntryFormat, eddsa_jcs_2022_hash};
+use crate::didlog::{DIDLog, DIDLogEntry, eddsa_jcs_2022_hash};
 use crate::multibase::decode_base58btc;
 
 #[derive(Debug)]
@@ -33,8 +30,6 @@ pub enum DIDLogVerifyError {
     DidWithoutScid {
         did: String,
     },
-    MixedFormats(usize),
-    PatchState(usize),
     ScidMismatch {
         derived: String,
         claimed: String,
@@ -79,17 +74,7 @@ impl fmt::Display for DIDLogVerifyError {
             Empty => write!(f, "DID log is empty"),
             DidWithoutScid { did } => write!(
                 f,
-                "DID '{did}' has no SCID — cannot verify a did:tdw log against it"
-            ),
-            MixedFormats(i) => {
-                write!(
-                    f,
-                    "entry {i}: uses a different log format than the genesis entry"
-                )
-            }
-            PatchState(i) => write!(
-                f,
-                "entry {i}: state is a Patch — only Value states are supported for verification"
+                "DID '{did}' has no SCID — cannot verify a did:webvh log against it"
             ),
             ScidMismatch { derived, claimed } => write!(
                 f,
@@ -144,8 +129,8 @@ impl fmt::Display for DIDLogVerifyError {
 
 impl std::error::Error for DIDLogVerifyError {}
 
-/// Verifies a did:tdw 0.3 or did:webvh 1.0 log against the chain integrity
-/// rules of its spec.
+/// Verifies a did:webvh 1.0 log against the chain integrity rules of the
+/// spec.
 ///
 /// Walks the log start-to-end, re-deriving the genesis SCID from the
 /// preliminary form, the `entryHash` for every entry, and verifying every
@@ -177,13 +162,6 @@ pub fn verify_log(log: &DIDLog, did: &DID) -> Result<(), DIDLogVerifyError> {
         did: did.to_string(),
     })?;
     let did_str = did.to_string();
-
-    let format = entries[0].format();
-    for (i, entry) in entries.iter().enumerate() {
-        if entry.format() != format {
-            return Err(MixedFormats(i));
-        }
-    }
 
     let mut effective_update_keys: Vec<String> = Vec::new();
     let mut prev_version_id: Option<String> = None;
@@ -233,11 +211,8 @@ fn verify_entry(
 ) -> Result<(), DIDLogVerifyError> {
     use DIDLogVerifyError::*;
 
-    let doc_value = match entry.did_doc_state() {
-        DIDDocState::Value(v) => v,
-        DIDDocState::Patch(_) => return Err(PatchState(i)),
-    };
-    let actual_did = doc_value
+    let actual_did = entry
+        .did_doc()
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| MalformedEntry {
@@ -294,10 +269,7 @@ fn verify_entry(
         }
     }
 
-    let proof_document = match entry.format() {
-        LogEntryFormat::TDW03 => doc_value.clone(),
-        LogEntryFormat::WebVH10 => entry_without_proof(i, entry)?,
-    };
+    let proof_document = entry_without_proof(i, entry)?;
     verify_proof(i, entry, &proof_document, auth_keys)?;
 
     Ok(())
@@ -311,35 +283,12 @@ fn entry_for_hashing(
     entry: &DIDLogEntry,
     previous_version_id: &str,
 ) -> Result<Value, DIDLogVerifyError> {
-    use DIDLogVerifyError::*;
-
-    match entry.format() {
-        LogEntryFormat::TDW03 => {
-            let entry_json = Value::from(entry.clone());
-            let arr = entry_json.as_array().ok_or_else(|| MalformedEntry {
-                entry: i,
-                message: "entry is not a JSON array".into(),
-            })?;
-            if arr.len() < 4 {
-                return Err(MalformedEntry {
-                    entry: i,
-                    message: format!("expected at least 4 elements, got {}", arr.len()),
-                });
-            }
-            // [versionId, versionTime, parameters, state], proof slot dropped.
-            let mut hashing_entry = arr[..4].to_vec();
-            hashing_entry[0] = Value::String(previous_version_id.to_string());
-            Ok(Value::Array(hashing_entry))
-        }
-        LogEntryFormat::WebVH10 => {
-            let mut hashing_entry = entry_without_proof(i, entry)?;
-            hashing_entry["versionId"] = Value::String(previous_version_id.to_string());
-            Ok(hashing_entry)
-        }
-    }
+    let mut hashing_entry = entry_without_proof(i, entry)?;
+    hashing_entry["versionId"] = Value::String(previous_version_id.to_string());
+    Ok(hashing_entry)
 }
 
-/// A did:webvh 1.0 entry without its `proof` field, as signed by the proof.
+/// The entry without its `proof` field, as signed by the proof.
 fn entry_without_proof(i: usize, entry: &DIDLogEntry) -> Result<Value, DIDLogVerifyError> {
     let mut entry_json = Value::from(entry.clone());
     let object = entry_json
@@ -442,11 +391,11 @@ fn parse_did_key_vm(vm: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
-    // A valid 2-entry did:tdw 0.3 log for the DID below, captured from a real
-    // run against the SWIYU integration registry. Both entries' contents are
-    // public information (DIDs are designed to be published).
-    const VALID_LOG: &str = include_str!("../../tests/fixtures/valid_tdw_log.jsonl");
-    const VALID_DID: &str = "did:tdw:QmbMyQ4rMDWZyjRkYd11hg3mfja9TiG4789jCFeYsYDktE:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:bade5c46-2adb-4aee-a6aa-a4b93d5e7f3c";
+    // A 2-entry log (genesis plus one rotation of all keys) created by
+    // swiyu-cli and accepted by the SWIYU Sandbox (Public Beta). DID logs are
+    // public by design.
+    const VALID_LOG: &str = include_str!("../../tests/fixtures/valid_webvh_rotated_log.jsonl");
+    const VALID_DID: &str = "did:webvh:QmNQGrcKEmYNMfW7ZtdTiGg75yEskBfb3kwh9NgKBGzFat:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:67851597-cc4a-499c-97f6-a9562f967e09";
 
     fn valid_did() -> DID {
         DID::from_str(VALID_DID).expect("fixture DID parses")
@@ -459,6 +408,7 @@ mod tests {
     #[test]
     fn verifies_a_valid_log() {
         let log = load_valid();
+        assert_eq!(log.entries().len(), 2);
         verify_log(&log, &valid_did()).expect("valid log should verify");
     }
 
@@ -475,9 +425,7 @@ mod tests {
     fn wrong_did_rejected() {
         let log = load_valid();
         // Different SCID (single-character mutation in the SCID portion).
-        let other = DID::from_str(
-            "did:tdw:QmbMyQ4rMDWZyjRkYd11hg3mfja9TiG4789jCFeYsYDktX:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:bade5c46-2adb-4aee-a6aa-a4b93d5e7f3c"
-        ).unwrap();
+        let other = DID::from_str(&VALID_DID.replace("BGzFat", "BGzFaX")).unwrap();
         let err = verify_log(&log, &other).unwrap_err();
         // The DID identifier in entry 0 doesn't match, which surfaces first.
         assert!(
@@ -486,27 +434,42 @@ mod tests {
         );
     }
 
-    #[test]
-    fn tampered_proof_signature_rejected() {
-        // Flip one byte in the genesis proofValue. We mutate the raw text and re-parse.
-        let mut text = VALID_LOG.to_string();
-        // The proofValue is a z-prefixed base58 string; swap the first base58 char.
-        // Find it via the literal field name to avoid touching the wrong place.
+    // Flips one base58 character right after the 'z' of the proofValue of the
+    // given entry (0-based line number).
+    fn tamper_proof_value(line: usize) -> String {
+        let mut lines: Vec<String> = VALID_LOG.lines().map(str::to_string).collect();
         let needle = "\"proofValue\":\"z";
-        let pos = text.find(needle).unwrap() + needle.len();
-        // Flip a character in the signature body; pick one that's a valid base58 char.
-        // (Bytes immediately after 'z' encode the signature.)
-        let bytes = unsafe { text.as_bytes_mut() };
+        let pos = lines[line].find(needle).unwrap() + needle.len();
+        let mut bytes = lines[line].clone().into_bytes();
         bytes[pos] = if bytes[pos] == b'A' { b'B' } else { b'A' };
+        lines[line] = String::from_utf8(bytes).unwrap();
+        lines.join("\n")
+    }
 
-        let log = DIDLog::try_from_jsonl(&text).expect("tampered log still parses");
+    #[test]
+    fn tampered_genesis_proof_signature_rejected() {
+        let log = DIDLog::try_from_jsonl(&tamper_proof_value(0)).expect("still parses");
         let err = verify_log(&log, &valid_did()).unwrap_err();
         // The mutation invalidates the signature (or the base58 decoding); either
         // outcome is a reject.
         assert!(
             matches!(
                 err,
-                DIDLogVerifyError::SignatureInvalid(_) | DIDLogVerifyError::MalformedProof { .. }
+                DIDLogVerifyError::SignatureInvalid(0) | DIDLogVerifyError::MalformedProof { .. }
+            ),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn tampered_update_proof_signature_rejected() {
+        let log = DIDLog::try_from_jsonl(&tamper_proof_value(1)).expect("still parses");
+        let err = verify_log(&log, &valid_did()).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DIDLogVerifyError::SignatureInvalid(1)
+                    | DIDLogVerifyError::MalformedProof { entry: 1, .. }
             ),
             "got {err:?}"
         );
@@ -514,22 +477,11 @@ mod tests {
 
     #[test]
     fn tampered_did_document_rejected() {
-        // Swap an authentication-key kid character in the genesis DID document.
-        // This breaks the entryHash (since the document is part of the entry hash
-        // for genesis).
-        let mut text = VALID_LOG.to_string();
-        let needle = "\"kid\":\"authentication-key-01\"";
-        let pos = text.find(needle).unwrap();
-        // Replace the trailing '1' with '2'.
-        let bytes = unsafe { text.as_bytes_mut() };
-        let target_pos = pos + needle.len() - 2; // index of '1'
-        assert_eq!(bytes[target_pos], b'1');
-        bytes[target_pos] = b'2';
-
-        let log = DIDLog::try_from_jsonl(&text).expect("tampered log still parses");
+        // Changes a key id in the genesis DID document, which is part of the
+        // genesis entry's hash and SCID input.
+        let tampered = VALID_LOG.replacen("auth-key-01", "auth-key-09", 1);
+        let log = DIDLog::try_from_jsonl(&tampered).expect("tampered log still parses");
         let err = verify_log(&log, &valid_did()).unwrap_err();
-        // The ScidMismatch fires before EntryHashMismatch in the genesis check
-        // because re-derivation of the SCID also covers the document content.
         assert!(
             matches!(
                 err,
@@ -542,61 +494,62 @@ mod tests {
 
     #[test]
     fn proof_key_not_in_update_keys_rejected() {
-        // Mutate the announced updateKeys so that the actual proof signer is
-        // no longer authorized. We swap a single character in the genesis
-        // updateKeys multikey. Because the entry's content changes, the
-        // entryHash (and SCID) will also fail — the verifier will surface
+        // Mutate the announced genesis updateKeys so that the actual proof
+        // signer is no longer authorized. Because the entry's content changes,
+        // the entryHash (and SCID) will also fail — the verifier surfaces
         // whichever check fires first.
         let mut text = VALID_LOG.to_string();
         let needle = "\"updateKeys\":[\"z";
         let pos = text.find(needle).unwrap() + needle.len();
+        // SAFETY: the byte replaced is an ASCII base58 character and is
+        // replaced with another ASCII character, so the text stays valid UTF-8.
         let bytes = unsafe { text.as_bytes_mut() };
         bytes[pos] = if bytes[pos] == b'A' { b'B' } else { b'A' };
 
         let log = DIDLog::try_from_jsonl(&text).expect("tampered log still parses");
-        // Any rejection is acceptable here — we just need to confirm the
-        // verifier does not accept this log.
         assert!(verify_log(&log, &valid_did()).is_err());
     }
 
-    const VALID_WEBVH_LOG: &str = include_str!("../../tests/fixtures/valid_webvh_log.jsonl");
-    const VALID_WEBVH_DID: &str = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
+    // A 1-entry log generated by DID Toolbox 2.3.0 and accepted by the SWIYU
+    // Sandbox (Public Beta).
+    const TOOLBOX_LOG: &str = include_str!("../../tests/fixtures/valid_webvh_log.jsonl");
+    const TOOLBOX_DID: &str = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
 
-    fn valid_webvh_did() -> DID {
-        DID::from_str(VALID_WEBVH_DID).expect("webvh fixture DID parses")
+    fn toolbox_did() -> DID {
+        DID::from_str(TOOLBOX_DID).expect("Toolbox fixture DID parses")
     }
 
     #[test]
-    fn verifies_a_did_toolbox_webvh_log() {
-        let log = DIDLog::try_from_jsonl(VALID_WEBVH_LOG).expect("webvh fixture parses");
-        verify_log(&log, &valid_webvh_did()).expect("DID Toolbox log should verify");
+    fn verifies_a_did_toolbox_log() {
+        let log = DIDLog::try_from_jsonl(TOOLBOX_LOG).expect("Toolbox fixture parses");
+        verify_log(&log, &toolbox_did()).expect("DID Toolbox log should verify");
     }
 
     #[test]
-    fn tampered_webvh_document_is_rejected() {
-        let tampered = VALID_WEBVH_LOG.replace("auth-key-01", "auth-key-99");
+    fn tampered_toolbox_document_is_rejected() {
+        let tampered = TOOLBOX_LOG.replace("auth-key-01", "auth-key-99");
         let log = DIDLog::try_from_jsonl(&tampered).unwrap();
         assert!(matches!(
-            verify_log(&log, &valid_webvh_did()),
+            verify_log(&log, &toolbox_did()),
             Err(DIDLogVerifyError::EntryHashMismatch { .. })
         ));
     }
 
     #[test]
-    fn tampered_webvh_proof_is_rejected() {
-        let mut entry: Value = serde_json::from_str(VALID_WEBVH_LOG.trim()).unwrap();
+    fn tampered_toolbox_proof_is_rejected() {
+        let mut entry: Value = serde_json::from_str(TOOLBOX_LOG.trim()).unwrap();
         entry["proof"][0]["created"] = Value::String("2026-11-01T12:34:33Z".into());
         let log = DIDLog::try_from_jsonl(&entry.to_string()).unwrap();
         assert!(matches!(
-            verify_log(&log, &valid_webvh_did()),
+            verify_log(&log, &toolbox_did()),
             Err(DIDLogVerifyError::SignatureInvalid(0))
         ));
     }
 
     #[test]
-    fn webvh_log_for_another_did_is_rejected() {
-        let log = DIDLog::try_from_jsonl(VALID_WEBVH_LOG).unwrap();
-        let other = DID::from_str(&VALID_WEBVH_DID.replace("2b8e9049", "3b8e9049")).unwrap();
+    fn toolbox_log_for_another_did_is_rejected() {
+        let log = DIDLog::try_from_jsonl(TOOLBOX_LOG).unwrap();
+        let other = DID::from_str(&TOOLBOX_DID.replace("2b8e9049", "3b8e9049")).unwrap();
         assert!(verify_log(&log, &other).is_err());
     }
 }

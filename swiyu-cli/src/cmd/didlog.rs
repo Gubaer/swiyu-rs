@@ -8,7 +8,7 @@ use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::didlog::verify::{DIDLogVerifyError, verify_log};
-use swiyu_core::didlog::{DIDDocState, DIDLog, DIDLogEntry, DIDLogError};
+use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
 
 use crate::cmd::ResolveError;
 use crate::cmd::http::{FetchError, FetchOutcome};
@@ -339,19 +339,12 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
     Ok(())
 }
 
-/// Returns the DID `id`, read from the newest log entry that stores a full DID
-/// document. Entries that store only a JSON-Patch delta don't contain the
-/// document, so they're skipped; the search always succeeds because the genesis
-/// entry is always a full document, never a patch.
+/// Returns the DID `id` of the newest log entry's DID document, or `None` for
+/// an empty log or a document without a string `id`.
 pub(crate) fn current_did(log: &DIDLog) -> Option<String> {
-    for entry in log.entries().iter().rev() {
-        if let DIDDocState::Value(doc) = entry.did_doc_state()
-            && let Some(id) = doc.get("id").and_then(|v| v.as_str())
-        {
-            return Some(id.to_string());
-        }
-    }
-    None
+    let last = log.entries().last()?;
+    let id = last.did_doc().get("id")?.as_str()?;
+    Some(id.to_string())
 }
 
 fn keystore_hash_for(store: &KeyStore, did: &str) -> Option<String> {

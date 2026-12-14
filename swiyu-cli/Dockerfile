@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM alpine:3.20
 
 LABEL org.opencontainers.image.title="swiyu-cli" \
-      org.opencontainers.image.description="SWIYU did:tdw / did:webvh CLI" \
+      org.opencontainers.image.description="SWIYU did:webvh CLI" \
       org.opencontainers.image.source="https://github.com/Gubaer/swiyu-rs" \
       org.opencontainers.image.licenses="MIT"
 
