@@ -183,10 +183,10 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use swiyu_core::didlog::DIDLog;
     use swiyu_core::didlog::verify::verify_log;
-    use swiyu_core::didlog::{DIDLog, LogEntryFormat};
 
-    fn create_did(store: &KeyStore, log_path: &std::path::Path, format: LogEntryFormat) {
+    fn create_did(store: &KeyStore, log_path: &std::path::Path) {
         crate::cmd::did::cmd_create(
             store,
             crate::cmd::did::CreateArgs {
@@ -200,7 +200,6 @@ mod tests {
                 entry_id: None,
                 allocate: false,
                 no_publish: false,
-                format,
                 out: log_path.to_path_buf(),
                 authorized_key: None,
                 authentication_key: None,
@@ -223,56 +222,40 @@ mod tests {
     }
 
     #[test]
-    fn deactivation_verifies_and_cannot_be_repeated_in_both_formats() {
-        for format in [LogEntryFormat::TDW03, LogEntryFormat::WebVH10] {
-            let directory = tempfile::tempdir().unwrap();
-            let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-            let log_path = directory.path().join("did.jsonl");
-            create_did(&store, &log_path, format.clone());
+    fn deactivation_verifies_and_cannot_be_repeated() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
 
-            cmd_deactivate(&store, deactivate_args(&log_path)).unwrap();
+        cmd_deactivate(&store, deactivate_args(&log_path)).unwrap();
 
-            let text = std::fs::read_to_string(&log_path).unwrap();
-            let entries: Vec<Value> = text
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            assert_eq!(entries.len(), 2);
-            let (parameters, genesis_document, final_document) = match format {
-                LogEntryFormat::TDW03 => (
-                    &entries[1][2],
-                    &entries[0][3]["value"],
-                    &entries[1][3]["value"],
-                ),
-                LogEntryFormat::WebVH10 => (
-                    &entries[1]["parameters"],
-                    &entries[0]["state"],
-                    &entries[1]["state"],
-                ),
-            };
-            assert_eq!(
-                parameters,
-                &json!({ "deactivated": true, "updateKeys": [] })
-            );
-            match format {
-                LogEntryFormat::TDW03 => assert_eq!(final_document, genesis_document),
-                LogEntryFormat::WebVH10 => assert_eq!(
-                    final_document,
-                    &json!({
-                        "id": genesis_document["id"],
-                        "profile_version": "swiss-profile-anchor:1.0.0",
-                    })
-                ),
-            }
+        let text = std::fs::read_to_string(&log_path).unwrap();
+        let entries: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        let genesis_document = &entries[0]["state"];
+        assert_eq!(
+            &entries[1]["parameters"],
+            &json!({ "deactivated": true, "updateKeys": [] })
+        );
+        assert_eq!(
+            &entries[1]["state"],
+            &json!({
+                "id": genesis_document["id"],
+                "profile_version": "swiss-profile-anchor:1.0.0",
+            })
+        );
 
-            let did = DID::from_str(genesis_document["id"].as_str().unwrap()).unwrap();
-            let log = DIDLog::try_from_jsonl(&text).unwrap();
-            verify_log(&log, &did).expect("deactivated log verifies");
+        let did = DID::from_str(genesis_document["id"].as_str().unwrap()).unwrap();
+        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        verify_log(&log, &did).expect("deactivated log verifies");
 
-            assert!(matches!(
-                cmd_deactivate(&store, deactivate_args(&log_path)),
-                Err(DeactivateError::AlreadyDeactivated)
-            ));
-        }
+        assert!(matches!(
+            cmd_deactivate(&store, deactivate_args(&log_path)),
+            Err(DeactivateError::AlreadyDeactivated)
+        ));
     }
 }

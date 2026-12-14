@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(next_key_id("signing"), "signing-02");
     }
 
-    fn create_webvh_did(store: &KeyStore, log_path: &std::path::Path) {
+    fn create_did(store: &KeyStore, log_path: &std::path::Path) {
         crate::cmd::did::cmd_create(
             store,
             crate::cmd::did::CreateArgs {
@@ -572,7 +572,6 @@ mod tests {
                 entry_id: None,
                 allocate: false,
                 no_publish: false,
-                format: swiyu_core::didlog::LogEntryFormat::WebVH10,
                 out: log_path.to_path_buf(),
                 authorized_key: None,
                 authentication_key: None,
@@ -613,7 +612,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
         let log_path = directory.path().join("did.jsonl");
-        create_webvh_did(&store, &log_path);
+        create_did(&store, &log_path);
 
         rotate_local(&store, &log_path, vec![RotateRole::Assertion]);
         rotate_local(&store, &log_path, vec![RotateRole::All]);

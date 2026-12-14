@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::process;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use swiyu_core::didlog::LogEntryFormat;
 
 // The key store and crypto core live in the library crate. Re-importing them
 // here puts `keystore` and `crypto` in the crate root so the `cmd` submodules
@@ -15,7 +14,10 @@ use swiyu_cli::crypto;
 use swiyu_cli::keystore::{self, KeyRole, KeyStore};
 
 #[derive(Parser)]
-#[command(name = "swiyu-cli", about = "Manage did:tdw and did:webvh identities")]
+#[command(
+    name = "swiyu-cli",
+    about = "Manage did:webvh identities in the SWIYU trust infrastructure"
+)]
 struct Cli {
     /// Path to the key store root directory (overrides SWIYU_CLI_KEYSTORE and the default).
     #[arg(long, env = "SWIYU_CLI_KEYSTORE", global = true)]
@@ -70,9 +72,6 @@ enum DidCommand {
         /// Create a new identifier entry instead of using an existing one. Each new entry counts against the business partner's DID quota.
         #[arg(long)]
         allocate: bool,
-        /// DID method to use. The SWIYU Sandbox onboards new DIDs with did:webvh only.
-        #[arg(long, default_value = "webvh")]
-        format: Format,
         /// Path to write the initial DID log (default: did.jsonl in the current directory).
         #[arg(long, default_value = "did.jsonl")]
         out: PathBuf,
@@ -353,24 +352,6 @@ enum KeyCommand {
     },
 }
 
-/// DID method format, for use as a CLI argument.
-#[derive(Clone, ValueEnum)]
-enum Format {
-    /// did:tdw v0.3 (Trust DID Web).
-    Tdw,
-    /// did:webvh v1.0 (Web + Verifiable History).
-    Webvh,
-}
-
-impl From<Format> for LogEntryFormat {
-    fn from(f: Format) -> LogEntryFormat {
-        match f {
-            Format::Tdw => LogEntryFormat::TDW03,
-            Format::Webvh => LogEntryFormat::WebVH10,
-        }
-    }
-}
-
 /// A key role, for use as a CLI argument.
 #[derive(Clone, ValueEnum)]
 enum Role {
@@ -419,7 +400,6 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     },
                 entry_id,
                 allocate,
-                format,
                 out,
                 authorized_key,
                 authentication_key,
@@ -434,7 +414,6 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     entry_id,
                     allocate,
                     no_publish,
-                    format: format.into(),
                     out,
                     authorized_key,
                     authentication_key,

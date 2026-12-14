@@ -171,8 +171,8 @@ fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogE
     Ok(log)
 }
 
-// Verifies the loaded DID log against the chain integrity rules of did:tdw 0.3
-// or did:webvh 1.0.
+// Verifies the loaded DID log against the chain integrity rules of did:webvh
+// 1.0.
 //
 // `target_did` is the DID the user explicitly asked to resolve (`--did`); when
 // present, the log MUST authenticate as that DID. When absent (a `--input`

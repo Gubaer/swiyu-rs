@@ -21,7 +21,7 @@ pub type CryptoResult<T> = Result<T, CryptoError>;
 /// Generates an ECDSA key pair over P-256 (secp256r1).
 ///
 /// P-256 is fixed: while ECDSA supports multiple curves, P-256 is the curve
-/// mandated by the did:tdw and did:webvh specifications for ECDSA keys.
+/// mandated by the did:webvh specification for ECDSA keys.
 pub fn generate_ecdsa_key_pair() -> (EcdsaSigningKey, EcdsaVerifyingKey) {
     let signing_key = EcdsaSigningKey::random(&mut OsRng);
     let verifying_key = *signing_key.verifying_key();
@@ -31,8 +31,8 @@ pub fn generate_ecdsa_key_pair() -> (EcdsaSigningKey, EcdsaVerifyingKey) {
 /// Generates an EdDSA key pair over Ed25519 (Edwards25519).
 ///
 /// Curve25519 is fixed: while EdDSA supports multiple curves, Ed25519 over
-/// Curve25519 is the curve mandated by the did:tdw and did:webvh specifications
-/// for EdDSA keys.
+/// Curve25519 is the curve mandated by the did:webvh specification for EdDSA
+/// keys.
 pub fn generate_eddsa_key_pair() -> (Ed25519SigningKey, Ed25519VerifyingKey) {
     let signing_key = Ed25519SigningKey::generate(&mut OsRng);
     let verifying_key = signing_key.verifying_key();

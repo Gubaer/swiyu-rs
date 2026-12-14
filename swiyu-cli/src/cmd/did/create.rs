@@ -22,7 +22,6 @@ pub struct CreateArgs {
     /// Create a new identifier entry instead of using an existing one.
     pub allocate: bool,
     pub no_publish: bool,
-    pub format: LogEntryFormat,
     pub out: PathBuf,
     pub authorized_key: Option<PathBuf>,
     pub authentication_key: Option<PathBuf>,
@@ -131,14 +130,14 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     debug!("authorized multikey: {}", authorized_multikey);
 
     // --- placeholder DID (scid = None → displays as {SCID}) ---
-    let did_placeholder = build_did(&args.format, None, &domain, path.as_deref())?;
+    let did_placeholder = build_did(None, &domain, path.as_deref())?;
     let did_placeholder_str = did_placeholder.to_string();
     debug!("DID placeholder: {}", did_placeholder_str);
 
     // --- genesis log entry (with {SCID} placeholders, no proof slot yet) ---
     let now = now_iso8601();
     let entry_template = DIDLogEntry::new_genesis(
-        &args.format,
+        &LogEntryFormat::WebVH10,
         &authorized_multikey,
         &did_placeholder_str,
         &staged.authentication_key_coords(),
@@ -150,7 +149,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     let (entry_value, scid) = finish_genesis_entry(entry_template, staged.authorized_signing());
     debug!("derived SCID: {}", scid);
 
-    let real_did = build_did(&args.format, Some(scid), &domain, path.as_deref())?;
+    let real_did = build_did(Some(scid), &domain, path.as_deref())?;
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 
@@ -304,19 +303,11 @@ fn url_to_did_components(url: &str) -> Result<(String, Option<String>), CreateEr
 }
 
 fn build_did(
-    format: &LogEntryFormat,
     scid: Option<String>,
     domain: &str,
     path: Option<&str>,
 ) -> Result<DID, swiyu_core::did::DIDError> {
-    match format {
-        LogEntryFormat::TDW03 => {
-            DID::try_new_tdw(scid, domain.to_string(), path.map(str::to_string))
-        }
-        LogEntryFormat::WebVH10 => {
-            DID::try_new_webvh(scid, domain.to_string(), path.map(str::to_string))
-        }
-    }
+    DID::try_new_webvh(scid, domain.to_string(), path.map(str::to_string))
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
@@ -427,7 +418,6 @@ mod tests {
                 entry_id: None,
                 allocate: false,
                 no_publish: false,
-                format: LogEntryFormat::WebVH10,
                 out: log_path.clone(),
                 authorized_key: None,
                 authentication_key: None,

@@ -368,7 +368,7 @@ fn decode_multikey(s: &str) -> Result<VerifyingKey, VerifyPopError> {
 }
 
 fn latest_update_keys(log: &DIDLog) -> Vec<String> {
-    // did:tdw 0.3 / did:webvh 1.0: parameters.updateKeys carries forward unless rotated.
+    // parameters.updateKeys carries forward unless rotated.
     // Find the latest entry that explicitly sets it.
     log.entries()
         .iter()
@@ -414,8 +414,7 @@ fn resolve_via_keystore(
 }
 
 /// Without a DID document the role is taken from the key id, as swiyu-cli and
-/// the DID Toolbox name them: `authentication-key-NN` / `assertion-key-NN`
-/// (did:tdw) and `auth-key-NN` / `assert-key-NN` (did:webvh). The latest key
+/// the DID Toolbox name them: `auth-key-NN` / `assert-key-NN`. The latest key
 /// store version is used, so a PoP signed with a rotated-out key fails.
 fn role_for_key_id(key_id: &str) -> Option<KeyRole> {
     let stem = match key_id.rsplit_once('-') {
@@ -427,8 +426,8 @@ fn role_for_key_id(key_id: &str) -> Option<KeyRole> {
         _ => return None,
     };
     match stem {
-        "authentication-key" | "auth-key" => Some(KeyRole::Authentication),
-        "assertion-key" | "assert-key" => Some(KeyRole::Assertion),
+        "auth-key" => Some(KeyRole::Authentication),
+        "assert-key" => Some(KeyRole::Assertion),
         _ => None,
     }
 }
@@ -486,7 +485,6 @@ mod tests {
     use crate::keystore::KeyStoreEntry;
     use ed25519_dalek::Signer as _;
     use serde_json::json;
-    use swiyu_core::didlog::LogEntryFormat;
 
     fn test_did() -> DID {
         DID::from_str("did:webvh:abc123:example.com").unwrap()
@@ -501,7 +499,7 @@ mod tests {
         (dir, store, entry)
     }
 
-    /// Build a real `did:tdw` DID (keystore + log file) via `cmd_create`.
+    /// Build a real DID (keystore + log file) via `cmd_create`.
     /// Returns (tempdir, keystore, log_path, entry).
     fn make_real_did() -> (tempfile::TempDir, KeyStore, PathBuf, KeyStoreEntry) {
         let dir = tempfile::tempdir().unwrap();
@@ -517,7 +515,6 @@ mod tests {
                 entry_id: None,
                 allocate: false,
                 no_publish: false,
-                format: LogEntryFormat::TDW03,
                 out: log_path.clone(),
                 authorized_key: None,
                 authentication_key: None,
@@ -624,7 +621,7 @@ mod tests {
         let kid = format!("did:key:{multikey}#{multikey}");
         let now = current_unix_seconds();
         let payload = json!({
-            "iss": "did:tdw:OTHER:example.com",   // not the log's DID
+            "iss": "did:webvh:QmOther:example.com",   // not the log's DID
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",
@@ -662,7 +659,7 @@ mod tests {
 
         let now = current_unix_seconds();
         let payload = json!({
-            "iss": "did:tdw:irrelevant",
+            "iss": "did:webvh:QmIrrelevant:example.com",
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",
@@ -770,7 +767,7 @@ mod tests {
             3600,
         );
         let parts: Vec<&str> = jwt.split('.').collect();
-        let header = json!({ "alg": "none", "kid": "did:tdw:xx#assertion-key-01" });
+        let header = json!({ "alg": "none", "kid": "did:webvh:QmXx:example.com#assert-key-01" });
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
         let forged = format!("{}.{}.{}", header_b64, parts[1], parts[2]);
         let err = cmd_verify_pop(&store, args(&forged)).unwrap_err();
@@ -781,10 +778,10 @@ mod tests {
     fn iss_mismatch_for_fragment_kid_rejected() {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assertion-key-01", entry.did());
+        let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
-            "iss": "did:tdw:OTHER:example.com",
+            "iss": "did:webvh:QmOther:example.com",
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",
@@ -798,7 +795,7 @@ mod tests {
     fn expired_jwt_is_rejected_by_default() {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assertion-key-01", entry.did());
+        let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
             "iss": entry.did(),
@@ -815,7 +812,7 @@ mod tests {
     fn allow_expired_accepts_expired() {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assertion-key-01", entry.did());
+        let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
             "iss": entry.did(),
@@ -833,7 +830,7 @@ mod tests {
     fn iat_in_future_is_rejected() {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assertion-key-01", entry.did());
+        let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
             "iss": entry.did(),
@@ -912,7 +909,7 @@ mod tests {
     fn alg_eddsa_with_es256_key_mismatch_is_rejected() {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assertion-key-01", entry.did());
+        let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let header = json!({ "alg": "EdDSA", "kid": kid });
         let payload = json!({
@@ -931,15 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn role_for_key_id_knows_both_naming_schemes() {
-        assert_eq!(
-            role_for_key_id("assertion-key-01"),
-            Some(KeyRole::Assertion)
-        );
-        assert_eq!(
-            role_for_key_id("authentication-key-01"),
-            Some(KeyRole::Authentication)
-        );
+    fn role_for_key_id_knows_the_key_names() {
         assert_eq!(role_for_key_id("assert-key-02"), Some(KeyRole::Assertion));
         assert_eq!(
             role_for_key_id("auth-key-10"),
@@ -947,33 +936,12 @@ mod tests {
         );
         assert_eq!(role_for_key_id("my-assert-key"), None);
         assert_eq!(role_for_key_id("assert-key-"), None);
+        assert_eq!(role_for_key_id("assertion-key-01"), None);
     }
 
     #[test]
-    fn webvh_pop_verifies_with_and_without_the_did_log() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("ks")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        cmd_create(
-            &store,
-            CreateArgs {
-                url: Some("https://example.com/dids/webvh".into()),
-                swiyu: false,
-                partner_id: None,
-                registry_url: None,
-                entry_id: None,
-                allocate: false,
-                no_publish: false,
-                format: LogEntryFormat::WebVH10,
-                out: log_path.clone(),
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-            },
-        )
-        .unwrap();
-        let summary = store.list().unwrap().into_iter().next().unwrap();
-        let entry = store.lookup_by_hash(&summary.hash).unwrap().unwrap();
+    fn pop_verifies_with_and_without_the_did_log() {
+        let (_dir, store, log_path, entry) = make_real_did();
         let jwt = produce_jwt(
             &store,
             &entry,

@@ -170,9 +170,9 @@ impl Signer {
 }
 
 /// The `kid` of the authorized key is its `did:key`. The P-256 keys are named
-/// by the DID document, which differs by method and changes on rotation
-/// (`#assertion-key-01` for did:tdw, `#assert-key-01`, `#assert-key-02`, …
-/// for did:webvh), so their `kid` is looked up in the latest DID document.
+/// by the DID document and change on rotation (`#assert-key-01`,
+/// `#assert-key-02`, …), so their `kid` is looked up in the latest DID
+/// document.
 fn resolve_role(
     store: &KeyStore,
     entry: &KeyStoreEntry,
@@ -309,9 +309,8 @@ mod tests {
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
     use ed25519_dalek::Verifier as _;
-    use swiyu_core::didlog::LogEntryFormat;
 
-    fn create_did(format: LogEntryFormat) -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
+    fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&dir.path().join("keys")).unwrap();
         let log_path = dir.path().join("did.jsonl");
@@ -325,7 +324,6 @@ mod tests {
                 entry_id: None,
                 allocate: false,
                 no_publish: false,
-                format,
                 out: log_path.clone(),
                 authorized_key: None,
                 authentication_key: None,
@@ -336,10 +334,6 @@ mod tests {
         let summary = store.list().unwrap().into_iter().next().unwrap();
         let entry = store.lookup_by_hash(&summary.hash).unwrap().unwrap();
         (dir, store, entry, log_path)
-    }
-
-    fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
-        create_did(LogEntryFormat::WebVH10)
     }
 
     fn run_to_file(
@@ -598,17 +592,6 @@ mod tests {
         let (header_json, _, _) = split(jwt);
         let header: serde_json::Value = serde_json::from_str(&header_json).unwrap();
         header["kid"].as_str().unwrap().to_string()
-    }
-
-    #[test]
-    fn tdw_assertion_kid_uses_the_tdw_name() {
-        let (_dir, store, entry, log_path) = create_did(LogEntryFormat::TDW03);
-        let (_outdir, _path, jwt) =
-            run_to_file(&store, &entry, &log_path, KeyRole::Assertion, Some("n"), 30);
-        assert_eq!(
-            header_kid(&jwt),
-            format!("{}#assertion-key-01", entry.did())
-        );
     }
 
     fn rotate_assertion_key(store: &KeyStore, log_path: &Path) {
