@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="740" viewBox="0 0 1300 740" font-family="Helvetica, Arial, sans-serif">
+  <title>SWIYU data model: business entity, DID space, DID and DID log</title>
+  <style>
+    .box { fill: #ffffff; stroke: #2c3e50; stroke-width: 1.5; }
+    .head { fill: #e3ebf6; stroke: #2c3e50; stroke-width: 1.5; }
+    .enum-head { fill: #eef2e6; stroke: #2c3e50; stroke-width: 1.5; }
+    .sep { stroke: #2c3e50; stroke-width: 1.5; }
+    .name { font-size: 15px; font-weight: bold; fill: #1b2631; text-anchor: middle; }
+    .stereo { font-size: 11px; font-style: italic; fill: #34495e; text-anchor: middle; }
+    .attr { font-size: 13px; fill: #1b2631; }
+    .mono { font-family: Menlo, Consolas, monospace; font-size: 11.5px; fill: #1b2631; }
+    .assoc { stroke: #2c3e50; stroke-width: 1.5; fill: none; }
+    .label { font-size: 13px; font-weight: bold; fill: #1b2631; text-anchor: middle; }
+    .mult { font-size: 13px; fill: #1b2631; }
+    .constraint { font-size: 12px; font-style: italic; fill: #34495e; }
+    .note { fill: #fffbe6; stroke: #b7950b; stroke-width: 1.2; }
+    .note-fold { fill: #f4e7a1; stroke: #b7950b; stroke-width: 1.2; }
+    .note-text { font-size: 12px; fill: #4d3c00; }
+    .anchor { stroke: #b7950b; stroke-width: 1.2; stroke-dasharray: 5 4; fill: none; }
+    .title { font-size: 20px; font-weight: bold; fill: #1b2631; }
+    .subtitle { font-size: 13px; fill: #566573; }
+    .legend { font-size: 12px; fill: #34495e; }
+  </style>
+
+  <text x="40" y="40" class="title">SWIYU data model: business entity, DID space, DID and DID log</text>
+  <text x="40" y="62" class="subtitle">UML class diagram · Sandbox (Public Beta), Base Registry and Identifier Registry</text>
+
+  <!-- BusinessEntity -->
+  <rect x="40" y="90" width="300" height="145" class="box"/>
+  <rect x="40" y="90" width="300" height="50" class="head"/>
+  <text x="190" y="110" class="stereo">«Base Registry»</text>
+  <text x="190" y="129" class="name">BusinessEntity</text>
+  <text x="52" y="160" class="attr">+ id : UUID {Business Partner ID}</text>
+  <text x="52" y="180" class="attr">+ legalName : String</text>
+  <text x="52" y="200" class="attr">+ preferredLanguage : Language</text>
+  <text x="52" y="220" class="attr">+ didQuota : Integer {100 in Sandbox}</text>
+
+  <!-- DIDSpace -->
+  <rect x="470" y="90" width="320" height="145" class="box"/>
+  <rect x="470" y="90" width="320" height="50" class="head"/>
+  <text x="630" y="110" class="stereo">«Identifier Registry» identifier entry</text>
+  <text x="630" y="129" class="name">DIDSpace</text>
+  <text x="482" y="160" class="attr">+ id : UUID</text>
+  <text x="482" y="180" class="attr">+ status : EntryStatus</text>
+  <text x="482" y="200" class="attr">+ identifierRegistryUrl : URL</text>
+  <text x="482" y="220" class="attr">+ createdAt : DateTime</text>
+
+  <!-- DID -->
+  <rect x="900" y="90" width="300" height="175" class="box"/>
+  <rect x="900" y="90" width="300" height="50" class="head"/>
+  <text x="1050" y="110" class="stereo">«identifier»</text>
+  <text x="1050" y="129" class="name">DID</text>
+  <text x="912" y="160" class="attr">+ method : DIDMethod</text>
+  <text x="912" y="180" class="attr">+ scid : String</text>
+  <text x="912" y="200" class="attr">+ host : String</text>
+  <text x="912" y="220" class="attr">+ path : String</text>
+  <line x1="900" y1="235" x2="1200" y2="235" class="sep"/>
+  <text x="912" y="255" class="mono">did:&lt;method&gt;:&lt;scid&gt;:&lt;host&gt;:&lt;path&gt;</text>
+
+  <!-- DIDLog -->
+  <rect x="900" y="440" width="300" height="145" class="box"/>
+  <rect x="900" y="440" width="300" height="50" class="head"/>
+  <text x="1050" y="460" class="stereo">«JSON Lines, did.jsonl»</text>
+  <text x="1050" y="479" class="name">DIDLog</text>
+  <text x="912" y="510" class="attr">+ entries : DIDLogEntry [1..*] {ordered}</text>
+  <text x="912" y="530" class="attr">+ /versionId : String {of last entry}</text>
+  <text x="912" y="550" class="attr">+ /deactivated : Boolean</text>
+  <text x="912" y="570" class="attr">+ /resolutionUrl : URL</text>
+
+  <!-- BusinessEntity <>—— DIDSpace : owns -->
+  <line x1="368" y1="162" x2="470" y2="162" class="assoc"/>
+  <polygon points="340,162 354,155 368,162 354,169" fill="#2c3e50" stroke="#2c3e50" stroke-width="1.5"/>
+  <text x="419" y="152" class="label">owns ▸</text>
+  <text x="372" y="182" class="mult">1</text>
+  <text x="464" y="182" class="mult" text-anchor="end">1..*</text>
+  <text x="405" y="204" class="constraint" text-anchor="middle">{count ≤ didQuota}</text>
+
+  <!-- DIDSpace —— DID : holds -->
+  <line x1="790" y1="162" x2="900" y2="162" class="assoc"/>
+  <text x="845" y="152" class="label">holds ▸</text>
+  <text x="798" y="182" class="mult">1</text>
+  <text x="894" y="182" class="mult" text-anchor="end">0..1</text>
+
+  <!-- DID —— DIDLog : recorded in -->
+  <line x1="1050" y1="265" x2="1050" y2="440" class="assoc"/>
+  <text x="1040" y="350" class="label" style="text-anchor: end">recorded in ▾</text>
+  <text x="1058" y="283" class="mult">1</text>
+  <text x="1058" y="432" class="mult">1</text>
+
+  <!-- DIDSpace —— DIDLog : stores -->
+  <polyline points="630,235 630,512 900,512" class="assoc"/>
+  <text x="765" y="482" class="label">stores ▸</text>
+  <text x="765" y="499" class="constraint" text-anchor="middle">(served at …/did.jsonl)</text>
+  <text x="638" y="253" class="mult">1</text>
+  <text x="894" y="532" class="mult" text-anchor="end">0..1</text>
+
+  <!-- Note: DIDSpace -->
+  <line x1="500" y1="235" x2="500" y2="290" class="anchor"/>
+  <path d="M380,290 H588 L604,306 V406 H380 Z" class="note"/>
+  <path d="M588,290 V306 H604 Z" class="note-fold"/>
+  <text x="390" y="310" class="note-text">{status = INITIALIZED iff the</text>
+  <text x="390" y="326" class="note-text"> DID space holds a DID and</text>
+  <text x="390" y="342" class="note-text"> its DID log}</text>
+  <text x="390" y="364" class="note-text">One DID space is created with</text>
+  <text x="390" y="380" class="note-text">the profile; did create --allocate</text>
+  <text x="390" y="396" class="note-text">creates more.</text>
+
+  <!-- Note: DID -->
+  <line x1="1175" y1="265" x2="1175" y2="290" class="anchor"/>
+  <path d="M1075,290 H1259 L1275,306 V396 H1075 Z" class="note"/>
+  <path d="M1259,290 V306 H1275 Z" class="note-fold"/>
+  <text x="1085" y="310" class="note-text">{path = api:v1:did:</text>
+  <text x="1085" y="326" class="note-text"> &lt;DIDSpace.id&gt;}</text>
+  <text x="1085" y="348" class="note-text">{scid is derived from the</text>
+  <text x="1085" y="364" class="note-text"> genesis entry of the</text>
+  <text x="1085" y="380" class="note-text"> DID log}</text>
+
+  <!-- Note: DIDLog -->
+  <line x1="1050" y1="585" x2="1050" y2="615" class="anchor"/>
+  <path d="M900,615 H1184 L1200,631 V719 H900 Z" class="note"/>
+  <path d="M1184,615 V631 H1200 Z" class="note-fold"/>
+  <text x="910" y="635" class="note-text">{entries are append-only and hash-chained:</text>
+  <text x="910" y="651" class="note-text"> versionId = &lt;n&gt;-&lt;entryHash&gt;}</text>
+  <text x="910" y="673" class="note-text">{deactivated = true iff the last entry</text>
+  <text x="910" y="689" class="note-text"> deactivates the DID}</text>
+  <text x="910" y="711" class="note-text">{resolutionUrl = identifierRegistryUrl + /did.jsonl}</text>
+
+  <!-- Enumerations -->
+  <rect x="40" y="440" width="220" height="105" class="box"/>
+  <rect x="40" y="440" width="220" height="50" class="enum-head"/>
+  <text x="150" y="460" class="stereo">«enumeration»</text>
+  <text x="150" y="479" class="name">EntryStatus</text>
+  <text x="52" y="510" class="attr">NOT_INITIALIZED</text>
+  <text x="52" y="530" class="attr">INITIALIZED</text>
+
+  <rect x="40" y="580" width="220" height="85" class="box"/>
+  <rect x="40" y="580" width="220" height="50" class="enum-head"/>
+  <text x="150" y="600" class="stereo">«enumeration»</text>
+  <text x="150" y="619" class="name">DIDMethod</text>
+  <text x="52" y="650" class="attr">did:webvh 1.0 (Swiss profile)</text>
+
+  <!-- Legend -->
+  <g transform="translate(330,600)">
+    <text x="0" y="0" class="legend" font-weight="bold">Notation</text>
+    <polygon points="0,18 10,13 20,18 10,23" fill="#2c3e50"/>
+    <line x1="20" y1="18" x2="60" y2="18" class="assoc"/>
+    <text x="70" y="22" class="legend">composition: a DID space belongs to exactly one</text>
+    <text x="70" y="38" class="legend">business entity and does not exist without it</text>
+    <line x1="0" y1="58" x2="60" y2="58" class="assoc"/>
+    <text x="70" y="62" class="legend">association; numbers at the ends are multiplicities</text>
+    <text x="0" y="86" class="legend">{…}</text>
+    <text x="70" y="86" class="legend">constraint;  /name  derived attribute</text>
+    <line x1="0" y1="106" x2="60" y2="106" class="anchor"/>
+    <text x="70" y="110" class="legend">note attached to a class</text>
+  </g>
+</svg>

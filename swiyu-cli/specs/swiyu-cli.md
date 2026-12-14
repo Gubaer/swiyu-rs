@@ -238,7 +238,7 @@ The DID is published into an identifier entry (the cookbook and portal call it a
 
 - Without flags, it lists the partner's identifier entries and uses the oldest one with status `NOT_INITIALIZED`, i.e. one that holds no DID yet. If there is none, it fails and suggests `--allocate`.
 - `--entry-id <id>` uses that entry instead. It must exist and have status `NOT_INITIALIZED`.
-- `--allocate` creates a new identifier entry with a POST, as earlier versions of swiyu-cli always did. This path has not been tested against the Sandbox since the registry started creating entries on registration.
+- `--allocate` creates a new identifier entry with a POST, as earlier versions of swiyu-cli always did. This path has been tested against the Sandbox.
 
 The entry's `identifierRegistryUrl` becomes the DID URL. After the local DID log entry is constructed and signed, it is uploaded to the entry with a PUT, completing the registration in a single command. Use `--no-publish` to skip the PUT (e.g. for dry-run testing). The entry still has to be chosen, since the URL must be known before the SCID and proof can be computed, but without `--allocate` a dry run creates nothing at the registry. Authenticates with the identifier registry credentials described in [SWIYU API credentials](#swiyu-api-credentials).
 
@@ -585,10 +585,10 @@ a nonce) and low-level testing.
 The signed JWT has this shape (header and payload shown decoded):
 
 ```
-header:  { "alg": "EdDSA", "kid": "did:webvh:Q…:example.com#assert-key-01" }
+header:  { "alg": "ES256", "kid": "did:webvh:Q…:example.com#assert-key-01" }
 payload: { "iss":   "did:webvh:Q…:example.com",
            "iat":   1714400000,
-           "exp":   1714403600,
+           "exp":   1714486400,
            "nonce": "Your Nonce" }
 ```
 
