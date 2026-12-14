@@ -1,6 +1,6 @@
 # swiyu-rs
 
-Rust tooling and libraries for [SWIYU](https://www.eid.admin.ch/) — the Swiss eID
+Rust tooling and libraries for [SWIYU][swiyu] — the Swiss eID
 infrastructure built on `did:webvh` decentralized identifiers.
 
 ## Workspace crates
@@ -24,14 +24,7 @@ Work in progress. APIs are not yet stable.
 
 swiyu-rs supports `did:webvh` 1.0 in the Swiss profile, the method the SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses. swiyu-cli's genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. DIDs created, rotated and onboarded with swiyu-cli have been accepted by the Sandbox.
 
-The former `did:tdw` 0.3 method is not supported: the SWIYU trust infrastructure no longer accepts it.
-
-## See also
-
-- **[swiyu-issuer](https://github.com/Gubaer/swiyu-issuer)** — credential issuer
-  service for SWIYU (OAuth2 token lifecycle, credential issuance, status list
-  management) plus its web frontend. It consumes `swiyu-core` and
-  `swiyu-registries` from this workspace and lives in its own repository.
+`did:tdw` 0.3 is not supported anymore: the SWIYU trust infrastructure no longer accepts it.
 
 ## Contributing
 
@@ -48,3 +41,4 @@ SWIYU DID Toolbox and informed the design of this project; protocol behavior
 was cross-checked against it during development.
 
 [swiyu-did-toolbox]: https://github.com/swiyu-admin-ch/didtoolbox-java
+[swiyu]: https://www.eid.admin.ch/
