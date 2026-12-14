@@ -135,6 +135,10 @@ pub fn derive_entry_hash(entry: &Value) -> String {
 
 fn hash_log_entry(value: &Value) -> String {
     use multihash_codetable::{Code, MultihashDigest};
+    // serde_jcs fails only on non-finite numbers, non-UTF-8 keys, or number
+    // strings that don't parse as f64. A serde_json::Value can hold none of
+    // these unless serde_json's `arbitrary_precision` feature is enabled
+    // somewhere in the build, which it is not. So expect() is fine.
     let jcs = serde_jcs::to_vec(value).expect("JSON value is serialisable to JCS");
     let mh = Code::Sha2_256.digest(&jcs);
     bs58::encode(mh.to_bytes()).into_string()
