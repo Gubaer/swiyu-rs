@@ -165,9 +165,8 @@ impl DIDDoc {
     }
 
     /// Constructs the genesis DID document of a `did:webvh` DID in the
-    /// Swiss profile, exactly as DID Toolbox 2.3.0 produces it: the document
-    /// of [`Self::new_with_key_ids`] with the verification methods
-    /// `#auth-key-01` and `#assert-key-01`.
+    /// Swiss profile: the document of [`Self::new_with_key_ids`] with the
+    /// verification methods `#auth-key-01` and `#assert-key-01`.
     pub fn new_genesis(
         did: &str,
         authentication: &P256PublicKey,
@@ -227,12 +226,6 @@ impl DIDDoc {
         doc.context = None;
         doc.profile_version = Some(SWISS_PROFILE_ANCHOR.into());
         doc
-    }
-
-    /// Replaces the JSON-LD context. The default is `["https://www.w3.org/ns/did/v1"]`.
-    pub fn with_context(mut self, context: Value) -> Self {
-        self.context = Some(context);
-        self
     }
 
     /// Appends a verification method to the `verificationMethod` array.
@@ -310,7 +303,7 @@ impl DIDDoc {
     }
 }
 
-/// Serialises a `DIDDoc` to JSON-LD as described in
+/// Serialises a `DIDDoc` to JSON as described in
 /// <https://www.w3.org/TR/did-1.0/#production-0>.
 impl From<DIDDoc> for Value {
     fn from(doc: DIDDoc) -> Self {
