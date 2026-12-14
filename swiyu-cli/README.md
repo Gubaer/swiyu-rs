@@ -1,6 +1,6 @@
 # swiyu-cli
 
-A command-line tool for [SWIYU](https://www.eid.admin.ch/) — the Swiss eID
+A command-line tool for [SWIYU][swiyu] — the Swiss eID
 infrastructure — to create, update, deactivate, and inspect DIDs against the
 SWIYU Identifier Registry. Manages a local key store with the generated DIDs
 and their key pairs.
@@ -18,11 +18,11 @@ against the SWIYU integration environment or adapt the steps to your own organis
 
 ## Status
 
-Work in progress. `swiyu-cli` is usable end-to-end against the SWIYU integration environment; APIs are not yet stable.
+Work in progress. `swiyu-cli` is usable end-to-end against the SWIYU Sandbox (Public Beta); APIs are not yet stable.
 
 ### Supported DID method
 
-swiyu-cli supports `did:webvh` 1.0 in the Swiss profile, the method the SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses. Its genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. DIDs created, rotated and onboarded with swiyu-cli have been accepted by the Sandbox. The former `did:tdw` 0.3 method is not supported.
+swiyu-cli supports `did:webvh` 1.0 in the Swiss profile, the method the SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses. Its genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. DIDs created, rotated and onboarded with swiyu-cli have been accepted by the Sandbox. `did:tdw` 0.3 is not supported anymore.
 
 ## Quick start
 
@@ -111,7 +111,7 @@ drop the `-t` (or call `docker run` directly) when there's no terminal attached.
 
 ### Configure credentials
 
-Set the SWIYU credentials (or load them via [direnv](https://direnv.net/) from
+Set the SWIYU credentials (or load them via [direnv][direnv] from
 a local `.env`). See [`.env.example`](./.env.example) for a template `.env` file.
 
 ### Using `swiyu-cli`
@@ -242,3 +242,5 @@ SWIYU DID Toolbox and informed the design of this project; protocol behavior
 was cross-checked against it during development.
 
 [swiyu-did-toolbox]: https://github.com/swiyu-admin-ch/didtoolbox-java
+[swiyu]: https://www.eid.admin.ch/
+[direnv]: https://direnv.net/
