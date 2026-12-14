@@ -7,7 +7,7 @@ use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::did::DID;
-use swiyu_core::didlog::verify::{DIDLogVerifyError, verify_log};
+use swiyu_core::didlog::verify::DIDLogVerifyError;
 use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
 
 use crate::cmd::ResolveError;
@@ -182,7 +182,7 @@ fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogE
 fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
     let did_for_verify = match target_did {
         Some(d) => d.clone(),
-        None => match current_did(log).and_then(|s| DID::from_str(&s).ok()) {
+        None => match log.did().and_then(|s| DID::from_str(&s).ok()) {
             Some(d) => d,
             None => {
                 debug!("skipping log verification (no DID in genesis state)");
@@ -191,7 +191,7 @@ fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogEr
         },
     };
 
-    verify_log(log, &did_for_verify)?;
+    log.verify(&did_for_verify)?;
     debug!("DID log signature chain verified");
     Ok(())
 }
@@ -292,7 +292,7 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .unwrap_or(0)
         .max("VERSION-TIME".len());
 
-    let did_str = current_did(log);
+    let did_str = log.did();
     let keystore_hash = did_str.as_deref().and_then(|d| keystore_hash_for(store, d));
 
     let mut out = io::stdout().lock();
@@ -337,14 +337,6 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .map_err(LogError::WriteStdout)?;
     }
     Ok(())
-}
-
-/// Returns the DID `id` of the newest log entry's DID document, or `None` for
-/// an empty log or a document without a string `id`.
-pub(crate) fn current_did(log: &DIDLog) -> Option<String> {
-    let last = log.entries().last()?;
-    let id = last.did_doc().get("id")?.as_str()?;
-    Some(id.to_string())
 }
 
 fn keystore_hash_for(store: &KeyStore, did: &str) -> Option<String> {

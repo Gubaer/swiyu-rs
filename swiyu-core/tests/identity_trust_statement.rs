@@ -18,7 +18,6 @@ use std::str::FromStr;
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::{DIDDoc, PublicKey};
 use swiyu_core::didlog::DIDLog;
-use swiyu_core::didlog::verify::verify_log;
 use swiyu_core::jws::VerifyingKey;
 use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId};
 
@@ -35,7 +34,7 @@ fn statement() -> IdentityTrustStatement {
 fn issuer_key(kid: &str) -> VerifyingKey {
     let did = DID::from_str(ISSUER).unwrap();
     let log = DIDLog::from_str(ISSUER_LOG).unwrap();
-    verify_log(&log, &did).expect("the issuer's DID log verifies");
+    log.verify(&did).expect("the issuer's DID log verifies");
     let document = DIDDoc::try_from(log.entries().last().unwrap().did_doc()).unwrap();
     let method = document
         .verification_method()

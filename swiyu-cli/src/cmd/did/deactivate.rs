@@ -10,7 +10,7 @@ use swiyu_core::didlog::entry_edits::finish_update_entry;
 use crate::cmd::did::rotate::{
     build_updated_log, compute_version_time, extract_registry_identifier,
 };
-use crate::cmd::didlog::{LogError, current_did, load_log};
+use crate::cmd::didlog::{LogError, load_log};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 
 pub struct DeactivateArgs {
@@ -93,7 +93,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     let prev_doc = last.did_doc().clone();
 
     // --- resolve DID + previous key store entry ---
-    let did_str = current_did(&loaded.log).ok_or(DeactivateError::DidNotInLog)?;
+    let did_str = loaded.log.did().ok_or(DeactivateError::DidNotInLog)?;
     let did = DID::from_str(&did_str).map_err(|e| DeactivateError::Did(did_str.clone(), e))?;
     let entry = store
         .lookup(&did)?
@@ -178,7 +178,6 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use swiyu_core::didlog::DIDLog;
-    use swiyu_core::didlog::verify::verify_log;
 
     fn create_did(store: &KeyStore, log_path: &std::path::Path) {
         crate::cmd::did::cmd_create(
@@ -245,7 +244,7 @@ mod tests {
 
         let did = DID::from_str(genesis_document["id"].as_str().unwrap()).unwrap();
         let log = DIDLog::from_str(&text).unwrap();
-        verify_log(&log, &did).expect("deactivated log verifies");
+        log.verify(&did).expect("deactivated log verifies");
 
         assert!(matches!(
             cmd_deactivate(&store, deactivate_args(&log_path)),

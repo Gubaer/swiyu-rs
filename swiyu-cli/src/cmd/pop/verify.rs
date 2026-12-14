@@ -11,7 +11,7 @@ use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKey, PublicKeyMultibase};
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
 
-use crate::cmd::didlog::{LogError, current_did, load_log};
+use crate::cmd::didlog::{LogError, load_log};
 use crate::cmd::iso8601;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 
@@ -294,8 +294,8 @@ fn resolve_context(
         KidShape::DidKey { multikey } if log_flag => {
             let key = decode_multikey(multikey)?;
             let loaded = load_log(store, args.did.clone(), args.input.clone())?;
-            let log_did = current_did(&loaded.log).ok_or(VerifyPopError::EmptyLog)?;
-            let update_keys = latest_update_keys(&loaded.log);
+            let log_did = loaded.log.did().ok_or(VerifyPopError::EmptyLog)?;
+            let update_keys = loaded.log.update_keys();
             if !update_keys.iter().any(|k| k == multikey) {
                 return Err(VerifyPopError::MultikeyNotInUpdateKeys {
                     source_did: log_did,
@@ -315,7 +315,7 @@ fn resolve_context(
         }
         KidShape::Fragment { kid_did } if log_flag => {
             let loaded = load_log(store, args.did.clone(), args.input.clone())?;
-            let log_did = current_did(&loaded.log).ok_or(VerifyPopError::EmptyLog)?;
+            let log_did = loaded.log.did().ok_or(VerifyPopError::EmptyLog)?;
             if &log_did != kid_did {
                 return Err(VerifyPopError::DidMismatch {
                     kid_did: kid_did.clone(),
@@ -363,16 +363,6 @@ fn decode_multikey(s: &str) -> Result<VerifyingKey, VerifyPopError> {
             bytes[0], bytes[1]
         ))),
     }
-}
-
-fn latest_update_keys(log: &DIDLog) -> Vec<String> {
-    // parameters.updateKeys carries forward unless rotated.
-    // Find the latest entry that explicitly sets it.
-    log.entries()
-        .iter()
-        .rev()
-        .find_map(|e| e.parameters().update_keys().map(<[String]>::to_vec))
-        .unwrap_or_default()
 }
 
 fn find_vm_key_in_log(log: &DIDLog, kid: &str) -> Result<VerifyingKey, VerifyPopError> {

@@ -447,6 +447,26 @@ impl DIDLog {
         &self.entries
     }
 
+    /// Returns the DID: the `id` of the newest entry's DID document, or
+    /// `None` for an empty log or a document without a string `id`.
+    pub fn did(&self) -> Option<String> {
+        let last = self.entries.last()?;
+        let id = last.did_doc().get("id")?.as_str()?;
+        Some(id.to_string())
+    }
+
+    /// Returns the update keys in force after the newest entry. An entry
+    /// without `updateKeys` keeps the previous entry's keys, so this is the
+    /// value of the newest entry that sets them; empty if none does.
+    pub fn update_keys(&self) -> Vec<String> {
+        for entry in self.entries.iter().rev() {
+            if let Some(keys) = entry.parameters().update_keys() {
+                return keys.to_vec();
+            }
+        }
+        Vec::new()
+    }
+
     /// Consumes the log and returns its owned entries. Mirrors
     /// `String::into_bytes` / `Vec::into_boxed_slice`. Useful when a
     /// caller needs `Vec<DIDLogEntry>` rather than the borrow that
@@ -565,6 +585,46 @@ fn string_array_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Optio
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn log_line(version: u32, parameters: Value) -> String {
+        json!({
+            "versionId": format!("{version}-QmHash"),
+            "versionTime": "2026-01-01T00:00:00Z",
+            "parameters": parameters,
+            "state": {"id": format!("did:webvh:Qm:example.com:v{version}")},
+            "proof": []
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn did_is_the_id_of_the_newest_document() {
+        let text = [log_line(1, json!({})), log_line(2, json!({}))].join("\n");
+        let log = DIDLog::from_str(&text).unwrap();
+        assert_eq!(log.did().as_deref(), Some("did:webvh:Qm:example.com:v2"));
+    }
+
+    #[test]
+    fn did_of_an_empty_log_is_none() {
+        assert_eq!(DIDLog::new(Vec::new()).did(), None);
+    }
+
+    #[test]
+    fn update_keys_carry_forward_from_the_last_entry_that_sets_them() {
+        let text = [
+            log_line(1, json!({"updateKeys": ["z1"]})),
+            log_line(2, json!({"updateKeys": ["z2"]})),
+            log_line(3, json!({})),
+        ]
+        .join("\n");
+        let log = DIDLog::from_str(&text).unwrap();
+        assert_eq!(log.update_keys(), ["z2"]);
+    }
+
+    #[test]
+    fn update_keys_of_an_empty_log_are_empty() {
+        assert!(DIDLog::new(Vec::new()).update_keys().is_empty());
+    }
 
     fn fixture_p256() -> P256PublicKey {
         P256PublicKey {

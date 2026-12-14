@@ -10,7 +10,7 @@ use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use crate::cmd::didlog::{LoadedLog, LogError, current_did, load_log};
+use crate::cmd::didlog::{LoadedLog, LogError, load_log};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
@@ -115,7 +115,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let prev_version_time = last.version_time().to_string();
 
     // --- resolve DID + previous key store entry ---
-    let did_str = current_did(&loaded.log).ok_or(RotateError::DidNotInLog)?;
+    let did_str = loaded.log.did().ok_or(RotateError::DidNotInLog)?;
     let did = DID::from_str(&did_str).map_err(|e| RotateError::Did(did_str.clone(), e))?;
     let entry = store
         .lookup(&did)?
@@ -596,7 +596,6 @@ mod tests {
     #[test]
     fn webvh_rotation_counts_up_rotated_key_ids_and_verifies() {
         use swiyu_core::didlog::DIDLog;
-        use swiyu_core::didlog::verify::verify_log;
 
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
@@ -637,6 +636,6 @@ mod tests {
         // active before it, so this also covers rotating the authorized key.
         let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
         let log = DIDLog::from_str(&text).unwrap();
-        verify_log(&log, &did).expect("rotated webvh log verifies");
+        log.verify(&did).expect("rotated webvh log verifies");
     }
 }

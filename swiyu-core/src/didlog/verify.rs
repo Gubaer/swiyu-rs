@@ -129,75 +129,77 @@ impl fmt::Display for DIDLogVerifyError {
 
 impl std::error::Error for DIDLogVerifyError {}
 
-/// Verifies a did:webvh 1.0 log against the chain integrity rules of the
-/// spec.
-///
-/// Walks the log start-to-end, re-deriving the genesis SCID from the
-/// preliminary form, the `entryHash` for every entry, and verifying every
-/// entry's `eddsa-jcs-2022` proof signature against the authorized keys in
-/// `parameters.updateKeys` (carried forward across entries unless rotated).
-/// Stops at the first failure.
-///
-/// # Errors
-///
-/// Returns a [`DIDLogVerifyError`] on the first rejection. Notable cases:
-/// [`ScidMismatch`] for a wrong-DID or tampered genesis, [`EntryHashMismatch`]
-/// for a tampered entry body, [`SignatureInvalid`] for a forged proof, and
-/// [`ProofKeyNotAuthorized`] if a proof was signed by a key not in the
-/// carry-forward `parameters.updateKeys`.
-///
-/// [`ScidMismatch`]: DIDLogVerifyError::ScidMismatch
-/// [`EntryHashMismatch`]: DIDLogVerifyError::EntryHashMismatch
-/// [`SignatureInvalid`]: DIDLogVerifyError::SignatureInvalid
-/// [`ProofKeyNotAuthorized`]: DIDLogVerifyError::ProofKeyNotAuthorized
-pub fn verify_log(log: &DIDLog, did: &DID) -> Result<(), DIDLogVerifyError> {
-    use DIDLogVerifyError::*;
+impl DIDLog {
+    /// Verifies a did:webvh 1.0 log against the chain integrity rules of the
+    /// spec.
+    ///
+    /// Walks the log start-to-end, re-deriving the genesis SCID from the
+    /// preliminary form, the `entryHash` for every entry, and verifying every
+    /// entry's `eddsa-jcs-2022` proof signature against the authorized keys in
+    /// `parameters.updateKeys` (carried forward across entries unless rotated).
+    /// Stops at the first failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DIDLogVerifyError`] on the first rejection. Notable cases:
+    /// [`ScidMismatch`] for a wrong-DID or tampered genesis, [`EntryHashMismatch`]
+    /// for a tampered entry body, [`SignatureInvalid`] for a forged proof, and
+    /// [`ProofKeyNotAuthorized`] if a proof was signed by a key not in the
+    /// carry-forward `parameters.updateKeys`.
+    ///
+    /// [`ScidMismatch`]: DIDLogVerifyError::ScidMismatch
+    /// [`EntryHashMismatch`]: DIDLogVerifyError::EntryHashMismatch
+    /// [`SignatureInvalid`]: DIDLogVerifyError::SignatureInvalid
+    /// [`ProofKeyNotAuthorized`]: DIDLogVerifyError::ProofKeyNotAuthorized
+    pub fn verify(&self, did: &DID) -> Result<(), DIDLogVerifyError> {
+        use DIDLogVerifyError::*;
 
-    let entries = log.entries();
-    if entries.is_empty() {
-        return Err(Empty);
-    }
-
-    let claimed_scid = did.scid().ok_or_else(|| DidWithoutScid {
-        did: did.to_string(),
-    })?;
-    let did_str = did.to_string();
-
-    let mut effective_update_keys: Vec<String> = Vec::new();
-    let mut prev_version_id: Option<String> = None;
-
-    for (i, entry) in entries.iter().enumerate() {
-        let n = (i as u32) + 1;
-
-        // Determine which keys are authorized to sign THIS entry's proof.
-        // Genesis: keys announced in entry 0. Subsequent: previous entry's
-        // effective updateKeys (carried forward unless rotated).
-        let auth_keys: &[String] = if i == 0 {
-            entry
-                .parameters()
-                .update_keys()
-                .ok_or(MissingGenesisUpdateKeys)?
-        } else {
-            &effective_update_keys
-        };
-
-        verify_entry(
-            i,
-            n,
-            entry,
-            claimed_scid,
-            &did_str,
-            prev_version_id.as_deref(),
-            auth_keys,
-        )?;
-
-        if let Some(uks) = entry.parameters().update_keys() {
-            effective_update_keys = uks.to_vec();
+        let entries = self.entries();
+        if entries.is_empty() {
+            return Err(Empty);
         }
-        prev_version_id = Some(entry.version_id().to_string());
-    }
 
-    Ok(())
+        let claimed_scid = did.scid().ok_or_else(|| DidWithoutScid {
+            did: did.to_string(),
+        })?;
+        let did_str = did.to_string();
+
+        let mut effective_update_keys: Vec<String> = Vec::new();
+        let mut prev_version_id: Option<String> = None;
+
+        for (i, entry) in entries.iter().enumerate() {
+            let n = (i as u32) + 1;
+
+            // Determine which keys are authorized to sign THIS entry's proof.
+            // Genesis: keys announced in entry 0. Subsequent: previous entry's
+            // effective updateKeys (carried forward unless rotated).
+            let auth_keys: &[String] = if i == 0 {
+                entry
+                    .parameters()
+                    .update_keys()
+                    .ok_or(MissingGenesisUpdateKeys)?
+            } else {
+                &effective_update_keys
+            };
+
+            verify_entry(
+                i,
+                n,
+                entry,
+                claimed_scid,
+                &did_str,
+                prev_version_id.as_deref(),
+                auth_keys,
+            )?;
+
+            if let Some(uks) = entry.parameters().update_keys() {
+                effective_update_keys = uks.to_vec();
+            }
+            prev_version_id = Some(entry.version_id().to_string());
+        }
+
+        Ok(())
+    }
 }
 
 fn verify_entry(
@@ -409,14 +411,14 @@ mod tests {
     fn verifies_a_valid_log() {
         let log = load_valid();
         assert_eq!(log.entries().len(), 2);
-        verify_log(&log, &valid_did()).expect("valid log should verify");
+        log.verify(&valid_did()).expect("valid log should verify");
     }
 
     #[test]
     fn empty_log_rejected() {
         let log = DIDLog::from_str("").unwrap();
         assert!(matches!(
-            verify_log(&log, &valid_did()),
+            log.verify(&valid_did()),
             Err(DIDLogVerifyError::Empty)
         ));
     }
@@ -426,7 +428,7 @@ mod tests {
         let log = load_valid();
         // Different SCID (single-character mutation in the SCID portion).
         let other = DID::from_str(&VALID_DID.replace("BGzFat", "BGzFaX")).unwrap();
-        let err = verify_log(&log, &other).unwrap_err();
+        let err = log.verify(&other).unwrap_err();
         // The DID identifier in entry 0 doesn't match, which surfaces first.
         assert!(
             matches!(err, DIDLogVerifyError::DidIdentifierMismatch { .. }),
@@ -449,7 +451,7 @@ mod tests {
     #[test]
     fn tampered_genesis_proof_signature_rejected() {
         let log = DIDLog::from_str(&tamper_proof_value(0)).expect("still parses");
-        let err = verify_log(&log, &valid_did()).unwrap_err();
+        let err = log.verify(&valid_did()).unwrap_err();
         // The mutation invalidates the signature (or the base58 decoding); either
         // outcome is a reject.
         assert!(
@@ -464,7 +466,7 @@ mod tests {
     #[test]
     fn tampered_update_proof_signature_rejected() {
         let log = DIDLog::from_str(&tamper_proof_value(1)).expect("still parses");
-        let err = verify_log(&log, &valid_did()).unwrap_err();
+        let err = log.verify(&valid_did()).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -481,7 +483,7 @@ mod tests {
         // genesis entry's hash and SCID input.
         let tampered = VALID_LOG.replacen("auth-key-01", "auth-key-09", 1);
         let log = DIDLog::from_str(&tampered).expect("tampered log still parses");
-        let err = verify_log(&log, &valid_did()).unwrap_err();
+        let err = log.verify(&valid_did()).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -507,7 +509,7 @@ mod tests {
         bytes[pos] = if bytes[pos] == b'A' { b'B' } else { b'A' };
 
         let log = DIDLog::from_str(&text).expect("tampered log still parses");
-        assert!(verify_log(&log, &valid_did()).is_err());
+        assert!(log.verify(&valid_did()).is_err());
     }
 
     // A 1-entry log generated by DID Toolbox 2.3.0 and accepted by the SWIYU
@@ -522,7 +524,8 @@ mod tests {
     #[test]
     fn verifies_a_did_toolbox_log() {
         let log = DIDLog::from_str(TOOLBOX_LOG).expect("Toolbox fixture parses");
-        verify_log(&log, &toolbox_did()).expect("DID Toolbox log should verify");
+        log.verify(&toolbox_did())
+            .expect("DID Toolbox log should verify");
     }
 
     #[test]
@@ -530,7 +533,7 @@ mod tests {
         let tampered = TOOLBOX_LOG.replace("auth-key-01", "auth-key-99");
         let log = DIDLog::from_str(&tampered).unwrap();
         assert!(matches!(
-            verify_log(&log, &toolbox_did()),
+            log.verify(&toolbox_did()),
             Err(DIDLogVerifyError::EntryHashMismatch { .. })
         ));
     }
@@ -541,7 +544,7 @@ mod tests {
         entry["proof"][0]["created"] = Value::String("2026-11-01T12:34:33Z".into());
         let log = DIDLog::from_str(&entry.to_string()).unwrap();
         assert!(matches!(
-            verify_log(&log, &toolbox_did()),
+            log.verify(&toolbox_did()),
             Err(DIDLogVerifyError::SignatureInvalid(0))
         ));
     }
@@ -550,6 +553,6 @@ mod tests {
     fn toolbox_log_for_another_did_is_rejected() {
         let log = DIDLog::from_str(TOOLBOX_LOG).unwrap();
         let other = DID::from_str(&TOOLBOX_DID.replace("2b8e9049", "3b8e9049")).unwrap();
-        assert!(verify_log(&log, &other).is_err());
+        assert!(log.verify(&other).is_err());
     }
 }

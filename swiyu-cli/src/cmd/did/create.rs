@@ -399,7 +399,6 @@ mod tests {
         use std::str::FromStr;
         use swiyu_core::diddoc::SWISS_PROFILE_ANCHOR;
         use swiyu_core::didlog::DIDLog;
-        use swiyu_core::didlog::verify::verify_log;
 
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
@@ -435,7 +434,8 @@ mod tests {
 
         let did = DID::from_str(entry["state"]["id"].as_str().unwrap()).unwrap();
         let log = DIDLog::from_str(&text).unwrap();
-        verify_log(&log, &did).expect("a log created by swiyu-cli verifies");
+        log.verify(&did)
+            .expect("a log created by swiyu-cli verifies");
     }
 
     #[test]

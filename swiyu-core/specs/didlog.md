@@ -104,6 +104,8 @@ impl FromStr for DIDLog  // parses JSONL text
 ```rust
 fn entries(&self) -> &[DIDLogEntry]
 fn into_entries(self) -> Vec<DIDLogEntry>
+fn did(&self) -> Option<String>        // id of the newest DID document
+fn update_keys(&self) -> Vec<String>   // update keys in force, carried forward
 ```
 
 ---
@@ -213,4 +215,4 @@ Without pre-rotation, `parameters` holds only what changes and is `{}` when noth
 - Both are pinned to the DID Toolbox vector by unit tests in `scid.rs`.
 - `DIDLogEntry::new_genesis`, `new_rotation` and `new_deactivation` build the unsigned entry; `new_rotation` takes the complete new DID document (`DIDDoc::new_with_key_ids`) and an optional new update key.
 - `entry_edits::finish_genesis_entry` and `entry_edits::finish_update_entry` turn them into the final signed entry: SCID (genesis only), entry hash, `versionId`, proof. `entry_edits::sign_entry` holds the proof rules. Callers such as `swiyu-cli` do not assemble entries or proofs themselves.
-- `verify::verify_log` checks a fetched log: SCID, entry hashes, `versionId` sequence, DID `id`, and every proof against the update keys in force.
+- `DIDLog::verify` (in `verify.rs`) checks a fetched log: SCID, entry hashes, `versionId` sequence, DID `id`, and every proof against the update keys in force.
