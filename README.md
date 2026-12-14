@@ -1,7 +1,7 @@
 # swiyu-rs
 
 Rust tooling and libraries for [SWIYU](https://www.eid.admin.ch/) — the Swiss eID
-infrastructure built on `did:tdw` / `did:webvh` decentralized identifiers.
+infrastructure built on `did:webvh` decentralized identifiers.
 
 ## Workspace crates
 
@@ -20,14 +20,11 @@ infrastructure built on `did:tdw` / `did:webvh` decentralized identifiers.
 
 Work in progress. APIs are not yet stable.
 
-### Supported DID methods
+### Supported DID method
 
-| Method          | Local create | Verified against SWIYU registry |
-|-----------------|--------------|---------------------------------|
-| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by swiyu-cli itself |
-| `did:tdw` 0.3   | yes          | yes (former integration environment); the Sandbox no longer accepts new `did:tdw` DIDs |
+swiyu-rs supports `did:webvh` 1.0 in the Swiss profile, the method the SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses. swiyu-cli's genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. DIDs created, rotated and onboarded with swiyu-cli have been accepted by the Sandbox.
 
-The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. swiyu-cli's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
+The former `did:tdw` 0.3 method is not supported: the SWIYU trust infrastructure no longer accepts it.
 
 ## See also
 

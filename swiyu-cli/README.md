@@ -20,14 +20,9 @@ against the SWIYU integration environment or adapt the steps to your own organis
 
 Work in progress. `swiyu-cli` is usable end-to-end against the SWIYU integration environment; APIs are not yet stable.
 
-### Supported DID methods
+### Supported DID method
 
-| Method          | Local create | Verified against SWIYU registry |
-|-----------------|--------------|---------------------------------|
-| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by swiyu-cli itself |
-| `did:tdw` 0.3   | yes          | yes (former integration environment); the Sandbox no longer accepts new `did:tdw` DIDs |
-
-The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. swiyu-cli's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
+swiyu-cli supports `did:webvh` 1.0 in the Swiss profile, the method the SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses. Its genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. DIDs created, rotated and onboarded with swiyu-cli have been accepted by the Sandbox. The former `did:tdw` 0.3 method is not supported.
 
 ## Quick start
 
@@ -130,29 +125,29 @@ Create a DID, rotate a key, deactivate:
 swiyu-cli did create
 
 # Append a new entry that rotates the authentication key; publish.
-swiyu-cli did rotate --did did:tdw:Qmb7D2murY... --role authentication
+swiyu-cli did rotate --did did:webvh:Qmb7D2murY... --role authentication
 
 # Append a final entry marking the DID as deactivated; publish.
-swiyu-cli did deactivate --did did:tdw:Qmb7D2murY...
+swiyu-cli did deactivate --did did:webvh:Qmb7D2murY...
 ```
 
 Inspect a DID's log:
 
 ```sh
 # Local file or fetched over HTTPS via --did <did-or-keystore-hash>.
-swiyu-cli didlog list --did did:tdw:Qmb7D2murY...
+swiyu-cli didlog list --did did:webvh:Qmb7D2murY...
 # or:
-swiyu-cli didlog show --did did:tdw:Qmb7D2murY... --pretty
-swiyu-cli didlog entry --did did:tdw:Qmb7D2murY... --at latest
+swiyu-cli didlog show --did did:webvh:Qmb7D2murY... --pretty
+swiyu-cli didlog entry --did did:webvh:Qmb7D2murY... --at latest
 ```
 
 Manage the local key store:
 
 ```sh
 swiyu-cli key list
-swiyu-cli key versions --did did:tdw:Qmb7D2murY...
-swiyu-cli key show --did did:tdw:Qmb7D2murY...
-swiyu-cli key export --did did:tdw:Qmb7D2murY... --role authorized --out key.pem
+swiyu-cli key versions --did did:webvh:Qmb7D2murY...
+swiyu-cli key show --did did:webvh:Qmb7D2murY...
+swiyu-cli key export --did did:webvh:Qmb7D2murY... --role authorized --out key.pem
 ```
 
 > [!CAUTION]
@@ -165,10 +160,10 @@ Useful for registry onboarding handshakes and low-level testing:
 
 ```sh
 # Sign with the assertion key; auto-generate a nonce (printed to stderr).
-swiyu-cli pop create --did did:tdw:Qmb7D2murY... > pop.jwt
+swiyu-cli pop create --did did:webvh:Qmb7D2murY... > pop.jwt
 
 # Sign with the authorized key, embed a verifier-supplied challenge, write to a file.
-swiyu-cli pop create --did did:tdw:Qmb7D2murY... \
+swiyu-cli pop create --did did:webvh:Qmb7D2murY... \
     --role authorized --nonce "<challenge>" --out pop.jwt
 ```
 
@@ -181,7 +176,7 @@ DID's `parameters.updateKeys` when a log source is supplied:
 swiyu-cli pop verify --jwt "$(cat pop.jwt)"
 
 # Verify against a fresh registry fetch, with an expected nonce.
-swiyu-cli pop verify --jwt-file pop.jwt --did did:tdw:Qmb7D2murY... --nonce "<challenge>"
+swiyu-cli pop verify --jwt-file pop.jwt --did did:webvh:Qmb7D2murY... --nonce "<challenge>"
 ```
 
 Look up the SWIYU trust granted to a DID — displays its identity trust

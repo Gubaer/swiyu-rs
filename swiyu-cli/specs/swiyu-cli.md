@@ -1,6 +1,6 @@
 # swiyu-cli
 
-`swiyu-cli` is a command-line tool for managing `did:tdw` and `did:webvh` identities. It handles
+`swiyu-cli` is a command-line tool for managing `did:webvh` identities. It handles
 key generation, DID creation and updates, and key store access.
 
 # Configuration
@@ -147,7 +147,7 @@ Lists every entry in the log, one row per entry, in sequence order. Output start
 header identifying the DID, followed by a blank line and the entry rows:
 
 ```
-DID:            did:tdw:QmXyZ…:example.com:dids:issuer
+DID:            did:webvh:QmXyZ…:example.com:dids:issuer
 Keystore hash:  9a4964f818df
 
 VERSION-ID                                   VERSION-TIME          DEACTIVATED
@@ -168,8 +168,8 @@ Columns:
 - `VERSION-ID` — the full `versionId` of the entry.
 - `VERSION-TIME` — the `versionTime` of the entry.
 - `DEACTIVATED` — `yes` if the entry's `parameters.deactivated` is `true`, `no` otherwise.
-  did:tdw 0.3 only writes `deactivated: true` on the deactivation entry itself; earlier
-  entries omit the field and read as `no`. Deactivation is one-way, so at most one row can
+  Only the deactivation entry itself carries `deactivated: true`; earlier entries omit the
+  field and read as `no`. Deactivation is one-way, so at most one row can
   read `yes` and it is always the last entry.
 
 ### `swiyu-cli didlog show [--did <did-or-hash> | --input <path>] [--out <file>] [--force] [--raw | --pretty]`
@@ -177,8 +177,7 @@ Columns:
 Outputs the full DID log.
 
 - Default (stdout): pretty-printed JSON, blank line between entries, each preceded by a
-  comment line `# entry <seq> — <versionId>`. Both `did:tdw` v0.3 (five-element array) and
-  `did:webvh` v1.0 (named-field object) render in their native shape.
+  comment line `# entry <seq> — <versionId>`.
 - `--out <file>`: writes to a file. The default file format is **raw JSONL** — byte-equivalent
   to the source — so signatures and hashes still verify against the saved copy. If the file
   already exists the command refuses to overwrite it; pass `--force` to overwrite.
@@ -297,7 +296,6 @@ With `--allocate`, a failed PUT leaves the newly created entry empty but not los
 
 | Option | Description |
 |---|---|
-| `--format tdw\|webvh` | DID method to use. Default: `webvh` — the SWIYU Sandbox onboards new DIDs with `did:webvh` 1.0 only. The entry follows the Swiss profile exactly as DID Toolbox 2.3.0 produces it (see `swiyu-core/specs/didlog.md`). `tdw` is kept for existing `did:tdw` 0.3 DIDs. |
 | `--out <file>` | Where to write the initial DID log. Default: `did.jsonl` in the current directory. |
 | `--authorized-key <pem-file>` | Private EdDSA (Ed25519) key to use for the `authorized` role. Generated if omitted. |
 | `--authentication-key <pem-file>` | Private ECDSA (P-256) key to use for the `authentication` role. Generated if omitted. |
@@ -321,7 +319,7 @@ On success, the full DID string is printed to stdout:
 
 ```
 $ swiyu-cli did create
-Generated DID: did:tdw:Qm…:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:<uuid>
+Generated DID: did:webvh:Qm…:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:<uuid>
 Saved DID log entry: did.jsonl
 Keystore hash: <12-char hash>
 Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/<uuid>/did.jsonl
@@ -367,9 +365,9 @@ swiyu-cli did rotate [--did <did-or-hash> | --input <path>]
 Appends a new entry to an existing DID log, rotating one or more keys. The new entry is signed
 by the *current* authorized key (loaded from the key store), links back to the previous entry
 via the entryHash chain, and embeds the new authentication / assertion keys in the DID
-document. Works for `did:tdw` 0.3 and `did:webvh` 1.0; the entry follows the method of the log.
+document.
 
-Key ids in `did:webvh` 1.0 (Swiss profile): a rotated authentication or assertion key gets the previous key id with its number counted up, keeping the zero padding (`assert-key-01` → `assert-key-02`); an id without a trailing number gets `-02`. A role that is not rotated keeps its id. The id is both the verification method fragment and the JWK `kid`, so a `kid` never names two different keys over the DID's history. This follows the DID Toolbox example and SWIYU's own trust issuer DID (`#assert-key-02`). A role counts as rotated when `--role` or `--<role>-key` names it. For `did:tdw` 0.3 the ids stay `authentication-key-01` / `assertion-key-01`, as before.
+Key ids in `did:webvh` 1.0 (Swiss profile): a rotated authentication or assertion key gets the previous key id with its number counted up, keeping the zero padding (`assert-key-01` → `assert-key-02`); an id without a trailing number gets `-02`. A role that is not rotated keeps its id. The id is both the verification method fragment and the JWK `kid`, so a `kid` never names two different keys over the DID's history. This follows the DID Toolbox example and SWIYU's own trust issuer DID (`#assert-key-02`). A role counts as rotated when `--role` or `--<role>-key` names it.
 
 At least one of `--role <role>`, `--authorized-key`, `--authentication-key`, or
 `--assertion-key` must be present — otherwise there is nothing to update.
@@ -423,7 +421,7 @@ by `did create`**: a `PUT` to
 + all subsequent updates). The registry treats it as an idempotent replace; subsequent `GET`s
 on the public DID URL serve the body byte-for-byte. The reference DID Toolbox (Java) does
 *not* publish updates of any kind — its `update` command is purely local — so this behavior
-is specific to the SWIYU registry, not the did:tdw spec.
+is specific to the SWIYU registry, not the did:webvh spec.
 
 When `--did` is used without `--out`, the registry is the **only** persistence path for the
 new entry. Combining `--did`, no `--out`, and `--no-publish` is therefore rejected — the new
@@ -441,10 +439,9 @@ log entry would have nowhere to go.
      for the entryHash computation).
    - `versionTime` = `max(now − 5s, previous_versionTime + 1s)`, ISO-8601 UTC.
    - `parameters` holds only `updateKeys`, and only if the authorized key rotated; otherwise it is `{}`.
-   - did:tdw 0.3: `state.value` is the new DID document; `entryHash` is computed over the 4-element entry (proof slot excluded), JCS-canonicalised.
-   - did:webvh 1.0: `state` is the new DID document itself (Swiss profile: no `@context`, `profile_version`, key ids as described above); `entryHash` is computed over the entry object without `proof`.
+   - `state` is the new DID document itself (Swiss profile: no `@context`, `profile_version`, key ids as described above); `entryHash` is computed over the entry object without `proof`.
    - The final on-disk `versionId` is `"<n+1>-<entryHash>"`.
-   - Signs with the *previous* authorized key: in both methods an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. did:tdw 0.3: the proof signs the DID document, `proofPurpose` is `authentication` and `proof.challenge` is the new `versionId`. did:webvh 1.0: the proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
+   - Signs with the *previous* authorized key: an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. The proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
 5. Commits the new key pairs to the key store at version `current+1`.
 6. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
@@ -467,7 +464,7 @@ key store.
 
 #### Out of scope for this version
 
-- **Prerotation / `nextKeyHashes`.** did:tdw 0.3 supports pre-committing to a future authorized
+- **Prerotation / `nextKeyHashes`.** did:webvh 1.0 supports pre-committing to a future authorized
   key. Not implemented yet. When added, `did rotate` will enforce that the new authorized
   multikey hash matches any commitment recorded in the previous entry's `parameters`.
 - **Non-key DID-document updates** (services, additional contexts, etc.) are not supported.
@@ -484,7 +481,7 @@ swiyu-cli did deactivate [--did <did-or-hash> | --input <path>]
 
 Marks an existing DID as deactivated by appending a final entry to its log. Once deactivated,
 the DID can still be resolved (its log is still served) but no further entries are valid —
-resolvers and registries should treat it as terminated. Works for `did:tdw` 0.3 and `did:webvh` 1.0; the entry follows the method of the log.
+resolvers and registries should treat it as terminated.
 
 Deactivation is one-way. The command refuses to operate on a DID whose latest entry already
 has `parameters.deactivated == true`.
@@ -518,10 +515,9 @@ There are no key-rotation flags. Deactivation does not rotate any keys.
    - `versionTime` = `max(now − 5s, previous_versionTime + 1s)`, ISO-8601 UTC.
    - `parameters` contains exactly two fields: `deactivated: true` and `updateKeys: []`. No
      other parameter fields are included.
-   - did:tdw 0.3: `state.value` is the previous entry's DID document, **unchanged** — same keys, same contexts, same id, copied as JSON. Deactivation is a state change, not a re-key.
-   - did:webvh 1.0: `state` is reduced to `id` and `profile_version`, as the DID Toolbox does (checked against its `main` branch; the spec allows either form). A deactivated DID then lists no keys.
+   - `state` is reduced to `id` and `profile_version`, as the DID Toolbox does (checked against its `main` branch; the spec allows either form). A deactivated DID then lists no keys.
    - `entryHash` and the final on-disk `versionId` `"<n+1>-<entryHash>"` are computed as for `did rotate`.
-   - Signs with the current authorized key, as for `did rotate`: did:tdw 0.3 signs the DID document with the new `versionId` as `challenge`; did:webvh 1.0 signs the whole entry without `proof` and has no challenge.
+   - Signs with the current authorized key, as for `did rotate`: the proof signs the whole entry without `proof` and has no challenge.
 5. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
 6. (Unless `--no-publish`) PUTs the full updated log to the SWIYU registry, mirroring
@@ -589,8 +585,8 @@ a nonce) and low-level testing.
 The signed JWT has this shape (header and payload shown decoded):
 
 ```
-header:  { "alg": "EdDSA", "kid": "did:tdw:Q…:example.com#assert-key-01" }
-payload: { "iss":   "did:tdw:Q…:example.com",
+header:  { "alg": "EdDSA", "kid": "did:webvh:Q…:example.com#assert-key-01" }
+payload: { "iss":   "did:webvh:Q…:example.com",
            "iat":   1714400000,
            "exp":   1714403600,
            "nonce": "Your Nonce" }
@@ -599,7 +595,7 @@ payload: { "iss":   "did:tdw:Q…:example.com",
 - `alg` is derived from the key type of the chosen role; never user-controllable (a forced
   mismatch would only produce JWTs no verifier can verify).
 - `kid` is the full verification method id (DID + `#fragment`) of the role's key in the
-  latest snapshot of the DID document. It is found by public key: the verification method referenced from `authentication` (or `assertionMethod`) whose JWK equals the role's key. The name therefore follows the method and any rotations — `#assertion-key-01` for did:tdw, `#assert-key-01`, `#assert-key-02`, … for did:webvh. For `--role authorized` the `kid` is the key's `did:key` and no DID log is read.
+  latest snapshot of the DID document. It is found by public key: the verification method referenced from `authentication` (or `assertionMethod`) whose JWK equals the role's key. The name therefore follows any rotations — `#assert-key-01`, `#assert-key-02`, …. For `--role authorized` the `kid` is the key's `did:key` and no DID log is read.
 - `iss` is the DID itself.
 - `iat` / `exp` are Unix timestamps in seconds.
 
@@ -689,7 +685,7 @@ The `kid` in the JWT header takes one of two shapes:
 
   1. **`--did <hash-or-did>`**: HTTPS fetch via the standard `didlog show` code path.
   2. **`--input <path>`**: read from the given local log file.
-  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `authentication-key-NN` / `auth-key-NN` → Authentication, `assertion-key-NN` / `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
+  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `auth-key-NN` → Authentication, `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
 
   In all three branches, the DID derived from the resolved log/keystore must equal the DID
   part of the kid. `payload.iss` must equal the kid's DID.
@@ -732,7 +728,7 @@ A multi-line summary on **stdout**, exit code 0:
 PoP is valid
   alg:              EdDSA
   kid:              did:key:z6MktdAr3iUReU7HsCf7JnoCjQ5urpKTxZSC49KnjEVsA5CA
-  iss (issuer):     did:tdw:Qmb7…:example.com
+  iss (issuer):     did:webvh:Qmb7…:example.com
   iat (issued at):  2026-04-29T18:23:00Z
   exp (expires):    2026-04-29T19:23:00Z (in 59m 30s)
   nonce:            bqjNtL55MStkosme9a4kMg

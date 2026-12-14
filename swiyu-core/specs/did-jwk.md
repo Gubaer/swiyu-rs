@@ -10,7 +10,7 @@ The `didjwk` module provides the data structures and operations for a DID accord
 * Registering each holder key in the Identifier Registry would be both expensive and inappropriate.
 * The OID4VCI proof-of-possession JWT can carry `kid: did:jwk:...` to reference the holder key without any out-of-band resolution.
 
-`did:tdw` and `did:webvh` remain the methods used for *issuer* and *verifier* DIDs (which need verifiable history and registry presence). The two roles use different DID methods, and the `swiyu-core` crate must support both.
+`did:webvh` remains the method used for *issuer* and *verifier* DIDs (which need verifiable history and registry presence). The two roles use different DID methods, and the `swiyu-core` crate must support both.
 
 # Scope
 
@@ -156,7 +156,7 @@ Synthesised DID Document (abridged):
 
 # Open questions
 
-* Should `DIDJwk` integrate into a unified `enum AnyDID { Tdw(DID), WebVh(DID), Jwk(DIDJwk) }` so callers can accept any DID method generically? Defer until a concrete caller (e.g., `swiyu-issuer` verifying holder proof JWTs) needs it.
+* Should `DIDJwk` integrate into a unified `enum AnyDID { WebVh(DID), Jwk(DIDJwk) }` so callers can accept any DID method generically? Defer until a concrete caller (e.g., `swiyu-issuer` verifying holder proof JWTs) needs it.
 * Whether to canonicalise on parse as well as on encode. Current decision: preserve original string on parse, canonicalise on construction. Revisit if signature verification over the DID string proves problematic.
 * Whether to accept legacy padded base64url. Current decision: reject. The spec mandates unpadded; being strict catches buggy producers.
 

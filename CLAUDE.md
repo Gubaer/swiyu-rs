@@ -6,7 +6,7 @@ Always read `LESSONS-LEARNED.md` at the start of every session and follow the gu
 
 ## Project Status
 
-- The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile; it no longer accepts new `did:tdw` 0.3 DIDs. Prioritise `did:webvh` correctness. The reference for the entry format is DID Toolbox 2.3.0, captured in `swiyu-core/tests/fixtures/valid_webvh_log.jsonl` (a log the Sandbox accepted); keep `did:tdw` 0.3 working for existing DIDs, but don't block `did:webvh` work on it.
+- The SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses `did:webvh` 1.0 in the Swiss profile, the only DID method this workspace supports; `did:tdw` 0.3 support has been removed. The reference for the entry format is DID Toolbox 2.3.0, captured in `swiyu-core/tests/fixtures/valid_webvh_log.jsonl` (a log the Sandbox accepted).
 
 ## Language and Edition
 
