@@ -1,5 +1,5 @@
 //! Thin synchronous adapter over the async SWIYU Identifier and Trust Registry
-//! clients in `swiyu-registries`. didtool is otherwise synchronous, so each call is driven
+//! clients in `swiyu-registries`. swiyu-cli is otherwise synchronous, so each call is driven
 //! to completion via [`crate::cmd::block_on`]. The bearer token comes from
 //! [`crate::oauth2`] (environment, token cache, or the OAuth2 refresh grant);
 //! the registry client itself is credential-agnostic and takes the token per call.

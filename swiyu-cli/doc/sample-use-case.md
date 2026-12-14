@@ -1,8 +1,8 @@
-# Using `didtool` to onboard a SWIYU issuer
+# Using `swiyu-cli` to onboard a SWIYU issuer
 
 kacon gmbh is a small Swiss consulting company that runs courses on IT architecture. Until now, students have received a paper confirmation of attendance at the end of each course. Going forward, kacon gmbh wants to hand them a verifiable credential in the Swiss Trust Infrastructure (SWIYU) instead.
 
-This tutorial walks through that onboarding end-to-end with `didtool`. If you are setting up your own organisation as an issuer or verifier, the same steps apply.
+This tutorial walks through that onboarding end-to-end with `swiyu-cli`. If you are setting up your own organisation as an issuer or verifier, the same steps apply.
 
 ## The registries in the SWIYU ecosystem
 
@@ -16,7 +16,7 @@ This tutorial walks through that onboarding end-to-end with `didtool`. If you ar
 
    Stores DID logs — the public, append-only history of every registered DID. This is where DIDs *live*.
 
-   *In this tutorial:* the DID we create with `didtool did create` is published here, together with later log entries from key rotations and the eventual deactivation.
+   *In this tutorial:* the DID we create with `swiyu-cli did create` is published here, together with later log entries from key rotations and the eventual deactivation.
 
 3. **Trust Registry**
 
@@ -52,9 +52,9 @@ After logging in, follow the steps in the [SWIYU onboarding guide][swiyu-onboard
 
 A business partner for kacon gmbh is created in the Base Registry and assigned a unique **Business Partner ID** (e.g. `45ff7b48-446f-11f1-b925-a734ec758462`). Write it down, we will use it in later steps.
 
-Next, follow the manual steps described in *Get API keys to access swiyu APIs* of the same guide. Of the credentials you obtain, you need the **customer key**, the **customer secret**, and the **bootstrap refresh token**. didtool exchanges the refresh token for a short-lived access token and keeps the rotated refresh token in its token cache (`~/.didtool/tokens.json`), so you do not paste an access token by hand. Save these and treat the secret and refresh token as secrets.
+Next, follow the manual steps described in *Get API keys to access swiyu APIs* of the same guide. Of the credentials you obtain, you need the **customer key**, the **customer secret**, and the **bootstrap refresh token**. swiyu-cli exchanges the refresh token for a short-lived access token and keeps the rotated refresh token in its token cache (`~/.didtool/tokens.json`), so you do not paste an access token by hand. Save these and treat the secret and refresh token as secrets.
 
-## Configure `didtool`
+## Configure `swiyu-cli`
 
 * copy `.env.example` to `.env`
 * edit `.env` and fill in `SWIYU_PARTNER_ID`, `SWIYU_TOKEN_URL` and the credentials `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, and `SWIYU_BOOTSTRAP_REFRESH_TOKEN` from the previous steps (the names follow the SWIYU onboarding cookbook; `.env.example` explains the API-specific sets that override them)
@@ -71,7 +71,7 @@ We have to create a DID that we can bind to the business partner kacon gmbh.
 
 ```bash
 # create a new DID
-didtool did create
+swiyu-cli did create
 ```
 
 Output:
@@ -83,16 +83,16 @@ Keystore hash: 0e616e6729ad
 Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/468c4af1-7af1-40ad-a6a5-a0076a8f51e3/did.jsonl
 ```
 
-Three key pairs are associated with the generated DID. `didtool` generated them and stored them in the `didtool` keystore. You can look them up:
+Three key pairs are associated with the generated DID. `swiyu-cli` generated them and stored them in the `swiyu-cli` keystore. You can look them up:
 
 > [!CAUTION]
-> The `didtool` keystore writes private keys to disk **unencrypted** (PEM files
+> The `swiyu-cli` keystore writes private keys to disk **unencrypted** (PEM files
 > in the keystore directory). This is fine for development against the SWIYU
-> integration environment, but **do not use `didtool` for production keys**.
+> integration environment, but **do not use `swiyu-cli` for production keys**.
 
 ```bash
 # list the entries in the key store; includes the entry for the DID we just generated
-didtool key list
+swiyu-cli key list
 ```
 
 Output:
@@ -103,9 +103,9 @@ Output:
 
 ```bash
 # show the public keys associated with the DID
-didtool key show --did 0e616e6729ad
+swiyu-cli key show --did 0e616e6729ad
 # or:
-didtool key show --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
+swiyu-cli key show --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 
 This lists the three public keys associated with the DID:
@@ -129,10 +129,10 @@ jOIqWnkEKRJ3iKBZRvFK+VC0SEAosa7opBkkj84wl9gQkZhkNcKogSR2OQ==
 -----END PUBLIC KEY-----
 ```
 
-The DID is also registered in the SWIYU Identifier Registry. `didtool` created a DID log for the DID and populated it with a genesis entry. We can fetch the DID log from the Identifier Registry:
+The DID is also registered in the SWIYU Identifier Registry. `swiyu-cli` created a DID log for the DID and populated it with a genesis entry. We can fetch the DID log from the Identifier Registry:
 
 ```bash
-didtool didlog list --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
+swiyu-cli didlog list --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 
 Output:
@@ -145,13 +145,13 @@ VERSION-ID                                        VERSION-TIME          DEACTIVA
 1-QmS1MvtTBqk2VYrf5rustBNsoxCfT8BNEvkxDGys8Q75ba  2026-04-30T09:03:20Z  no
 ```
 
-There is currently only the initial DID log entry for our DID. The line `Keystore hash:  0e616e6729ad` tells us that our `didtool` keystore manages the key pairs for this DID under that hash.
+There is currently only the initial DID log entry for our DID. The line `Keystore hash:  0e616e6729ad` tells us that our `swiyu-cli` keystore manages the key pairs for this DID under that hash.
 
 Let's have a closer look at the first DID log entry:
 
 ```bash
 # show the first entry in the DID log for this DID
-didtool didlog entry \
+swiyu-cli didlog entry \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3 \
     --at 1
 ```
@@ -225,7 +225,7 @@ Output:
 ]
 ```
 
-The three public keys we previously found in the `didtool` keystore are also present in this DID log entry:
+The three public keys we previously found in the `swiyu-cli` keystore are also present in this DID log entry:
 
 * The key with role `authorized` is the one referenced by the proof's `verificationMethod`:
 
@@ -267,7 +267,7 @@ To bind the DID to the business partner kacon gmbh, we have to create an entry i
 
 ```bash
 # look up the SWIYU trust granted to our DID
-didtool trust lookup \
+swiyu-cli trust lookup \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 
@@ -301,7 +301,7 @@ Since the switch to Trust Protocol 2.0, the trust registry only serves identity 
 
 ```bash
 # look up whether the DID is bound to a business partner
-didtool trust lookup \
+swiyu-cli trust lookup \
     --did did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
 ```
 
@@ -331,7 +331,7 @@ How can we be sure this Trust Statement is trustworthy? Is it still valid, or ha
 
 ```bash
 # verify the trust statement for a DID
-didtool trust verify \
+swiyu-cli trust verify \
     --did did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1
 ```
 
@@ -359,7 +359,7 @@ Verdict: 11 trusted statements out of 11 — entity is trusted.
 
 The output confirms that the trust statement was issued by the expected SWIYU trust statement issuer, is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
 
-## Using `didtool` to manage a DID
+## Using `swiyu-cli` to manage a DID
 
 During the lifecycle of a DID you may need to update one or all of its key pairs (key rotation). At the end of the lifecycle the DID can be deactivated.
 
@@ -369,15 +369,15 @@ To rotate all three key pairs at once:
 
 ```bash
 # rotate the key pairs
-didtool did rotate \
+swiyu-cli did rotate \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3 \
     --role all
 ```
 
-There are now two sets of key pairs for this DID in the `didtool` keystore:
+There are now two sets of key pairs for this DID in the `swiyu-cli` keystore:
 
 ```bash
-didtool key versions \
+swiyu-cli key versions \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 
@@ -394,7 +394,7 @@ The DID log now includes two entries:
 
 ```bash
 # list the DID log entries for this DID
-didtool didlog list \
+swiyu-cli didlog list \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 
@@ -415,14 +415,14 @@ A DID can be deactivated when it is no longer in use. The DID log still exists i
 
 ```bash
 # deactivate the DID
-didtool did deactivate \
+swiyu-cli did deactivate \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 
 After running this, list the DID log to confirm the deactivation:
 
 ```bash
-didtool didlog list \
+swiyu-cli didlog list \
     --did did:tdw:QmUmKYAuBJvaYqC1TgNyo9ZuoMiUVBmV2dyADTUiHMSpGj:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:468c4af1-7af1-40ad-a6a5-a0076a8f51e3
 ```
 

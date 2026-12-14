@@ -26,7 +26,7 @@ Out of scope (deferred):
 
 * `did:key` (related but distinct DID method; covered by a future spec if needed).
 * Asymmetric algorithms beyond those listed under [Supported algorithms](#supported-algorithms).
-* Private-key handling. `did:jwk` is by definition a *public* key encoding; private key storage stays in the `keystore` of `swiyu-didtool`.
+* Private-key handling. `did:jwk` is by definition a *public* key encoding; private key storage stays in the `keystore` of `swiyu-cli`.
 * Key generation. Keypair generation is the keystore's concern; this module only consumes existing public keys.
 
 # Format recap

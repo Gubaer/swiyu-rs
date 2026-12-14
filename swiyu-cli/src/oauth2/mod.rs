@@ -2,7 +2,7 @@
 //!
 //! Credentials follow the naming of the SWIYU onboarding cookbook. An access
 //! token supplied in the environment is used as is while it is valid. Otherwise
-//! didtool runs the OAuth2 `refresh_token` grant and keeps the rotated refresh
+//! swiyu-cli runs the OAuth2 `refresh_token` grant and keeps the rotated refresh
 //! token and the access token in a local token cache (see [`cache`]), because
 //! the SWIYU realm invalidates a refresh token shortly after it is used.
 
@@ -39,7 +39,7 @@ pub enum OAuth2Error {
     IncompleteCredentialSet { present: String, missing: String },
     #[error(
         "the access token in {variable} expired at {expired_at}; set a new one, or set a \
-         credential set so didtool can refresh it"
+         credential set so swiyu-cli can refresh it"
     )]
     AccessTokenExpired {
         variable: String,

@@ -1,4 +1,4 @@
-//! Persistent storage of key pairs for DIDs managed by `didtool`.
+//! Persistent storage of key pairs for DIDs managed by `swiyu-cli`.
 //!
 //! Each DID gets its own subdirectory under a configurable root (default `~/.didtool/keys`).
 //! The subdirectory name is the first 12 hex characters of the BLAKE3 hash of the DID string,

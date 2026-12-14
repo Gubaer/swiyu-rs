@@ -1,12 +1,12 @@
 # Implementation: Identifier Registry Client
 
-This document specifies the async HTTP client for the SWIYU Identifier Registry, exposed by the `swiyu-registries` crate behind the `identifier` feature as `swiyu_registries::identifier::IdentifierRegistryClient`. The blocking equivalent in `swiyu-didtool/src/swiyu.rs` is the reference for endpoint shapes and response parsing; this client is the async, library-grade replacement intended for use from `swiyu-issuer` (and, later, the verifier service and an async-migrated `swiyu-didtool`).
+This document specifies the async HTTP client for the SWIYU Identifier Registry, exposed by the `swiyu-registries` crate behind the `identifier` feature as `swiyu_registries::identifier::IdentifierRegistryClient`. The blocking equivalent in `swiyu-cli/src/swiyu.rs` is the reference for endpoint shapes and response parsing; this client is the async, library-grade replacement intended for use from `swiyu-issuer` (and, later, the verifier service and an async-migrated `swiyu-cli`).
 
 The crate is a thin wrapper over `reqwest`: it exists so callers do not each re-implement bearer auth, retry classification, and response decoding against the same registry. Domain types (DIDs, DIDLog entries) continue to live in `swiyu-core`; this crate only deals with HTTP-level shapes.
 
 ## Async runtime
 
-The client is async-only. All operations are `async fn` returning futures; there is no blocking variant and none is planned in this crate. `swiyu-didtool` retains its existing blocking `reqwest::blocking::Client` for the CLI use case — the two clients coexist and share no runtime. Migrating the CLI to async is an explicit non-goal of this slice (and is called out as a separate later piece of work in [`../../swiyu-issuer/specs/impl-issuer.md`](../../swiyu-issuer/specs/impl-issuer.md#registry-interaction)).
+The client is async-only. All operations are `async fn` returning futures; there is no blocking variant and none is planned in this crate. `swiyu-cli` retains its existing blocking `reqwest::blocking::Client` for the CLI use case — the two clients coexist and share no runtime. Migrating the CLI to async is an explicit non-goal of this slice (and is called out as a separate later piece of work in [`../../swiyu-issuer/specs/impl-issuer.md`](../../swiyu-issuer/specs/impl-issuer.md#registry-interaction)).
 
 Concrete consequences:
 
@@ -65,7 +65,7 @@ pub struct Allocation {
 }
 ```
 
-`url` is the registry-published URL where the DIDLog will be served (e.g. `https://identifier-reg.swiyu.admin.ch/api/v1/did/<UUID>` or with a `/did.jsonl` suffix). `identifier` is the UUID extracted from that URL — used as the path segment in subsequent `publish_log_entry` and `fetch_log` calls. The extraction logic mirrors `swiyu-didtool/src/swiyu.rs::extract_identifier`: strip a trailing `/did.jsonl` if present, trim trailing `/`, take the last non-empty path segment.
+`url` is the registry-published URL where the DIDLog will be served (e.g. `https://identifier-reg.swiyu.admin.ch/api/v1/did/<UUID>` or with a `/did.jsonl` suffix). `identifier` is the UUID extracted from that URL — used as the path segment in subsequent `publish_log_entry` and `fetch_log` calls. The extraction logic mirrors `swiyu-cli/src/swiyu.rs::extract_identifier`: strip a trailing `/did.jsonl` if present, trim trailing `/`, take the last non-empty path segment.
 
 ### `IdentifierEntry`
 
@@ -108,7 +108,7 @@ impl AccessToken {
 | `publish_log_entry` | `PUT` | `/api/v1/identifier/business-entities/{partner_id}/identifier-entries/{identifier}` | Bearer | DIDLog entry, one JSON line, no trailing newline, `Content-Type: application/jsonl+json` | (empty body, status 2xx) |
 | `fetch_log` | `GET` | `/api/v1/did/{identifier}/did.jsonl` | (none) | (none) | DIDLog body as `text/plain`/`application/jsonl+json` |
 
-`base_url` is concatenated as `{base_url.trim_end_matches('/')}/{path}`. Trailing slashes on the configured base URL are tolerated (matching `swiyu-didtool` behaviour) so operators do not have to remember a normalisation rule.
+`base_url` is concatenated as `{base_url.trim_end_matches('/')}/{path}`. Trailing slashes on the configured base URL are tolerated (matching `swiyu-cli` behaviour) so operators do not have to remember a normalisation rule.
 
 `fetch_log` uses an unauthenticated public path; it does not send the bearer token. The other two operations always send `Authorization: Bearer <token>`.
 
@@ -162,7 +162,7 @@ Two layers:
 - **Unit tests** in each operation module, exercising request construction (URL, method, headers, body) and response parsing (success path, missing field, malformed UUID, 4xx body propagation, 5xx classification). The HTTP layer is stubbed with [`wiremock`](https://crates.io/crates/wiremock) — chosen over hand-rolled `hyper` test servers because the assertion DSL keeps the tests readable and it is already a low-cost dev-dependency in the Rust ecosystem.
 - **Integration tests** in `swiyu-registries/tests/identifier.rs`, driving a `wiremock` server through the public `IdentifierRegistryClient` API for each of the three operations end-to-end. These do not need network access and run as part of `cargo test` with no extra setup.
 
-End-to-end validation against the real SWIYU integration registry is performed manually via `swiyu-didtool` until the issuer-management slice exercises the async client in its own integration tests with a stubbed registry.
+End-to-end validation against the real SWIYU integration registry is performed manually via `swiyu-cli` until the issuer-management slice exercises the async client in its own integration tests with a stubbed registry.
 
 ## Out of scope for v1
 

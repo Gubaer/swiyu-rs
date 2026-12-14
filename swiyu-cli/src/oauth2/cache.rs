@@ -14,7 +14,7 @@ const CACHE_PATH_VARIABLE: &str = "DIDTOOL_TOKEN_CACHE";
 ///
 /// The SWIYU realm rotates the refresh token on every grant and the previous
 /// one stops working shortly after, so the rotated value must be kept. Caching
-/// the access token as well means didtool refreshes about once per access-token
+/// the access token as well means swiyu-cli refreshes about once per access-token
 /// lifetime instead of on every run.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct TokenCache {

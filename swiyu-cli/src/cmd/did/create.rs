@@ -446,7 +446,7 @@ mod tests {
 
         let did = DID::from_str(entry["state"]["id"].as_str().unwrap()).unwrap();
         let log = DIDLog::try_from_jsonl(&text).unwrap();
-        verify_log(&log, &did).expect("a log created by didtool verifies");
+        verify_log(&log, &did).expect("a log created by swiyu-cli verifies");
     }
 
     #[test]

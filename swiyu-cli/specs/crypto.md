@@ -1,4 +1,4 @@
-didtool must be able to create, read, and write the following key pairs
+swiyu-cli must be able to create, read, and write the following key pairs
 1. key pairs for ECDSA
 2. key pairs for EdDSA
 

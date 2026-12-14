@@ -55,7 +55,7 @@ pub enum TrustError {
 /// Fetches the identity trust statements for `did` from the registry at `base_url`,
 /// returning the raw JWT strings (empty when the registry has none).
 ///
-/// `swiyu-registries`' client is async; didtool is otherwise synchronous, so we
+/// `swiyu-registries`' client is async; swiyu-cli is otherwise synchronous, so we
 /// spin up a transient current-thread tokio runtime to drive the single call.
 pub(crate) fn fetch_statements(base_url: &str, did: &DID) -> Result<Vec<String>, TrustError> {
     let client = TrustRegistryClient::new(base_url.to_string())?;

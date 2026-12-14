@@ -218,7 +218,7 @@ Provide a struct for a SCID with an `impl` block:
 
 # Lessons Learned
 
-Notes captured while making `didtool did create --swiyu --format tdw` round-trip
+Notes captured while making `swiyu-cli did create --swiyu --format tdw` round-trip
 through the SWIYU integration registry. They focus on details that are easy to
 get wrong from a casual read of the did:tdw 0.3 spec.
 
@@ -327,4 +327,4 @@ Update entries (did:webvh 1.0 spec, without pre-rotation): `parameters` holds on
   previous entry's `versionId` or the bare SCID for genesis).
 - Both are pinned to a known-good SWIYU vector by unit tests in `scid.rs`.
 - `DIDLogEntry::new_genesis`, `new_rotation` and `new_deactivation` build the unsigned entry for either format; `new_rotation` takes the complete new DID document (`DIDDoc::new_genesis` for did:tdw, `DIDDoc::new_webvh` for did:webvh) and an optional new update key.
-- `entry_edits::finish_genesis_entry` and `entry_edits::finish_update_entry` turn them into the final signed entry: SCID (genesis only), entry hash, `versionId`, proof. `entry_edits::sign_entry` holds the per-format proof rules. Callers such as `swiyu-didtool` do not assemble entries or proofs themselves.
+- `entry_edits::finish_genesis_entry` and `entry_edits::finish_update_entry` turn them into the final signed entry: SCID (genesis only), entry hash, `versionId`, proof. `entry_edits::sign_entry` holds the per-format proof rules. Callers such as `swiyu-cli` do not assemble entries or proofs themselves.

@@ -5,7 +5,7 @@ infrastructure built on `did:tdw` / `did:webvh` decentralized identifiers.
 
 ## Workspace crates
 
-- **[`swiyu-didtool`](./swiyu-didtool/README.md)** — command-line tool to create,
+- **[`swiyu-cli`](./swiyu-cli/README.md)** — command-line tool to create,
   update, deactivate, and inspect DIDs against the SWIYU Identifier Registry.
   Manages a local key store with the generated DIDs and their key pairs.
 
@@ -24,10 +24,10 @@ Work in progress. APIs are not yet stable.
 
 | Method          | Local create | Verified against SWIYU registry |
 |-----------------|--------------|---------------------------------|
-| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by didtool itself |
+| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by swiyu-cli itself |
 | `did:tdw` 0.3   | yes          | yes (former integration environment); the Sandbox no longer accepts new `did:tdw` DIDs |
 
-The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. didtool's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
+The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. swiyu-cli's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
 
 ## See also
 

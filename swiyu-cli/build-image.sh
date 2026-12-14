@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the didtool Docker image.
-# Local tags: didtool:swiyu-beta and didtool:<version>-swiyu-beta
-# With --push, also tags as <REGISTRY>/didtool:... and pushes both.
+# Build the swiyu-cli Docker image.
+# Local tags: swiyu-cli:swiyu-beta and swiyu-cli:<version>-swiyu-beta
+# With --push, also tags as <REGISTRY>/swiyu-cli:... and pushes both.
 #   REGISTRY defaults to ghcr.io/gubaer; override via env var if needed.
 # Other arguments are forwarded to `docker build` (e.g. --no-cache).
 
@@ -25,25 +25,25 @@ for arg in "$@"; do
 done
 
 TAGS=(
-    -t "didtool:swiyu-beta"
-    -t "didtool:${VERSION}-swiyu-beta"
+    -t "swiyu-cli:swiyu-beta"
+    -t "swiyu-cli:${VERSION}-swiyu-beta"
 )
 
 if [[ "${PUSH}" -eq 1 ]]; then
     TAGS+=(
-        -t "${REGISTRY}/didtool:swiyu-beta"
-        -t "${REGISTRY}/didtool:${VERSION}-swiyu-beta"
+        -t "${REGISTRY}/swiyu-cli:swiyu-beta"
+        -t "${REGISTRY}/swiyu-cli:${VERSION}-swiyu-beta"
     )
 fi
 
 cd "${REPO_ROOT}"
 docker build \
-    -f swiyu-didtool/Dockerfile \
+    -f swiyu-cli/Dockerfile \
     "${TAGS[@]}" \
     "${DOCKER_ARGS[@]+"${DOCKER_ARGS[@]}"}" \
     .
 
 if [[ "${PUSH}" -eq 1 ]]; then
-    docker push "${REGISTRY}/didtool:swiyu-beta"
-    docker push "${REGISTRY}/didtool:${VERSION}-swiyu-beta"
+    docker push "${REGISTRY}/swiyu-cli:swiyu-beta"
+    docker push "${REGISTRY}/swiyu-cli:${VERSION}-swiyu-beta"
 fi

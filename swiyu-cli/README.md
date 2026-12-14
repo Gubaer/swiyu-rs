@@ -1,4 +1,4 @@
-# swiyu-didtool
+# swiyu-cli
 
 A command-line tool for [SWIYU](https://www.eid.admin.ch/) — the Swiss eID
 infrastructure — to create, update, deactivate, and inspect DIDs against the
@@ -18,16 +18,16 @@ against the SWIYU integration environment or adapt the steps to your own organis
 
 ## Status
 
-Work in progress. The `didtool` CLI is usable end-to-end against the SWIYU integration environment; APIs are not yet stable.
+Work in progress. `swiyu-cli` is usable end-to-end against the SWIYU integration environment; APIs are not yet stable.
 
 ### Supported DID methods
 
 | Method          | Local create | Verified against SWIYU registry |
 |-----------------|--------------|---------------------------------|
-| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by didtool itself |
+| `did:webvh` 1.0 | yes (default) | entry format matches DID Toolbox 2.3.0, whose output the SWIYU Sandbox accepted; not yet uploaded by swiyu-cli itself |
 | `did:tdw` 0.3   | yes          | yes (former integration environment); the Sandbox no longer accepts new `did:tdw` DIDs |
 
-The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. didtool's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
+The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.0 in the Swiss profile. swiyu-cli's `did:webvh` genesis entries are checked against a log that DID Toolbox 2.3.0 generated and the Sandbox accepted (`swiyu-core/tests/fixtures/valid_webvh_log.jsonl`): same SCID, same entry hash, same entry body. `did rotate` and `did deactivate` support both methods.
 
 ## Quick start
 
@@ -38,23 +38,23 @@ The SWIYU Sandbox (`*.swiyu-int.admin.ch`) onboards new DIDs with `did:webvh` 1.
 git clone <repo-url>
 cd swiyu-rs
 
-# build the didtool CLI
+# build swiyu-cli
 cargo build --release
 
-# put didtool on PATH for the rest of this shell
+# put swiyu-cli on PATH for the rest of this shell
 export PATH="$(pwd)/target/release:$PATH"
 
-# run didtool
-didtool --help
+# run swiyu-cli
+swiyu-cli --help
 ```
 
 ### Or use the Docker image
 
-The `didtool` CLI is also published as a container image targeting the SWIYU
+`swiyu-cli` is also published as a container image targeting the SWIYU
 Beta infrastructure:
 
 ```sh
-docker pull ghcr.io/gubaer/didtool:swiyu-beta
+docker pull ghcr.io/gubaer/swiyu-cli:swiyu-beta
 ```
 
 Available tags:
@@ -68,15 +68,15 @@ SWIYU onboarding cookbook (`SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`,
 `SWIYU_BOOTSTRAP_REFRESH_TOKEN`, or the API-specific
 `SWIYU_IDENTIFIER_REGISTRY_*` set; see [`.env.example`](./.env.example)). The
 key store and the token cache persist in the named Docker volume
-`didtool-keys`; reset both with `docker volume rm didtool-keys`.
+`swiyu-cli-keys`; reset both with `docker volume rm swiyu-cli-keys`.
 
 Drop this shell function into `~/.bashrc` / `~/.zshrc` so the rest of the
 examples below work the same as a native install:
 
 ```sh
-didtool() {
+swiyu-cli() {
     docker run --rm -it \
-        -v didtool-keys:/data \
+        -v swiyu-cli-keys:/data \
         -e SWIYU_PARTNER_ID \
         -e SWIYU_TOKEN_URL \
         -e SWIYU_CUSTOMER_KEY -e SWIYU_CUSTOMER_SECRET -e SWIYU_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_ACCESS_TOKEN \
@@ -87,16 +87,16 @@ didtool() {
         -e SWIYU_IDENTIFIER_REGISTRY_URL \
         -e SWIYU_TRUST_REGISTRY_URL \
         -e SWIYU_TRUST_ISSUER_DID \
-        ghcr.io/gubaer/didtool:swiyu-beta "$@"
+        ghcr.io/gubaer/swiyu-cli:swiyu-beta "$@"
 }
 ```
 
 PowerShell equivalent for `$PROFILE`:
 
 ```powershell
-function didtool {
+function swiyu-cli {
     docker run --rm -it `
-        -v didtool-keys:/data `
+        -v swiyu-cli-keys:/data `
         -e SWIYU_PARTNER_ID `
         -e SWIYU_TOKEN_URL `
         -e SWIYU_CUSTOMER_KEY -e SWIYU_CUSTOMER_SECRET -e SWIYU_BOOTSTRAP_REFRESH_TOKEN -e SWIYU_ACCESS_TOKEN `
@@ -107,7 +107,7 @@ function didtool {
         -e SWIYU_IDENTIFIER_REGISTRY_URL `
         -e SWIYU_TRUST_REGISTRY_URL `
         -e SWIYU_TRUST_ISSUER_DID `
-        ghcr.io/gubaer/didtool:swiyu-beta @args
+        ghcr.io/gubaer/swiyu-cli:swiyu-beta @args
 }
 ```
 
@@ -119,7 +119,7 @@ drop the `-t` (or call `docker run` directly) when there's no terminal attached.
 Set the SWIYU credentials (or load them via [direnv](https://direnv.net/) from
 a local `.env`). See [`.env.example`](./.env.example) for a template `.env` file.
 
-### Using `didtool`
+### Using `swiyu-cli`
 
 Create a DID, rotate a key, deactivate:
 
@@ -127,48 +127,48 @@ Create a DID, rotate a key, deactivate:
 # Use the oldest NOT_INITIALIZED identifier entry (DID space), sign the genesis log entry,
 # publish to the registry.
 # Add --allocate to create a new identifier entry instead (counts against the DID quota).
-didtool did create
+swiyu-cli did create
 
 # Append a new entry that rotates the authentication key; publish.
-didtool did rotate --did did:tdw:Qmb7D2murY... --role authentication
+swiyu-cli did rotate --did did:tdw:Qmb7D2murY... --role authentication
 
 # Append a final entry marking the DID as deactivated; publish.
-didtool did deactivate --did did:tdw:Qmb7D2murY...
+swiyu-cli did deactivate --did did:tdw:Qmb7D2murY...
 ```
 
 Inspect a DID's log:
 
 ```sh
 # Local file or fetched over HTTPS via --did <did-or-keystore-hash>.
-didtool didlog list --did did:tdw:Qmb7D2murY...
+swiyu-cli didlog list --did did:tdw:Qmb7D2murY...
 # or:
-didtool didlog show --did did:tdw:Qmb7D2murY... --pretty
-didtool didlog entry --did did:tdw:Qmb7D2murY... --at latest
+swiyu-cli didlog show --did did:tdw:Qmb7D2murY... --pretty
+swiyu-cli didlog entry --did did:tdw:Qmb7D2murY... --at latest
 ```
 
 Manage the local key store:
 
 ```sh
-didtool key list
-didtool key versions --did did:tdw:Qmb7D2murY...
-didtool key show --did did:tdw:Qmb7D2murY...
-didtool key export --did did:tdw:Qmb7D2murY... --role authorized --out key.pem
+swiyu-cli key list
+swiyu-cli key versions --did did:tdw:Qmb7D2murY...
+swiyu-cli key show --did did:tdw:Qmb7D2murY...
+swiyu-cli key export --did did:tdw:Qmb7D2murY... --role authorized --out key.pem
 ```
 
 > [!CAUTION]
-> The `didtool` keystore writes private keys to disk **unencrypted** (PEM files
+> The `swiyu-cli` keystore writes private keys to disk **unencrypted** (PEM files
 > in the keystore directory). This is fine for development against the SWIYU
-> integration environment, but **do not use `didtool` for production keys**.
+> integration environment, but **do not use `swiyu-cli` for production keys**.
 
 Produce a Proof of Possession (PoP) — a JWT signed with one of a DID's keys.
 Useful for registry onboarding handshakes and low-level testing:
 
 ```sh
 # Sign with the assertion key; auto-generate a nonce (printed to stderr).
-didtool pop create --did did:tdw:Qmb7D2murY... > pop.jwt
+swiyu-cli pop create --did did:tdw:Qmb7D2murY... > pop.jwt
 
 # Sign with the authorized key, embed a verifier-supplied challenge, write to a file.
-didtool pop create --did did:tdw:Qmb7D2murY... \
+swiyu-cli pop create --did did:tdw:Qmb7D2murY... \
     --role authorized --nonce "<challenge>" --out pop.jwt
 ```
 
@@ -178,10 +178,10 @@ DID's `parameters.updateKeys` when a log source is supplied:
 
 ```sh
 # Verify a PoP from a string.
-didtool pop verify --jwt "$(cat pop.jwt)"
+swiyu-cli pop verify --jwt "$(cat pop.jwt)"
 
 # Verify against a fresh registry fetch, with an expected nonce.
-didtool pop verify --jwt-file pop.jwt --did did:tdw:Qmb7D2murY... --nonce "<challenge>"
+swiyu-cli pop verify --jwt-file pop.jwt --did did:tdw:Qmb7D2murY... --nonce "<challenge>"
 ```
 
 Look up the SWIYU trust granted to a DID — displays its identity trust
@@ -193,10 +193,10 @@ Exit codes are `0` (statements found), `1` (none found — i.e. *untrusted*), `2
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL set in .env.
-didtool trust lookup --did did:webvh:QmdPxn...
+swiyu-cli trust lookup --did did:webvh:QmdPxn...
 
 # Or via the flag.
-didtool trust lookup --did did:webvh:QmdPxn... \
+swiyu-cli trust lookup --did did:webvh:QmdPxn... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch
 ```
 
@@ -209,23 +209,23 @@ checks), `2` (operational error):
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL and SWIYU_TRUST_ISSUER_DID set in .env.
-didtool trust verify --did did:webvh:QmdPxn...
+swiyu-cli trust verify --did did:webvh:QmdPxn...
 
 # Or with the flags.
-didtool trust verify --did did:webvh:QmdPxn... \
+swiyu-cli trust verify --did did:webvh:QmdPxn... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch \
     --trust-issuer did:webvh:QmdVPc...:4c131dc4-...
 ```
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the
-SWIYU Service Portal. didtool fetches a challenge per DID, signs a proof of
+SWIYU Service Portal. swiyu-cli fetches a challenge per DID, signs a proof of
 possession with each DID's assertion key, and submits them all in one request.
 The application itself is then submitted in the portal:
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_API_URL and the trust registry credentials set in .env.
-didtool trust onboard --dry-run   # fetch challenges and create the proofs only
-didtool trust onboard
+swiyu-cli trust onboard --dry-run   # fetch challenges and create the proofs only
+swiyu-cli trust onboard
 ```
 
 ## Configuration

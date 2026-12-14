@@ -1,4 +1,4 @@
-//! Shared HTTPS-fetch primitives used by didtool's three fetchers (DID log,
+//! Shared HTTPS-fetch primitives used by swiyu-cli's three fetchers (DID log,
 //! trust registry, status list). Constants and the `fetch_text` helper live
 //! here; per-command wrappers translate `FetchError` into their own error
 //! types via `#[from]`.

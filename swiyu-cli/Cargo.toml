@@ -1,21 +1,21 @@
 [package]
-name = "swiyu-didtool"
+name = "swiyu-cli"
 version = "0.3.2"
 edition = "2024"
 license = "MIT"
 
 [lib]
-name = "swiyu_didtool"
+name = "swiyu_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "didtool"
+name = "swiyu-cli"
 path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
 default = ["cli"]
-# Everything the `didtool` binary needs beyond the key store / crypto core:
+# Everything the `swiyu-cli` binary needs beyond the key store / crypto core:
 # CLI parsing, the blocking HTTP client and the async runtime that drives it,
 # the registry clients, and the OIDC/JWT encoding helpers the subcommands use.
 cli = [

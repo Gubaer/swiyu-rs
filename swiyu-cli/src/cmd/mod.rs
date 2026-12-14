@@ -15,7 +15,7 @@ use swiyu_core::did::{DID, DIDError};
 
 use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError};
 
-/// Drives a single async call to completion from didtool's otherwise
+/// Drives a single async call to completion from swiyu-cli's otherwise
 /// synchronous command code, used to invoke the async `swiyu-registries`
 /// clients. Spins up a transient current-thread tokio runtime per call.
 ///

@@ -11,11 +11,11 @@ use swiyu_core::didlog::LogEntryFormat;
 // The key store and crypto core live in the library crate. Re-importing them
 // here puts `keystore` and `crypto` in the crate root so the `cmd` submodules
 // keep resolving `crate::keystore` / `crate::crypto` unchanged.
-use swiyu_didtool::crypto;
-use swiyu_didtool::keystore::{self, KeyRole, KeyStore};
+use swiyu_cli::crypto;
+use swiyu_cli::keystore::{self, KeyRole, KeyStore};
 
 #[derive(Parser)]
-#[command(name = "didtool", about = "Manage did:tdw and did:webvh identities")]
+#[command(name = "swiyu-cli", about = "Manage did:tdw and did:webvh identities")]
 struct Cli {
     /// Path to the key store root directory (overrides DIDTOOL_KEYSTORE and the default).
     #[arg(long, env = "DIDTOOL_KEYSTORE", global = true)]
@@ -201,7 +201,7 @@ struct DidOrInputArgs {
     input: Option<PathBuf>,
 }
 
-/// Role names for `didtool did rotate --role`.
+/// Role names for `swiyu-cli did rotate --role`.
 #[derive(Clone, ValueEnum)]
 enum RotateRole {
     /// EdDSA signing key for log-entry signatures.

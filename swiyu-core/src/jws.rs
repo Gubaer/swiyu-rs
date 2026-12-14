@@ -5,7 +5,7 @@
 //!
 //! - swiyu-issuer's OIDC4VCI credential endpoint (the wallet
 //!   proof-of-possession JWT).
-//! - swiyu-didtool's `verify-pop` command.
+//! - swiyu-cli's `verify-pop` command.
 //!
 //! Both want to take a parsed JWS header, dispatch on `alg`, parse
 //! the embedded `jwk` into a verifying key, and check the signature

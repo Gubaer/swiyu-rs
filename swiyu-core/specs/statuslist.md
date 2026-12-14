@@ -78,7 +78,7 @@ Top-level constants on the module, holding the values producer (issuer) and cons
 
 * `bits` must be `1` or `2`. The IETF draft also defines `4` and `8`; this crate rejects them until SWIYU has a documented use for wider widths.
 * `lst` must be unpadded base64url. (`base64::URL_SAFE_NO_PAD` decoder.)
-* The decompressed buffer length is not bound-checked here — applications choose their own safe ceiling at fetch time (see `swiyu-didtool`'s 1 MiB cap on the JWT itself, which transitively bounds `lst`).
+* The decompressed buffer length is not bound-checked here — applications choose their own safe ceiling at fetch time (see `swiyu-cli`'s 1 MiB cap on the JWT itself, which transitively bounds `lst`).
 
 # Examples
 
@@ -149,7 +149,7 @@ persist_bitstring(list.as_bytes())?;
 * Verifying the JWT's signature against an expected issuer.
 * Caching across calls.
 
-These belong in the consuming application; see `swiyu-didtool/src/cmd/trust/verify.rs` for a concrete consumer.
+These belong in the consuming application; see `swiyu-cli/src/cmd/trust/verify.rs` for a concrete consumer.
 
 # References
 

@@ -3,7 +3,7 @@
 //! Currently supports the eddsa-jcs-2022 cryptosuite from W3C
 //! VC Data Integrity EdDSA Cryptosuites, used by both did:tdw 0.3
 //! and did:webvh 1.0. The module exposes typed wrappers around the
-//! JSON shape so write-side code (issuer, didtool) constructs proofs
+//! JSON shape so write-side code (issuer, swiyu-cli) constructs proofs
 //! through one path and read-side code (verifier) destructures them
 //! consistently.
 

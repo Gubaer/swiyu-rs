@@ -413,7 +413,7 @@ fn resolve_via_keystore(
     Ok(VerifyingKey::EcdsaP256(*signing_key.verifying_key()))
 }
 
-/// Without a DID document the role is taken from the key id, as didtool and
+/// Without a DID document the role is taken from the key id, as swiyu-cli and
 /// the DID Toolbox name them: `authentication-key-NN` / `assertion-key-NN`
 /// (did:tdw) and `auth-key-NN` / `assert-key-NN` (did:webvh). The latest key
 /// store version is used, so a PoP signed with a rotated-out key fails.

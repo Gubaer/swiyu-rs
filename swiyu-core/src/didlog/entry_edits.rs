@@ -14,7 +14,7 @@
 //! signing, so callers never decide themselves what a proof covers.
 //!
 //! Pure: no I/O, no async, no dependence on any specific keystore.
-//! Callers — `swiyu-didtool` for CLI flows, `swiyu-issuer` for the
+//! Callers — `swiyu-cli` for CLI flows, `swiyu-issuer` for the
 //! issuer-management task flow — splice these in between the
 //! typed `DIDLogEntry` constructors and the final serialised entry.
 

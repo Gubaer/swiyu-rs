@@ -1,6 +1,6 @@
-# didtool CLI
+# swiyu-cli
 
-`didtool` is a command-line tool for managing `did:tdw` and `did:webvh` identities. It handles
+`swiyu-cli` is a command-line tool for managing `did:tdw` and `did:webvh` identities. It handles
 key generation, DID creation and updates, and key store access.
 
 # Configuration
@@ -17,7 +17,7 @@ Priority for `--keystore`: flag > `DIDTOOL_KEYSTORE` env var > default.
 Example:
 
 ```
-didtool --keystore /path/to/keys --verbose key list
+swiyu-cli --keystore /path/to/keys --verbose key list
 ```
 
 ## SWIYU API credentials
@@ -40,18 +40,18 @@ Resolution, per API:
 
 1. An access token in `SWIYU_<API>_REGISTRY_ACCESS_TOKEN`, else `SWIYU_ACCESS_TOKEN`, is used as is unless it is a JWT whose `exp` is less than 60 seconds away. The signature is not checked; the registry does that. An expired access token falls through to step 2 with a note on stderr, or fails with an error if no credential set is configured.
 2. The API-specific credential set, else the generic set. A set is all or nothing: if any of its three variables is set, all three must be, and an incomplete API-specific set is an error rather than a reason to fall back to the generic set.
-3. With a credential set, didtool runs the OAuth2 `refresh_token` grant at `SWIYU_TOKEN_URL`. The SWIYU gateway forbids `client_credentials`, so this is the only way to obtain an access token.
+3. With a credential set, swiyu-cli runs the OAuth2 `refresh_token` grant at `SWIYU_TOKEN_URL`. The SWIYU gateway forbids `client_credentials`, so this is the only way to obtain an access token.
 
-Token cache: the SWIYU realm rotates the refresh token on every grant and accepts the previous one only for a short grace window. didtool therefore keeps, per customer key, the rotated refresh token and the current access token with its expiry in the token cache (JSON, written atomically, mode 0600). A cached access token is reused until less than 60 seconds remain, so didtool refreshes about once per access-token lifetime (25 h) rather than on every call. Each cache entry records the SHA-256 of the bootstrap refresh token it descends from; when the bootstrap token in the environment changes, the entry is discarded and the new bootstrap token is used. If the grant rejects a cached refresh token, the error asks for a new bootstrap refresh token from the portal. If the cache cannot be written, the command continues with the fresh access token and prints a warning, since the rotated refresh token is lost.
+Token cache: the SWIYU realm rotates the refresh token on every grant and accepts the previous one only for a short grace window. swiyu-cli therefore keeps, per customer key, the rotated refresh token and the current access token with its expiry in the token cache (JSON, written atomically, mode 0600). A cached access token is reused until less than 60 seconds remain, so swiyu-cli refreshes about once per access-token lifetime (25 h) rather than on every call. Each cache entry records the SHA-256 of the bootstrap refresh token it descends from; when the bootstrap token in the environment changes, the entry is discarded and the new bootstrap token is used. If the grant rejects a cached refresh token, the error asks for a new bootstrap refresh token from the portal. If the cache cannot be written, the command continues with the fresh access token and prints a warning, since the rotated refresh token is lost.
 
 # Subcommands
 
-## `didtool key`
+## `swiyu-cli key`
 
 Read-only access to the key store. Keys are never inserted directly through the CLI — they
-are created as a side effect of DID operations such as `didtool did create` and `didtool did rotate`.
+are created as a side effect of DID operations such as `swiyu-cli did create` and `swiyu-cli did rotate`.
 
-### `didtool key list`
+### `swiyu-cli key list`
 
 Lists all entries in the key store, one per line, sorted by hash:
 
@@ -62,7 +62,7 @@ Lists all entries in the key store, one per line, sorted by hash:
 
 Two-column output (hash, DID separated by two spaces) for easy `grep`/`awk` use.
 
-### `didtool key versions --did <did-or-hash>`
+### `swiyu-cli key versions --did <did-or-hash>`
 
 Lists all key-pair sets ("versions") stored for a single DID, one per line, sorted by
 version number ascending:
@@ -89,7 +89,7 @@ This command is purely a key-store view — it does not consult the DID log. The
 numbers are the same ones used by `key show --version <n>` and
 `key export --version <n>`.
 
-### `didtool key show --did <did-or-hash> [--role authorized|authentication|assertion] [--version <n>]`
+### `swiyu-cli key show --did <did-or-hash> [--role authorized|authentication|assertion] [--version <n>]`
 
 Displays public key(s) to stdout in PEM format.
 
@@ -102,7 +102,7 @@ Displays public key(s) to stdout in PEM format.
 
 Private keys are never shown on stdout — use `key export` for those.
 
-### `didtool key export --did <did-or-hash> --role authorized|authentication|assertion --out <file> [--private] [--version <n>]`
+### `swiyu-cli key export --did <did-or-hash> --role authorized|authentication|assertion --out <file> [--private] [--version <n>]`
 
 Writes a single key to `--out` in PEM format.
 
@@ -115,11 +115,11 @@ Writes a single key to `--out` in PEM format.
 - `--version <n>`: selects a specific snapshot; defaults to the latest.
 - `--out <file>`: path to write the PEM file; required.
 
-## `didtool didlog`
+## `swiyu-cli didlog`
 
 Read-only access to a DID's log file. Three subcommands: `list`, `show`, `entry`. Like
-`didtool key`, these commands never mutate the log — log entries are written by
-`didtool did create` and (in future) `didtool did rotate`.
+`swiyu-cli key`, these commands never mutate the log — log entries are written by
+`swiyu-cli did create` and (in future) `swiyu-cli did rotate`.
 
 ### Source selectors
 
@@ -131,7 +131,7 @@ Each `didlog` subcommand reads the log from one of two sources:
 | `--input <path>` | local file path | Reads the JSONL log from disk. |
 
 `--did` and `--input` are mutually exclusive. When neither is given, `--input ./did.jsonl` is
-used (matches the default `--out` of `didtool did create`).
+used (matches the default `--out` of `swiyu-cli did create`).
 
 The `<did-or-hash>` value follows the same resolution rule as `key show` and
 `key export`: a 12-character all-hex string is looked up in the key store and the DID is
@@ -141,7 +141,7 @@ URL is derived from the DID's domain and optional path segments —
 is present. Percent-encoded `%3A` in the domain segment decodes to `:` so ports are handled
 correctly.
 
-### `didtool didlog list [--did <did-or-hash> | --input <path>]`
+### `swiyu-cli didlog list [--did <did-or-hash> | --input <path>]`
 
 Lists every entry in the log, one row per entry, in sequence order. Output starts with a small
 header identifying the DID, followed by a blank line and the entry rows:
@@ -172,7 +172,7 @@ Columns:
   entries omit the field and read as `no`. Deactivation is one-way, so at most one row can
   read `yes` and it is always the last entry.
 
-### `didtool didlog show [--did <did-or-hash> | --input <path>] [--out <file>] [--force] [--raw | --pretty]`
+### `swiyu-cli didlog show [--did <did-or-hash> | --input <path>] [--out <file>] [--force] [--raw | --pretty]`
 
 Outputs the full DID log.
 
@@ -188,7 +188,7 @@ Outputs the full DID log.
 
 `--raw` and `--pretty` are mutually exclusive.
 
-### `didtool didlog entry [--did <did-or-hash> | --input <path>] [--at <selector>] [--out <file>] [--force] [--raw | --pretty]`
+### `swiyu-cli didlog entry [--did <did-or-hash> | --input <path>] [--at <selector>] [--out <file>] [--force] [--raw | --pretty]`
 
 Outputs a single entry from the DID log. `--at <selector>` selects the entry:
 
@@ -208,15 +208,15 @@ existing file unless `--force` is given.
 - No specific `Content-Type` is required — the body is parsed line-by-line as JSONL.
 - A 1 MiB cap on response size guards against runaway responses. This is generous
   compared to realistic data (DID logs in the hundreds of KB; trust statements and
-  status lists in the tens of KB) and applies to every HTTPS fetch didtool performs
+  status lists in the tens of KB) and applies to every HTTPS fetch swiyu-cli performs
   (DID log, trust registry, status list). The cap is fixed — there is no override.
 - The fetch is synchronous (`reqwest` blocking client), consistent with the registry calls
-  made by `didtool did create`. No async runtime is introduced.
+  made by `swiyu-cli did create`. No async runtime is introduced.
 
-## `didtool did`
+## `swiyu-cli did`
 
 The `did` subcommands manage the lifecycle of a DID: creation, key rotation, and
-deactivation. They are the only `didtool` commands that mutate the DID log and (by
+deactivation. They are the only `swiyu-cli` commands that mutate the DID log and (by
 default) the SWIYU identifier registry.
 
 | Subcommand | Purpose |
@@ -225,10 +225,10 @@ default) the SWIYU identifier registry.
 | `rotate` | Append an entry rotating one or more keys. |
 | `deactivate` | Append a final entry marking the DID terminated. |
 
-### `didtool did create`
+### `swiyu-cli did create`
 
 ```
-didtool did create [--partner-id <id>] [--registry-url <url>] [--entry-id <id> | --allocate] [--no-publish] [options]
+swiyu-cli did create [--partner-id <id>] [--registry-url <url>] [--entry-id <id> | --allocate] [--no-publish] [options]
 ```
 
 Creates a new DID via the SWIYU identifier registry, generates (or imports) key pairs, writes
@@ -239,7 +239,7 @@ The DID is published into an identifier entry (the cookbook and portal call it a
 
 - Without flags, it lists the partner's identifier entries and uses the oldest one with status `NOT_INITIALIZED`, i.e. one that holds no DID yet. If there is none, it fails and suggests `--allocate`.
 - `--entry-id <id>` uses that entry instead. It must exist and have status `NOT_INITIALIZED`.
-- `--allocate` creates a new identifier entry with a POST, as earlier versions of didtool always did. This path has not been tested against the Sandbox since the registry started creating entries on registration.
+- `--allocate` creates a new identifier entry with a POST, as earlier versions of swiyu-cli always did. This path has not been tested against the Sandbox since the registry started creating entries on registration.
 
 The entry's `identifierRegistryUrl` becomes the DID URL. After the local DID log entry is constructed and signed, it is uploaded to the entry with a PUT, completing the registration in a single command. Use `--no-publish` to skip the PUT (e.g. for dry-run testing). The entry still has to be chosen, since the URL must be known before the SCID and proof can be computed, but without `--allocate` a dry run creates nothing at the registry. Authenticates with the identifier registry credentials described in [SWIYU API credentials](#swiyu-api-credentials).
 
@@ -261,7 +261,7 @@ The API calls made are:
     Lists the identifier entries, 20 per page, in an envelope of `content`
     (the entries) and `page` (`number`, `totalPages`, ...). Each entry has
     `id`, `status` (`NOT_INITIALIZED` or `INITIALIZED`), `did` (null until a
-    log is uploaded), `identifierRegistryUrl` and `createdAt`. didtool reads
+    log is uploaded), `identifierRegistryUrl` and `createdAt`. swiyu-cli reads
     every page, then picks the entry as described above.
 
 1b. --allocate:
@@ -289,7 +289,7 @@ The API calls made are:
 
 #### Failure semantics
 
-If the PUT fails, the identifier entry stays `NOT_INITIALIZED` and the local files (`did.jsonl` + keystore entry) are written but not published. The CLI keeps the local files (so the keys aren't lost), reports the error, and exits non-zero. Either retry the upload manually with the local `did.jsonl` (e.g. via `curl`), or re-run `didtool did create`: without `--allocate` it picks the same entry again and creates a new DID with new keys in it, leaving the earlier local files unused. A `didtool publish` subcommand to automate retry is not currently provided.
+If the PUT fails, the identifier entry stays `NOT_INITIALIZED` and the local files (`did.jsonl` + keystore entry) are written but not published. The CLI keeps the local files (so the keys aren't lost), reports the error, and exits non-zero. Either retry the upload manually with the local `did.jsonl` (e.g. via `curl`), or re-run `swiyu-cli did create`: without `--allocate` it picks the same entry again and creates a new DID with new keys in it, leaving the earlier local files unused. A `swiyu-cli publish` subcommand to automate retry is not currently provided.
 
 With `--allocate`, a failed PUT leaves the newly created entry empty but not lost: a later `did create` without `--allocate` picks it up, since it is `NOT_INITIALIZED`.
 
@@ -320,7 +320,7 @@ the DID log is written to disk.
 On success, the full DID string is printed to stdout:
 
 ```
-$ didtool did create
+$ swiyu-cli did create
 Generated DID: did:tdw:Qm…:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:<uuid>
 Saved DID log entry: did.jsonl
 Keystore hash: <12-char hash>
@@ -345,17 +345,17 @@ The `Published to registry:` line is omitted when `--no-publish` is given.
 
 #### Dependencies
 
-`did create` requires an HTTP client (`reqwest`), which is an unconditional dependency. `didtool`
+`did create` requires an HTTP client (`reqwest`), which is an unconditional dependency. `swiyu-cli`
 is a standalone CLI with no downstream consumers, so a feature flag to opt out would add
 complexity without benefit.
 
 `reqwest` is used in blocking mode — there is only one HTTP call and no concurrency needed, so
 introducing an async runtime (tokio) would be unnecessary complexity for a CLI tool.
 
-### `didtool did rotate`
+### `swiyu-cli did rotate`
 
 ```
-didtool did rotate [--did <did-or-hash> | --input <path>]
+swiyu-cli did rotate [--did <did-or-hash> | --input <path>]
                [--role authorized | --role authentication | --role assertion | --role all] ...
                [--authorized-key <pem-file>]
                [--authentication-key <pem-file>]
@@ -376,7 +376,7 @@ At least one of `--role <role>`, `--authorized-key`, `--authentication-key`, or
 
 #### Source
 
-Same selectors as `didtool didlog`:
+Same selectors as `swiyu-cli didlog`:
 
 | Flag | Behavior |
 |---|---|
@@ -473,10 +473,10 @@ key store.
 - **Non-key DID-document updates** (services, additional contexts, etc.) are not supported.
   `did rotate` only rotates the three key roles.
 
-### `didtool did deactivate`
+### `swiyu-cli did deactivate`
 
 ```
-didtool did deactivate [--did <did-or-hash> | --input <path>]
+swiyu-cli did deactivate [--did <did-or-hash> | --input <path>]
                    [--out <file>] [--force]
                    [--no-publish]
                    [--partner-id <id>] [--registry-url <url>]
@@ -491,7 +491,7 @@ has `parameters.deactivated == true`.
 
 #### Source, output, publish
 
-Identical to `didtool did rotate`:
+Identical to `swiyu-cli did rotate`:
 
 - `--did <did-or-hash>` / `--input <path>` (mutually exclusive; default `./did.jsonl`). With
   `--did`, the registry copy is the source of truth and any local `did.jsonl` is ignored.
@@ -546,7 +546,7 @@ manually.
 
 ---
 
-## `didtool pop`
+## `swiyu-cli pop`
 
 The `pop` subcommands generate and verify Proof-of-Possession (PoP) JWTs — short-lived
 JWTs signed by one of a DID's keys to prove control of the corresponding private key.
@@ -557,10 +557,10 @@ Used in registry onboarding handshakes and low-level testing.
 | `create` | Sign a fresh PoP JWT with one of the DID's keys. |
 | `verify` | Verify a PoP JWT: signature, freshness, optional nonce. |
 
-### `didtool pop create`
+### `swiyu-cli pop create`
 
 ```
-didtool pop create --did <did-or-hash> [--input <log-file>]
+swiyu-cli pop create --did <did-or-hash> [--input <log-file>]
                    [--role authorized | authentication | assertion]
                    [--nonce <string>]
                    [--ttl <seconds>]
@@ -609,7 +609,7 @@ By default the JWT is written to stdout **without a trailing newline**, so shell
 produces a byte-exact JWT file:
 
 ```
-$ didtool pop create --did 0a1b2c3d4e5f --nonce abc > pop.jwt
+$ swiyu-cli pop create --did 0a1b2c3d4e5f --nonce abc > pop.jwt
 ```
 
 When `--out` is used, the same byte-exact JWT is written to the file. The command refuses to
@@ -619,7 +619,7 @@ When `--nonce` is omitted, the auto-generated nonce is printed to **stderr** (on
 prefixed `generated nonce: `) so the user can record it for later verification:
 
 ```
-$ didtool pop create --did 0a1b2c3d4e5f > pop.jwt
+$ swiyu-cli pop create --did 0a1b2c3d4e5f > pop.jwt
 generated nonce: 7Q3vKx2NfL9aB1cD4eFgHi
 ```
 
@@ -645,10 +645,10 @@ If the key store entry is missing, the DID log belongs to another DID, or the ro
   `create-cred-proof`, will cover that case.
 - Reading the nonce from stdin or a file. Pass it via `--nonce <string>`.
 
-### `didtool pop verify`
+### `swiyu-cli pop verify`
 
 ```
-didtool pop verify [--jwt <string> | --jwt-file <path>]
+swiyu-cli pop verify [--jwt <string> | --jwt-file <path>]
                    [--did <hash-or-did> | --input <log-file>]
                    [--nonce <expected>]
                    [--allow-expired]
@@ -689,7 +689,7 @@ The `kid` in the JWT header takes one of two shapes:
 
   1. **`--did <hash-or-did>`**: HTTPS fetch via the standard `didlog show` code path.
   2. **`--input <path>`**: read from the given local log file.
-  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names didtool and the DID Toolbox use: `authentication-key-NN` / `auth-key-NN` → Authentication, `assertion-key-NN` / `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
+  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `authentication-key-NN` / `auth-key-NN` → Authentication, `assertion-key-NN` / `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
 
   In all three branches, the DID derived from the resolved log/keystore must equal the DID
   part of the kid. `payload.iss` must equal the kid's DID.
@@ -775,7 +775,7 @@ is left behind.
 
 ---
 
-## `didtool trust`
+## `swiyu-cli trust`
 
 These subcommands inspect or verify the **trust** SWIYU grants to a DID — i.e. the SWIYU trust statement issuer vouching for the entity that owns the DID. SWIYU expresses this trust as **identity trust statements** (Trust Protocol 2.0): signed JWTs with the entity's name (default and localized), its state-actor flag and its registry identifiers (e.g. the Swiss UID). They are hosted in a dedicated **trust registry**, distinct from the identifier (DID) registry.
 
@@ -833,10 +833,10 @@ Parsing rules (in `swiyu-core`, `IdentityTrustStatement`):
 - `kid` must be `<DID>#<fragment>`. The DID part is the statement's **issuer**; there is no `iss` claim.
 - Required claims: `sub`, `jti`, `iat`, `exp`, `entity_name`, `is_state_actor`, `status.status_list` (`idx`, `uri`; `type` is optional and absent in the Sandbox). Optional: `nbf`, `registry_ids`, localized names as `entity_name#<language-tag>`.
 
-### `didtool trust lookup`
+### `swiyu-cli trust lookup`
 
 ```
-didtool trust lookup --did <did-or-hash>
+swiyu-cli trust lookup --did <did-or-hash>
                      [--trust-registry-url <url>]
                      [--raw]
 ```
@@ -868,7 +868,7 @@ The endpoint is public — no `Authorization` header is sent. The response is a 
 }
 ```
 
-didtool starts at page `0` and follows pages until `number + 1 >= totalPages`, at most 50 pages. The page number is counted locally, so a registry that keeps returning the same page cannot cause an endless loop. An empty `content` means the DID has no trust statements. A `404` is an error, not "no statements". The registry only returns active statements (its `filterActive` parameter defaults to `true`).
+swiyu-cli starts at page `0` and follows pages until `number + 1 >= totalPages`, at most 50 pages. The page number is counted locally, so a registry that keeps returning the same page cannot cause an endless loop. An empty `content` means the DID has no trust statements. A `404` is an error, not "no statements". The registry only returns active statements (its `filterActive` parameter defaults to `true`).
 
 #### Default output
 
@@ -926,7 +926,7 @@ Compact-print is not offered; consumers who need it can pipe through `jq -c .`.
 The split lets scripts distinguish "this entity is untrusted" (`1`) from "I couldn't tell" (`2`). Pattern:
 
 ```sh
-if didtool trust lookup --did "$DID" >/dev/null 2>&1; then
+if swiyu-cli trust lookup --did "$DID" >/dev/null 2>&1; then
     echo "trusted"
 else
     case $? in
@@ -954,10 +954,10 @@ fi
 - Caching. Each invocation hits the registry.
 - Authentication. The endpoint is public; no access token or OAuth2 credentials are used.
 
-### `didtool trust verify`
+### `swiyu-cli trust verify`
 
 ```
-didtool trust verify --did <did-or-hash>
+swiyu-cli trust verify --did <did-or-hash>
                      [--trust-registry-url <url>]
                      [--trust-issuer <did>]
 ```
@@ -1084,10 +1084,10 @@ Within a single invocation, the issuer DID document and each status-list JWT are
 - Caching across invocations.
 - Authentication. All endpoints are public.
 
-### `didtool trust onboard`
+### `swiyu-cli trust onboard`
 
 ```
-didtool trust onboard [--trust-registry-api-url <url>] [--ttl <seconds>] [--dry-run]
+swiyu-cli trust onboard [--trust-registry-api-url <url>] [--ttl <seconds>] [--dry-run]
 ```
 
 Runs the API part of the SWIYU trust onboarding. The rest happens in the SWIYU Service Portal: before, the profile data, the selection of the DIDs (only uploaded, i.e. `INITIALIZED`, DIDs can be selected) and the declaration of intent; after, submitting the application. In the Sandbox the application is then checked automatically and the trust statement published within minutes.
@@ -1114,7 +1114,7 @@ The API calls made are:
    Body: { "proofOfPossessions": [<jwt>, …] }
 
    Submits all proofs of possession in one request. The registry verifies them
-   synchronously and returns the submission object; didtool reads only its `id`,
+   synchronously and returns the submission object; swiyu-cli reads only its `id`,
    `status`, `submittedAt` and the per-DID results, and ignores the personal data
    it also contains.
 ```
@@ -1212,7 +1212,7 @@ controls the log level:
 Example:
 
 ```
-$ didtool did create https://example.com/.well-known/did.jsonl \
+$ swiyu-cli did create https://example.com/.well-known/did.jsonl \
     --authorized-key ./my-key.pem --verbose
 DEBUG imported authorized Ed25519 key from ./my-key.pem
 DEBUG derived authorized public key

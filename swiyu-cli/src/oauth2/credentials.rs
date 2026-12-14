@@ -17,7 +17,7 @@ const TOKEN_URL_VARIABLE: &str = "SWIYU_TOKEN_URL";
 /// onboarding cookbook (`SWIYU_<API>_REGISTRY_<FIELD>`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RegistryApi {
-    // The status registry joins once a didtool command calls an
+    // The status registry joins once a swiyu-cli command calls an
     // authenticated endpoint on it.
     Identifier,
     Trust,

@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "swiyu-core",
-    "swiyu-didtool",
+    "swiyu-cli",
     "swiyu-registries",
 ]
 resolver = "2"
