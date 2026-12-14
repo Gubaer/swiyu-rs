@@ -165,7 +165,7 @@ fn fetch_log_text(did: &DID) -> Result<String, LogError> {
 }
 
 fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogError> {
-    let log = DIDLog::try_from_jsonl(text)?;
+    let log = DIDLog::from_str(text)?;
     debug!("loaded {} log entries", log.entries().len());
     verify_loaded_log(&log, target_did)?;
     Ok(log)

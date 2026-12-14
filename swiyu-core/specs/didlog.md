@@ -96,7 +96,7 @@ pub struct DIDLog {
 
 ```rust
 DIDLog::new(entries: Vec<DIDLogEntry>) -> Self
-DIDLog::try_from_jsonl(text: &str) -> DIDLogResult<Self>
+impl FromStr for DIDLog  // parses JSONL text
 ```
 
 ## Getters

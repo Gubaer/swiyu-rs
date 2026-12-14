@@ -244,7 +244,7 @@ mod tests {
         );
 
         let did = DID::from_str(genesis_document["id"].as_str().unwrap()).unwrap();
-        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        let log = DIDLog::from_str(&text).unwrap();
         verify_log(&log, &did).expect("deactivated log verifies");
 
         assert!(matches!(

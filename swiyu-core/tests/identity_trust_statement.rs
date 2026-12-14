@@ -34,7 +34,7 @@ fn statement() -> IdentityTrustStatement {
 
 fn issuer_key(kid: &str) -> VerifyingKey {
     let did = DID::from_str(ISSUER).unwrap();
-    let log = DIDLog::try_from_jsonl(ISSUER_LOG).unwrap();
+    let log = DIDLog::from_str(ISSUER_LOG).unwrap();
     verify_log(&log, &did).expect("the issuer's DID log verifies");
     let document = DIDDoc::try_from(log.entries().last().unwrap().did_doc()).unwrap();
     let method = document

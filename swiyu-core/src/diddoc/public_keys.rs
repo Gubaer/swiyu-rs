@@ -20,8 +20,10 @@ pub enum KeyUse {
     Enc,
 }
 
-impl KeyUse {
-    fn try_from_str(s: &str) -> DIDDocResult<Self> {
+impl FromStr for KeyUse {
+    type Err = DIDDocError;
+
+    fn from_str(s: &str) -> DIDDocResult<Self> {
         match s {
             "sig" => Ok(Self::Sig),
             "enc" => Ok(Self::Enc),
@@ -118,18 +120,6 @@ impl ECKey {
         )
     }
 
-    fn try_from_json(obj: &Map<String, Value>) -> DIDDocResult<Self> {
-        Ok(Self {
-            crv: super::required_string(obj, "crv")?,
-            x: super::required_string(obj, "x")?,
-            y: super::required_string(obj, "y")?,
-            use_: parse_key_use(obj)?,
-            key_ops: super::optional_string_array(obj, "key_ops")?,
-            alg: super::optional_string(obj, "alg")?,
-            kid: super::optional_string(obj, "kid")?,
-        })
-    }
-
     pub fn crv(&self) -> &str {
         &self.crv
     }
@@ -169,6 +159,22 @@ impl ECKey {
     pub fn with_kid(mut self, kid: String) -> Self {
         self.kid = Some(kid);
         self
+    }
+}
+
+impl TryFrom<&Map<String, Value>> for ECKey {
+    type Error = DIDDocError;
+
+    fn try_from(obj: &Map<String, Value>) -> DIDDocResult<Self> {
+        Ok(Self {
+            crv: super::required_string(obj, "crv")?,
+            x: super::required_string(obj, "x")?,
+            y: super::required_string(obj, "y")?,
+            use_: parse_key_use(obj)?,
+            key_ops: super::optional_string_array(obj, "key_ops")?,
+            alg: super::optional_string(obj, "alg")?,
+            kid: super::optional_string(obj, "kid")?,
+        })
     }
 }
 
@@ -259,17 +265,6 @@ impl OKPKey {
         Self::new("Ed25519".into(), URL_SAFE_NO_PAD.encode(key_bytes))
     }
 
-    fn try_from_json(obj: &Map<String, Value>) -> DIDDocResult<Self> {
-        Ok(Self {
-            crv: super::required_string(obj, "crv")?,
-            x: super::required_string(obj, "x")?,
-            use_: parse_key_use(obj)?,
-            key_ops: super::optional_string_array(obj, "key_ops")?,
-            alg: super::optional_string(obj, "alg")?,
-            kid: super::optional_string(obj, "kid")?,
-        })
-    }
-
     pub fn crv(&self) -> &str {
         &self.crv
     }
@@ -299,6 +294,21 @@ impl OKPKey {
     /// Corresponds to the `kid` field in RFC 7517 §4.5.
     pub fn kid(&self) -> Option<&str> {
         self.kid.as_deref()
+    }
+}
+
+impl TryFrom<&Map<String, Value>> for OKPKey {
+    type Error = DIDDocError;
+
+    fn try_from(obj: &Map<String, Value>) -> DIDDocResult<Self> {
+        Ok(Self {
+            crv: super::required_string(obj, "crv")?,
+            x: super::required_string(obj, "x")?,
+            use_: parse_key_use(obj)?,
+            key_ops: super::optional_string_array(obj, "key_ops")?,
+            alg: super::optional_string(obj, "alg")?,
+            kid: super::optional_string(obj, "kid")?,
+        })
     }
 }
 
@@ -337,17 +347,6 @@ impl RSAKey {
         }
     }
 
-    fn try_from_json(obj: &Map<String, Value>) -> DIDDocResult<Self> {
-        Ok(Self {
-            n: super::required_string(obj, "n")?,
-            e: super::required_string(obj, "e")?,
-            use_: parse_key_use(obj)?,
-            key_ops: super::optional_string_array(obj, "key_ops")?,
-            alg: super::optional_string(obj, "alg")?,
-            kid: super::optional_string(obj, "kid")?,
-        })
-    }
-
     /// Returns the RSA modulus (base64url-encoded).
     pub fn n(&self) -> &str {
         &self.n
@@ -379,6 +378,21 @@ impl RSAKey {
     /// Corresponds to the `kid` field in RFC 7517 §4.5.
     pub fn kid(&self) -> Option<&str> {
         self.kid.as_deref()
+    }
+}
+
+impl TryFrom<&Map<String, Value>> for RSAKey {
+    type Error = DIDDocError;
+
+    fn try_from(obj: &Map<String, Value>) -> DIDDocResult<Self> {
+        Ok(Self {
+            n: super::required_string(obj, "n")?,
+            e: super::required_string(obj, "e")?,
+            use_: parse_key_use(obj)?,
+            key_ops: super::optional_string_array(obj, "key_ops")?,
+            alg: super::optional_string(obj, "alg")?,
+            kid: super::optional_string(obj, "kid")?,
+        })
     }
 }
 
@@ -550,9 +564,9 @@ impl TryFrom<&Value> for PublicKeyJWK {
         })?;
         let kty = super::required_string(obj, "kty")?;
         match kty.as_str() {
-            "EC" => Ok(Self::EC(ECKey::try_from_json(obj)?)),
-            "OKP" => Ok(Self::OKP(OKPKey::try_from_json(obj)?)),
-            "RSA" => Ok(Self::RSA(RSAKey::try_from_json(obj)?)),
+            "EC" => Ok(Self::EC(ECKey::try_from(obj)?)),
+            "OKP" => Ok(Self::OKP(OKPKey::try_from(obj)?)),
+            "RSA" => Ok(Self::RSA(RSAKey::try_from(obj)?)),
             other => Err(DIDDocError::InvalidFormat(format!(
                 "unsupported JWK key type '{other}'; expected 'EC', 'OKP', or 'RSA'"
             ))),
@@ -685,7 +699,7 @@ fn parse_key_use(obj: &Map<String, Value>) -> DIDDocResult<Option<KeyUse>> {
             let s = v
                 .as_str()
                 .ok_or_else(|| DIDDocError::InvalidFieldType("'use' must be a string".into()))?;
-            Ok(Some(KeyUse::try_from_str(s)?))
+            Ok(Some(KeyUse::from_str(s)?))
         }
     }
 }

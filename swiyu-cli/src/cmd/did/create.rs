@@ -434,7 +434,7 @@ mod tests {
         assert!(entry["proof"][0].get("challenge").is_none());
 
         let did = DID::from_str(entry["state"]["id"].as_str().unwrap()).unwrap();
-        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        let log = DIDLog::from_str(&text).unwrap();
         verify_log(&log, &did).expect("a log created by swiyu-cli verifies");
     }
 

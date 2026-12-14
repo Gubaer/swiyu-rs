@@ -402,7 +402,7 @@ mod tests {
     }
 
     fn load_valid() -> DIDLog {
-        DIDLog::try_from_jsonl(VALID_LOG).expect("fixture log parses")
+        DIDLog::from_str(VALID_LOG).expect("fixture log parses")
     }
 
     #[test]
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn empty_log_rejected() {
-        let log = DIDLog::try_from_jsonl("").unwrap();
+        let log = DIDLog::from_str("").unwrap();
         assert!(matches!(
             verify_log(&log, &valid_did()),
             Err(DIDLogVerifyError::Empty)
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn tampered_genesis_proof_signature_rejected() {
-        let log = DIDLog::try_from_jsonl(&tamper_proof_value(0)).expect("still parses");
+        let log = DIDLog::from_str(&tamper_proof_value(0)).expect("still parses");
         let err = verify_log(&log, &valid_did()).unwrap_err();
         // The mutation invalidates the signature (or the base58 decoding); either
         // outcome is a reject.
@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn tampered_update_proof_signature_rejected() {
-        let log = DIDLog::try_from_jsonl(&tamper_proof_value(1)).expect("still parses");
+        let log = DIDLog::from_str(&tamper_proof_value(1)).expect("still parses");
         let err = verify_log(&log, &valid_did()).unwrap_err();
         assert!(
             matches!(
@@ -480,7 +480,7 @@ mod tests {
         // Changes a key id in the genesis DID document, which is part of the
         // genesis entry's hash and SCID input.
         let tampered = VALID_LOG.replacen("auth-key-01", "auth-key-09", 1);
-        let log = DIDLog::try_from_jsonl(&tampered).expect("tampered log still parses");
+        let log = DIDLog::from_str(&tampered).expect("tampered log still parses");
         let err = verify_log(&log, &valid_did()).unwrap_err();
         assert!(
             matches!(
@@ -506,7 +506,7 @@ mod tests {
         let bytes = unsafe { text.as_bytes_mut() };
         bytes[pos] = if bytes[pos] == b'A' { b'B' } else { b'A' };
 
-        let log = DIDLog::try_from_jsonl(&text).expect("tampered log still parses");
+        let log = DIDLog::from_str(&text).expect("tampered log still parses");
         assert!(verify_log(&log, &valid_did()).is_err());
     }
 
@@ -521,14 +521,14 @@ mod tests {
 
     #[test]
     fn verifies_a_did_toolbox_log() {
-        let log = DIDLog::try_from_jsonl(TOOLBOX_LOG).expect("Toolbox fixture parses");
+        let log = DIDLog::from_str(TOOLBOX_LOG).expect("Toolbox fixture parses");
         verify_log(&log, &toolbox_did()).expect("DID Toolbox log should verify");
     }
 
     #[test]
     fn tampered_toolbox_document_is_rejected() {
         let tampered = TOOLBOX_LOG.replace("auth-key-01", "auth-key-99");
-        let log = DIDLog::try_from_jsonl(&tampered).unwrap();
+        let log = DIDLog::from_str(&tampered).unwrap();
         assert!(matches!(
             verify_log(&log, &toolbox_did()),
             Err(DIDLogVerifyError::EntryHashMismatch { .. })
@@ -539,7 +539,7 @@ mod tests {
     fn tampered_toolbox_proof_is_rejected() {
         let mut entry: Value = serde_json::from_str(TOOLBOX_LOG.trim()).unwrap();
         entry["proof"][0]["created"] = Value::String("2026-11-01T12:34:33Z".into());
-        let log = DIDLog::try_from_jsonl(&entry.to_string()).unwrap();
+        let log = DIDLog::from_str(&entry.to_string()).unwrap();
         assert!(matches!(
             verify_log(&log, &toolbox_did()),
             Err(DIDLogVerifyError::SignatureInvalid(0))
@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn toolbox_log_for_another_did_is_rejected() {
-        let log = DIDLog::try_from_jsonl(TOOLBOX_LOG).unwrap();
+        let log = DIDLog::from_str(TOOLBOX_LOG).unwrap();
         let other = DID::from_str(&TOOLBOX_DID.replace("2b8e9049", "3b8e9049")).unwrap();
         assert!(verify_log(&log, &other).is_err());
     }

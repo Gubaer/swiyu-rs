@@ -5,6 +5,7 @@ pub mod verify;
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::{Map, Value, json};
 use std::fmt;
+use std::str::FromStr;
 
 use crate::diddoc::DIDDoc;
 use crate::diddoc::public_keys::P256PublicKey;
@@ -106,72 +107,6 @@ impl LogParameters {
     /// Parameters with every field unset.
     fn empty() -> Self {
         Self::new(None, None, None, None, None, None, None, None, None, None)
-    }
-
-    fn try_from_json(v: &Value) -> DIDLogResult<Self> {
-        let obj = v.as_object().ok_or_else(|| {
-            DIDLogError::InvalidFieldType("parameters must be a JSON object".into())
-        })?;
-
-        Ok(Self {
-            method: string_field(obj, "method")?,
-            scid: string_field(obj, "scid")?,
-            update_keys: string_array_field(obj, "updateKeys")?,
-            prerotation: bool_field(obj, "prerotation")?,
-            next_key_hashes: string_array_field(obj, "nextKeyHashes")?,
-            portable: bool_field(obj, "portable")?,
-            deactivated: bool_field(obj, "deactivated")?,
-            ttl: u64_field(obj, "ttl")?,
-            witness: obj.get("witness").cloned(),
-            watchers: string_array_field(obj, "watchers")?,
-        })
-    }
-
-    fn to_json(&self) -> Value {
-        let mut map = Map::new();
-        if let Some(v) = &self.method {
-            map.insert("method".into(), json!(v));
-        }
-        if let Some(v) = &self.scid {
-            map.insert("scid".into(), json!(v));
-        }
-        if let Some(v) = &self.update_keys {
-            map.insert("updateKeys".into(), json!(v));
-        }
-        if let Some(v) = self.prerotation {
-            map.insert("prerotation".into(), json!(v));
-        }
-        if let Some(v) = &self.next_key_hashes {
-            map.insert("nextKeyHashes".into(), json!(v));
-        }
-        // Genesis entries (the ones carrying `scid`) emit `portable`
-        // explicitly to mirror the Java DID Toolbox. The field is part of the
-        // JCS-canonicalised input the SCID and proof are computed over, so
-        // omitting it would change those bytes. Subsequent entries inherit
-        // the genesis value and stay silent on round-trip.
-        let is_genesis = self.scid.is_some();
-        match (is_genesis, self.portable) {
-            (_, Some(v)) => {
-                map.insert("portable".into(), json!(v));
-            }
-            (true, None) => {
-                map.insert("portable".into(), json!(false));
-            }
-            (false, None) => {}
-        }
-        if let Some(v) = self.deactivated {
-            map.insert("deactivated".into(), json!(v));
-        }
-        if let Some(v) = self.ttl {
-            map.insert("ttl".into(), json!(v));
-        }
-        if let Some(v) = &self.witness {
-            map.insert("witness".into(), v.clone());
-        }
-        if let Some(v) = &self.watchers {
-            map.insert("watchers".into(), json!(v));
-        }
-        Value::Object(map)
     }
 
     pub fn method(&self) -> Option<&str> {
@@ -358,12 +293,84 @@ impl DIDLogEntry {
     }
 }
 
+impl TryFrom<&Value> for LogParameters {
+    type Error = DIDLogError;
+
+    fn try_from(v: &Value) -> DIDLogResult<Self> {
+        let obj = v.as_object().ok_or_else(|| {
+            DIDLogError::InvalidFieldType("parameters must be a JSON object".into())
+        })?;
+
+        Ok(Self {
+            method: string_field(obj, "method")?,
+            scid: string_field(obj, "scid")?,
+            update_keys: string_array_field(obj, "updateKeys")?,
+            prerotation: bool_field(obj, "prerotation")?,
+            next_key_hashes: string_array_field(obj, "nextKeyHashes")?,
+            portable: bool_field(obj, "portable")?,
+            deactivated: bool_field(obj, "deactivated")?,
+            ttl: u64_field(obj, "ttl")?,
+            witness: obj.get("witness").cloned(),
+            watchers: string_array_field(obj, "watchers")?,
+        })
+    }
+}
+
+impl From<LogParameters> for Value {
+    fn from(parameters: LogParameters) -> Self {
+        let mut map = Map::new();
+        if let Some(v) = &parameters.method {
+            map.insert("method".into(), json!(v));
+        }
+        if let Some(v) = &parameters.scid {
+            map.insert("scid".into(), json!(v));
+        }
+        if let Some(v) = &parameters.update_keys {
+            map.insert("updateKeys".into(), json!(v));
+        }
+        if let Some(v) = parameters.prerotation {
+            map.insert("prerotation".into(), json!(v));
+        }
+        if let Some(v) = &parameters.next_key_hashes {
+            map.insert("nextKeyHashes".into(), json!(v));
+        }
+        // Genesis entries (the ones carrying `scid`) emit `portable`
+        // explicitly to mirror the Java DID Toolbox. The field is part of the
+        // JCS-canonicalised input the SCID and proof are computed over, so
+        // omitting it would change those bytes. Subsequent entries inherit
+        // the genesis value and stay silent on round-trip.
+        let is_genesis = parameters.scid.is_some();
+        match (is_genesis, parameters.portable) {
+            (_, Some(v)) => {
+                map.insert("portable".into(), json!(v));
+            }
+            (true, None) => {
+                map.insert("portable".into(), json!(false));
+            }
+            (false, None) => {}
+        }
+        if let Some(v) = parameters.deactivated {
+            map.insert("deactivated".into(), json!(v));
+        }
+        if let Some(v) = parameters.ttl {
+            map.insert("ttl".into(), json!(v));
+        }
+        if let Some(v) = &parameters.witness {
+            map.insert("witness".into(), v.clone());
+        }
+        if let Some(v) = &parameters.watchers {
+            map.insert("watchers".into(), json!(v));
+        }
+        Value::Object(map)
+    }
+}
+
 impl From<DIDLogEntry> for Value {
     fn from(entry: DIDLogEntry) -> Self {
         let mut map = Map::new();
         map.insert("versionId".into(), Value::String(entry.version_id));
         map.insert("versionTime".into(), Value::String(entry.version_time));
-        map.insert("parameters".into(), entry.parameters.to_json());
+        map.insert("parameters".into(), Value::from(entry.parameters));
         map.insert("state".into(), entry.did_doc);
         map.insert("proof".into(), Value::Array(entry.data_integrity_proofs));
         Value::Object(map)
@@ -384,7 +391,7 @@ impl TryFrom<&Value> for DIDLogEntry {
         let version_time = string_field(obj, "versionTime")?
             .ok_or_else(|| DIDLogError::MissingField("versionTime".into()))?;
 
-        let parameters = LogParameters::try_from_json(
+        let parameters = LogParameters::try_from(
             obj.get("parameters")
                 .ok_or_else(|| DIDLogError::MissingField("parameters".into()))?,
         )?;
@@ -449,13 +456,17 @@ impl DIDLog {
     pub fn into_entries(self) -> Vec<DIDLogEntry> {
         self.entries
     }
+}
 
-    /// Parses a DID log from JSONL text.
-    ///
-    /// Blank lines are skipped. Each line must be a single JSON value that parses via
-    /// the `TryFrom<&Value> for DIDLogEntry` impl; on failure, the 1-based line number
-    /// is included in the error message.
-    pub fn try_from_jsonl(text: &str) -> DIDLogResult<Self> {
+/// Parses a DID log from JSONL text.
+///
+/// Blank lines are skipped. Each line must be a single JSON value that parses via
+/// the `TryFrom<&Value> for DIDLogEntry` impl; on failure, the 1-based line number
+/// is included in the error message.
+impl FromStr for DIDLog {
+    type Err = DIDLogError;
+
+    fn from_str(text: &str) -> DIDLogResult<Self> {
         let mut entries = Vec::new();
         for (i, line) in text.lines().enumerate() {
             let trimmed = line.trim();
@@ -654,23 +665,23 @@ mod tests {
     }
 
     #[test]
-    fn genesis_to_json_emits_portable_false_when_unset() {
-        let value = genesis_parameters_with_portable(None).to_json();
+    fn genesis_serialisation_emits_portable_false_when_unset() {
+        let value = Value::from(genesis_parameters_with_portable(None));
         assert_eq!(value["portable"], json!(false));
     }
 
     #[test]
-    fn genesis_to_json_preserves_explicit_portable() {
-        let value = genesis_parameters_with_portable(Some(true)).to_json();
+    fn genesis_serialisation_preserves_explicit_portable() {
+        let value = Value::from(genesis_parameters_with_portable(Some(true)));
         assert_eq!(value["portable"], json!(true));
     }
 
     #[test]
-    fn subsequent_to_json_omits_portable_when_unset() {
+    fn subsequent_serialisation_omits_portable_when_unset() {
         let mut params = genesis_parameters_with_portable(None);
         params.scid = None;
         params.method = None;
-        let value = params.to_json();
+        let value = Value::from(params);
         assert!(value.as_object().unwrap().get("portable").is_none());
     }
 
@@ -817,26 +828,26 @@ mod tests {
     }
 
     #[test]
-    fn try_from_jsonl_parses_entries() {
+    fn from_str_parses_entries() {
         let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\n{line}\n");
-        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        let log = DIDLog::from_str(&text).unwrap();
         assert_eq!(log.entries().len(), 2);
     }
 
     #[test]
-    fn try_from_jsonl_skips_blank_lines() {
+    fn from_str_skips_blank_lines() {
         let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("\n{line}\n\n{line}\n  \n");
-        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        let log = DIDLog::from_str(&text).unwrap();
         assert_eq!(log.entries().len(), 2);
     }
 
     #[test]
-    fn try_from_jsonl_reports_line_number_on_invalid_json() {
+    fn from_str_reports_line_number_on_invalid_json() {
         let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\nthis is not json\n");
-        let err = DIDLog::try_from_jsonl(&text).unwrap_err();
+        let err = DIDLog::from_str(&text).unwrap_err();
         match err {
             DIDLogError::InvalidFormat(msg) => assert!(msg.contains("line 2")),
             other => panic!("expected InvalidFormat, got {other:?}"),
@@ -844,9 +855,9 @@ mod tests {
     }
 
     #[test]
-    fn try_from_jsonl_reports_line_number_on_invalid_entry() {
+    fn from_str_reports_line_number_on_invalid_entry() {
         let text = "[\"1-x\", \"2024-01-01T00:00:00Z\"]\n";
-        let err = DIDLog::try_from_jsonl(text).unwrap_err();
+        let err = DIDLog::from_str(text).unwrap_err();
         match err {
             DIDLogError::InvalidFormat(msg) => assert!(msg.contains("line 1")),
             other => panic!("expected InvalidFormat, got {other:?}"),
@@ -857,7 +868,7 @@ mod tests {
     fn into_entries_returns_owned_vec() {
         let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\n{line}\n");
-        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        let log = DIDLog::from_str(&text).unwrap();
         let entries = log.into_entries();
         assert_eq!(entries.len(), 2);
     }

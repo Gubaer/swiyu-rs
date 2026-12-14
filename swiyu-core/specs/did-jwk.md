@@ -67,7 +67,7 @@ The DID Document is synthesised on the fly:
 ## Operations on `DIDJwk`
 
 * `DIDJwk::parse(input: &str) -> Result<DIDJwk, DIDJwkError>` — parses a `did:jwk:...` string.
-* `DIDJwk::from_jwk(jwk: &PublicKeyJWK) -> Result<DIDJwk, DIDJwkError>` — encodes a JWK into a `did:jwk` identifier.
+* `impl TryFrom<&PublicKeyJWK> for DIDJwk` (error `DIDJwkError`) — encodes a JWK into a `did:jwk` identifier.
 * `DIDJwk::as_str(&self) -> &str` — returns the original (or canonically reconstructed) `did:jwk:...` string.
 * `DIDJwk::jwk(&self) -> &PublicKeyJWK` — returns a reference to the decoded JWK.
 * `DIDJwk::to_diddoc(&self) -> DIDDoc` — synthesises the DID Document.
@@ -77,10 +77,10 @@ The DID Document is synthesised on the fly:
 
 * When constructing a `did:jwk` from a `PublicKeyJWK`:
     * The JWK must be serialised to JSON in canonical form (RFC 8785 / JCS) before base64url encoding. The crate already depends on `serde_jcs`; reuse it.
-    * Any private key components present in the input must cause `from_jwk` to return `PrivateKeyMaterial` rather than silently stripping them. (Stripping silently would risk surprising callers about key provenance.)
+    * Any private key components present in the input must cause `DIDJwk::try_from` to return `PrivateKeyMaterial` rather than silently stripping them. (Stripping silently would risk surprising callers about key provenance.)
 * When parsing:
     * Accept only unpadded base64url. Reject padded variants explicitly.
-    * Do not require the JSON to be canonical on input — only the round-tripped form (via `from_jwk`) is canonical. The original string is preserved by `as_str` so signatures over the DID string remain verifiable.
+    * Do not require the JSON to be canonical on input — only the round-tripped form (via `DIDJwk::try_from`) is canonical. The original string is preserved by `as_str` so signatures over the DID string remain verifiable.
 
 ## Validation rules
 
@@ -146,7 +146,7 @@ Synthesised DID Document (abridged):
 
 * Unit tests in `src/didjwk/mod.rs` under `#[cfg(test)]`:
     * Parse the spec example above and check the decoded JWK.
-    * Round-trip `from_jwk` → `parse` and confirm the JWK matches.
+    * Round-trip `DIDJwk::try_from` → `parse` and confirm the JWK matches.
     * Reject inputs missing the `did:jwk:` prefix.
     * Reject inputs with padded base64url.
     * Reject JWKs containing private key material.

@@ -636,7 +636,7 @@ mod tests {
         // The verifier checks that each update is signed by the update key
         // active before it, so this also covers rotating the authorized key.
         let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
-        let log = DIDLog::try_from_jsonl(&text).unwrap();
+        let log = DIDLog::from_str(&text).unwrap();
         verify_log(&log, &did).expect("rotated webvh log verifies");
     }
 }

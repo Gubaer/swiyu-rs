@@ -55,7 +55,7 @@ impl std::error::Error for DIDJwkError {}
 pub struct DIDJwk {
     /// The full `did:jwk:<base64url(json)>` identifier string. On `parse`, this
     /// preserves the input verbatim (without any DID URL fragment or query) so
-    /// signatures over the DID string remain verifiable; on `from_jwk` it holds
+    /// signatures over the DID string remain verifiable; on `try_from` it holds
     /// the canonical (JCS-encoded) form.
     did: String,
     /// The decoded public JWK. Always public-only: any private key components
@@ -63,36 +63,38 @@ pub struct DIDJwk {
     jwk: PublicKeyJWK,
 }
 
-impl DIDJwk {
-    /// Constructs a `did:jwk` identifier from a public JWK.
-    ///
-    /// `jwk` must be a public key with a supported algorithm: `OKP` with curve
-    /// `Ed25519`, or `EC` with curve `P-256`. Other key types and curves return
-    /// [`DIDJwkError::UnsupportedAlgorithm`].
-    ///
-    /// The JWK is serialised in canonical form (JCS, RFC 8785) before
-    /// base64url-encoding, so the resulting identifier is stable: two JWKs with
-    /// equal field content always produce the same DID, regardless of how they
-    /// were constructed.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use swiyu_core::didjwk::DIDJwk;
-    /// use swiyu_core::diddoc::PublicKeyJWK;
-    ///
-    /// let jwk = PublicKeyJWK::new_okp(
-    ///     "Ed25519".into(),
-    ///     "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
-    /// );
-    /// let did = DIDJwk::from_jwk(&jwk).unwrap();
-    /// assert!(did.as_str().starts_with("did:jwk:"));
-    ///
-    /// // Parsing the produced DID recovers the original JWK byte-for-byte.
-    /// let parsed: DIDJwk = did.as_str().parse().unwrap();
-    /// assert_eq!(parsed.jwk(), &jwk);
-    /// ```
-    pub fn from_jwk(jwk: &PublicKeyJWK) -> Result<Self, DIDJwkError> {
+/// Constructs a `did:jwk` identifier from a public JWK.
+///
+/// `jwk` must be a public key with a supported algorithm: `OKP` with curve
+/// `Ed25519`, or `EC` with curve `P-256`. Other key types and curves return
+/// [`DIDJwkError::UnsupportedAlgorithm`].
+///
+/// The JWK is serialised in canonical form (JCS, RFC 8785) before
+/// base64url-encoding, so the resulting identifier is stable: two JWKs with
+/// equal field content always produce the same DID, regardless of how they
+/// were constructed.
+///
+/// # Example
+///
+/// ```
+/// use swiyu_core::didjwk::DIDJwk;
+/// use swiyu_core::diddoc::PublicKeyJWK;
+///
+/// let jwk = PublicKeyJWK::new_okp(
+///     "Ed25519".into(),
+///     "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
+/// );
+/// let did = DIDJwk::try_from(&jwk).unwrap();
+/// assert!(did.as_str().starts_with("did:jwk:"));
+///
+/// // Parsing the produced DID recovers the original JWK byte-for-byte.
+/// let parsed: DIDJwk = did.as_str().parse().unwrap();
+/// assert_eq!(parsed.jwk(), &jwk);
+/// ```
+impl TryFrom<&PublicKeyJWK> for DIDJwk {
+    type Error = DIDJwkError;
+
+    fn try_from(jwk: &PublicKeyJWK) -> Result<Self, DIDJwkError> {
         validate_curve(jwk)?;
 
         let value = Value::from(jwk.clone());
@@ -105,7 +107,9 @@ impl DIDJwk {
             jwk: jwk.clone(),
         })
     }
+}
 
+impl DIDJwk {
     pub fn as_str(&self) -> &str {
         &self.did
     }
@@ -346,43 +350,43 @@ mod tests {
     }
 
     #[test]
-    fn from_jwk_roundtrip_okp() {
+    fn try_from_jwk_roundtrip_okp() {
         let jwk = PublicKeyJWK::new_okp(
             "Ed25519".into(),
             "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
         );
-        let did = DIDJwk::from_jwk(&jwk).unwrap();
+        let did = DIDJwk::try_from(&jwk).unwrap();
         let parsed = DIDJwk::from_str(did.as_str()).unwrap();
         assert_eq!(parsed.jwk(), &jwk);
         assert_eq!(parsed.as_str(), did.as_str());
     }
 
     #[test]
-    fn from_jwk_roundtrip_ec() {
+    fn try_from_jwk_roundtrip_ec() {
         let jwk = PublicKeyJWK::new_ec("P-256".into(), "xval".into(), "yval".into());
-        let did = DIDJwk::from_jwk(&jwk).unwrap();
+        let did = DIDJwk::try_from(&jwk).unwrap();
         let parsed = DIDJwk::from_str(did.as_str()).unwrap();
         assert_eq!(parsed.jwk(), &jwk);
     }
 
     #[test]
-    fn from_jwk_canonical_encoding_is_stable() {
+    fn try_from_jwk_canonical_encoding_is_stable() {
         // Two JWKs with the same content but field-order independence:
-        // from_jwk must produce identical output regardless of how the source
+        // try_from must produce identical output regardless of how the source
         // JWK was constructed, because JCS sorts keys.
         let jwk_a = PublicKeyJWK::new_ec("P-256".into(), "X1".into(), "Y1".into());
         let jwk_b = PublicKeyJWK::new_ec("P-256".into(), "X1".into(), "Y1".into());
         assert_eq!(
-            DIDJwk::from_jwk(&jwk_a).unwrap().as_str(),
-            DIDJwk::from_jwk(&jwk_b).unwrap().as_str()
+            DIDJwk::try_from(&jwk_a).unwrap().as_str(),
+            DIDJwk::try_from(&jwk_b).unwrap().as_str()
         );
     }
 
     #[test]
-    fn from_jwk_rejects_rsa() {
+    fn try_from_jwk_rejects_rsa() {
         let jwk = PublicKeyJWK::new_rsa("modulus".into(), "AQAB".into());
         assert!(matches!(
-            DIDJwk::from_jwk(&jwk),
+            DIDJwk::try_from(&jwk),
             Err(DIDJwkError::UnsupportedAlgorithm(_))
         ));
     }
