@@ -13,9 +13,9 @@
 //! both places: `EdDSA` (Ed25519) and `ES256` (P-256) — these are
 //! the algorithms SD-JWT VC and OIDC4VCI wallet stacks actually use.
 //!
-//! Higher-level concerns (claim validation, JWT parsing, error
-//! mapping) stay at the call site; this module is the cryptographic
-//! primitive.
+//! [`CompactJws`] splits and decodes a JWS in compact serialisation
+//! (`header.payload.signature`). Higher-level concerns (header and
+//! claim validation, error mapping) stay at the call site.
 //!
 //! # Example
 //!
@@ -31,11 +31,12 @@
 //! ```
 
 use std::fmt;
+use std::str::FromStr;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::Verifier as _;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::diddoc::PublicKeyJWK;
 
@@ -205,6 +206,101 @@ pub fn verify_with_embedded_jwk(
         });
     }
     key.verify(signing_input, signature)
+}
+
+#[derive(Debug, PartialEq)]
+pub enum CompactJwsError {
+    /// The text does not have three dot-separated segments.
+    Shape { got: usize },
+    /// A segment is not base64url without padding.
+    Base64 {
+        segment: &'static str,
+        reason: String,
+    },
+    /// The header or the payload is not a JSON object.
+    Json {
+        segment: &'static str,
+        reason: String,
+    },
+}
+
+impl fmt::Display for CompactJwsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Shape { got } => write!(f, "expected 3 dot-separated parts, got {got}"),
+            Self::Base64 { segment, reason } => write!(f, "{segment} not base64url: {reason}"),
+            Self::Json { segment, reason } => write!(f, "{segment} not a JSON object: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for CompactJwsError {}
+
+/// A JWS in compact serialisation (`header.payload.signature`), split and
+/// decoded but not verified.
+///
+/// Parsing checks the form only: three segments, base64url without
+/// padding, and a JSON object as header and as payload. The signature
+/// is the caller's to verify, over [`Self::signing_input`].
+#[derive(Debug, Clone)]
+pub struct CompactJws {
+    pub header: Map<String, Value>,
+    pub payload: Map<String, Value>,
+    /// The bytes the signature covers: `<header>.<payload>` as received.
+    pub signing_input: String,
+    pub signature: Vec<u8>,
+}
+
+impl FromStr for CompactJws {
+    type Err = CompactJwsError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let segments: Vec<&str> = text.trim().split('.').collect();
+        let [header_b64, payload_b64, signature_b64] = segments[..] else {
+            return Err(CompactJwsError::Shape {
+                got: segments.len(),
+            });
+        };
+        Ok(Self {
+            header: decode_json_object("header", header_b64)?,
+            payload: decode_json_object("payload", payload_b64)?,
+            signing_input: format!("{header_b64}.{payload_b64}"),
+            signature: decode_base64("signature", signature_b64)?,
+        })
+    }
+}
+
+/// Decodes only the header of a compact JWS, without looking at the
+/// payload or the signature. Lets a caller reject a token on its header
+/// (e.g. a wrong `typ`) before the rest is decoded.
+pub fn decode_header(text: &str) -> Result<Map<String, Value>, CompactJwsError> {
+    let segments: Vec<&str> = text.trim().split('.').collect();
+    if segments.len() != 3 {
+        return Err(CompactJwsError::Shape {
+            got: segments.len(),
+        });
+    }
+    decode_json_object("header", segments[0])
+}
+
+fn decode_base64(segment: &'static str, encoded: &str) -> Result<Vec<u8>, CompactJwsError> {
+    URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|error| CompactJwsError::Base64 {
+            segment,
+            reason: error.to_string(),
+        })
+}
+
+fn decode_json_object(
+    segment: &'static str,
+    encoded: &str,
+) -> Result<Map<String, Value>, CompactJwsError> {
+    let bytes = decode_base64(segment, encoded)?;
+    serde_json::from_slice(&bytes).map_err(|error| CompactJwsError::Json {
+        segment,
+        reason: error.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -384,5 +480,69 @@ mod tests {
         let header = json!({ "alg": "EdDSA" });
         let err = verify_with_embedded_jwk(&header, b"a.b", &[0u8; 64]).unwrap_err();
         assert!(matches!(err, JwsVerifyError::MalformedJwk(_)));
+    }
+
+    fn compact(header: &Value, payload: &Value, signature: &[u8]) -> String {
+        format!(
+            "{}.{}.{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap()),
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap()),
+            URL_SAFE_NO_PAD.encode(signature)
+        )
+    }
+
+    #[test]
+    fn compact_jws_decodes_all_three_parts() {
+        let text = compact(&json!({"alg": "ES256"}), &json!({"sub": "x"}), &[7; 64]);
+        let jws: CompactJws = text.parse().unwrap();
+        assert_eq!(jws.header["alg"], "ES256");
+        assert_eq!(jws.payload["sub"], "x");
+        assert_eq!(jws.signature, vec![7; 64]);
+        let (signing_input, _) = text.rsplit_once('.').unwrap();
+        assert_eq!(jws.signing_input, signing_input);
+    }
+
+    #[test]
+    fn compact_jws_rejects_the_wrong_number_of_parts() {
+        assert_eq!(
+            "only.two".parse::<CompactJws>().unwrap_err(),
+            CompactJwsError::Shape { got: 2 }
+        );
+    }
+
+    #[test]
+    fn compact_jws_names_the_segment_that_is_not_base64url() {
+        assert!(matches!(
+            "!!.e30.e30".parse::<CompactJws>(),
+            Err(CompactJwsError::Base64 {
+                segment: "header",
+                ..
+            })
+        ));
+        assert!(matches!(
+            "e30.e30.~~".parse::<CompactJws>(),
+            Err(CompactJwsError::Base64 {
+                segment: "signature",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn compact_jws_rejects_a_payload_that_is_not_an_object() {
+        let text = compact(&json!({}), &json!([1, 2]), &[0; 64]);
+        assert!(matches!(
+            text.parse::<CompactJws>(),
+            Err(CompactJwsError::Json {
+                segment: "payload",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn decode_header_ignores_an_undecodable_signature() {
+        let header = decode_header("e30.e30.~~").unwrap();
+        assert!(header.is_empty());
     }
 }

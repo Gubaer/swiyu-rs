@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Map, Value};
 
+use crate::jws::{self, CompactJws, CompactJwsError};
 use crate::statuslist::{StatusListError, StatusListPointer};
 
 /// JWT header `typ` of an identity trust statement.
@@ -29,20 +29,8 @@ const LOCALIZED_ENTITY_NAME_PREFIX: &str = "entity_name#";
 
 #[derive(Debug)]
 pub enum IdentityTrustStatementError {
-    /// The JWT does not have three dot-separated segments.
-    JwtShape {
-        got: usize,
-    },
-    /// A JWT segment is not base64url.
-    Base64 {
-        segment: &'static str,
-        reason: String,
-    },
-    /// A JWT segment is not a JSON object.
-    Json {
-        segment: &'static str,
-        reason: String,
-    },
+    /// The text is not a well-formed compact JWS.
+    Jws(CompactJwsError),
     /// The header `typ` is not an identity trust statement's.
     UnexpectedTyp(String),
     /// The header `profile_version` is not a Swiss Profile Trust 1.x.
@@ -61,9 +49,7 @@ pub enum IdentityTrustStatementError {
 impl fmt::Display for IdentityTrustStatementError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::JwtShape { got } => write!(f, "expected 3 dot-separated parts, got {got}"),
-            Self::Base64 { segment, reason } => write!(f, "{segment} not base64url: {reason}"),
-            Self::Json { segment, reason } => write!(f, "{segment} not a JSON object: {reason}"),
+            Self::Jws(error) => write!(f, "{error}"),
             Self::UnexpectedTyp(typ) if typ == "vc+sd-jwt" => write!(
                 f,
                 "typ 'vc+sd-jwt' is a Trust Protocol 1.0 statement, which is no longer supported"
@@ -90,9 +76,16 @@ impl fmt::Display for IdentityTrustStatementError {
 impl std::error::Error for IdentityTrustStatementError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Jws(error) => Some(error),
             Self::StatusListPointer(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+impl From<CompactJwsError> for IdentityTrustStatementError {
+    fn from(error: CompactJwsError) -> Self {
+        Self::Jws(error)
     }
 }
 
@@ -164,20 +157,16 @@ impl FromStr for IdentityTrustStatement {
     type Err = IdentityTrustStatementError;
 
     fn from_str(jwt: &str) -> Result<Self, Self::Err> {
-        let segments: Vec<&str> = jwt.trim().split('.').collect();
-        let [header_b64, payload_b64, signature_b64] = segments[..] else {
-            return Err(IdentityTrustStatementError::JwtShape {
-                got: segments.len(),
-            });
-        };
-
         // The header is checked first, so a Trust Protocol 1.0 statement
         // fails on its typ rather than on its SD-JWT disclosures.
-        let header = decode_json_object("header", header_b64)?;
-        let header_fields = check_header(&header)?;
+        let header_fields = check_header(&jws::decode_header(jwt)?)?;
 
-        let payload = decode_json_object("payload", payload_b64)?;
-        let signature = decode_base64("signature", signature_b64)?;
+        let CompactJws {
+            payload,
+            signing_input,
+            signature,
+            ..
+        } = CompactJws::from_str(jwt)?;
 
         let status_pointer = payload
             .get("status")
@@ -200,7 +189,7 @@ impl FromStr for IdentityTrustStatement {
             is_state_actor: required_bool(&payload, "is_state_actor")?,
             registry_ids: registry_ids(&payload)?,
             status: StatusListPointer::try_from(status_pointer)?,
-            signing_input: format!("{header_b64}.{payload_b64}"),
+            signing_input,
             signature,
         })
     }
@@ -233,29 +222,6 @@ fn check_header(header: &Map<String, Value>) -> Result<HeaderFields, IdentityTru
     Ok(HeaderFields {
         kid,
         profile_version,
-    })
-}
-
-fn decode_base64(
-    segment: &'static str,
-    encoded: &str,
-) -> Result<Vec<u8>, IdentityTrustStatementError> {
-    URL_SAFE_NO_PAD
-        .decode(encoded)
-        .map_err(|error| IdentityTrustStatementError::Base64 {
-            segment,
-            reason: error.to_string(),
-        })
-}
-
-fn decode_json_object(
-    segment: &'static str,
-    encoded: &str,
-) -> Result<Map<String, Value>, IdentityTrustStatementError> {
-    let bytes = decode_base64(segment, encoded)?;
-    serde_json::from_slice(&bytes).map_err(|error| IdentityTrustStatementError::Json {
-        segment,
-        reason: error.to_string(),
     })
 }
 
@@ -359,6 +325,7 @@ fn registry_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
 
     const ISSUER: &str = "did:webvh:QmIssuer:trust.example.com";
@@ -579,14 +546,16 @@ mod tests {
     fn malformed_jwt_is_rejected() {
         assert!(matches!(
             "only.two".parse::<IdentityTrustStatement>(),
-            Err(IdentityTrustStatementError::JwtShape { got: 2 })
+            Err(IdentityTrustStatementError::Jws(CompactJwsError::Shape {
+                got: 2
+            }))
         ));
         assert!(matches!(
             "!!.e30.e30".parse::<IdentityTrustStatement>(),
-            Err(IdentityTrustStatementError::Base64 {
+            Err(IdentityTrustStatementError::Jws(CompactJwsError::Base64 {
                 segment: "header",
                 ..
-            })
+            }))
         ));
     }
 

@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use serde_json::Value;
 use tracing::debug;
@@ -9,7 +8,7 @@ use tracing::debug;
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKey, PublicKeyMultibase};
 use swiyu_core::didlog::DIDLog;
-use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
+use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 
 use crate::cmd::didlog::{LogError, load_log};
 use crate::cmd::iso8601;
@@ -119,19 +118,13 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         (None, None) => return Err(VerifyPopError::NoJwt),
     };
 
-    let parts: Vec<&str> = jwt_text.split('.').collect();
-    if parts.len() != 3 {
-        return Err(VerifyPopError::JwtMalformed(format!(
-            "expected 3 dot-separated parts, got {}",
-            parts.len()
-        )));
-    }
-
-    let header: Value = decode_part_json(parts[0], "header")?;
-    let payload: Value = decode_part_json(parts[1], "payload")?;
-    let signature_bytes = URL_SAFE_NO_PAD
-        .decode(parts[2])
-        .map_err(|e| VerifyPopError::JwtMalformed(format!("signature is not base64url: {e}")))?;
+    let CompactJws {
+        header,
+        payload,
+        signing_input,
+        signature: signature_bytes,
+    } = CompactJws::from_str(&jwt_text)
+        .map_err(|error| VerifyPopError::JwtMalformed(error.to_string()))?;
 
     let alg = header
         .get("alg")
@@ -157,7 +150,6 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         });
     }
 
-    let signing_input = format!("{}.{}", parts[0], parts[1]);
     context
         .key
         .verify(signing_input.as_bytes(), &signature_bytes)?;
@@ -235,20 +227,6 @@ struct Summary<'a> {
     nonce: &'a str,
     expired: bool,
     now: u64,
-}
-
-fn decode_part_json(part: &str, label: &str) -> Result<Value, VerifyPopError> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(part)
-        .map_err(|e| VerifyPopError::JwtMalformed(format!("{label} is not base64url: {e}")))?;
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| VerifyPopError::JwtMalformed(format!("{label} is not JSON: {e}")))?;
-    if !value.is_object() {
-        return Err(VerifyPopError::JwtMalformed(format!(
-            "{label} is not a JSON object"
-        )));
-    }
-    Ok(value)
 }
 
 enum KidShape {
@@ -467,6 +445,7 @@ mod tests {
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
     use crate::keystore::KeyStoreEntry;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::Signer as _;
     use serde_json::json;
 

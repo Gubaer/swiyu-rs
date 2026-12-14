@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use serde_json::Value;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::{DIDDoc, PublicKey};
-use swiyu_core::jws::{JwsVerifyError, VerifyingKey};
+use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 
@@ -341,44 +340,15 @@ fn parse_and_verify_status_list(
     jwt: &str,
     ctx: &mut VerifyContext,
 ) -> Result<StatusList, VerifyError> {
-    let segs: Vec<&str> = jwt.split('.').collect();
-    if segs.len() != 3 {
-        return Err(VerifyError::StatusListMalformed {
-            url: url.to_string(),
-            reason: format!("expected 3 dot-separated parts, got {}", segs.len()),
-        });
-    }
-    let header_bytes =
-        URL_SAFE_NO_PAD
-            .decode(segs[0])
-            .map_err(|e| VerifyError::StatusListMalformed {
-                url: url.to_string(),
-                reason: format!("header not base64url: {e}"),
-            })?;
-    let header: Value =
-        serde_json::from_slice(&header_bytes).map_err(|e| VerifyError::StatusListMalformed {
-            url: url.to_string(),
-            reason: format!("header not JSON: {e}"),
-        })?;
-    let payload_bytes =
-        URL_SAFE_NO_PAD
-            .decode(segs[1])
-            .map_err(|e| VerifyError::StatusListMalformed {
-                url: url.to_string(),
-                reason: format!("payload not base64url: {e}"),
-            })?;
-    let payload: Value =
-        serde_json::from_slice(&payload_bytes).map_err(|e| VerifyError::StatusListMalformed {
-            url: url.to_string(),
-            reason: format!("payload not JSON: {e}"),
-        })?;
-    let signature =
-        URL_SAFE_NO_PAD
-            .decode(segs[2])
-            .map_err(|e| VerifyError::StatusListMalformed {
-                url: url.to_string(),
-                reason: format!("signature not base64url: {e}"),
-            })?;
+    let CompactJws {
+        header,
+        payload,
+        signing_input,
+        signature,
+    } = CompactJws::from_str(jwt).map_err(|error| VerifyError::StatusListMalformed {
+        url: url.to_string(),
+        reason: error.to_string(),
+    })?;
 
     // The status list must be signed by the statement's issuer. A status list
     // is only checked for a statement whose issuer is the expected one.
@@ -421,7 +391,6 @@ fn parse_and_verify_status_list(
         url: url.to_string(),
         reason: format!("issuer key resolution: {reason}"),
     })?;
-    let signing_input = format!("{}.{}", segs[0], segs[1]);
     vk.verify(signing_input.as_bytes(), &signature)
         .map_err(|_| VerifyError::StatusListSignatureInvalid)?;
 
