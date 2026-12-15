@@ -77,6 +77,18 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
         return Err(DeactivateError::NoTarget);
     }
 
+    // Check the registry settings before anything is signed or written, so a
+    // missing partner ID can't leave a local log the registry never saw.
+    let registry_credentials = if args.no_publish {
+        None
+    } else {
+        Some(crate::cmd::require_registry_credentials(
+            args.partner_id,
+            args.registry_url,
+            " (or use --no-publish)",
+        )?)
+    };
+
     // --- load existing log ---
     let loaded = load_log(store, args.did.clone(), args.input.clone())?;
     if loaded.log.entries().is_empty() {
@@ -95,6 +107,14 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     // --- resolve DID + previous key store entry ---
     let did_str = loaded.log.did().ok_or(DeactivateError::DidNotInLog)?;
     let did = DID::from_str(&did_str).map_err(|e| DeactivateError::Did(did_str.clone(), e))?;
+    let publish_target = match registry_credentials {
+        Some((partner_id, registry_url)) => {
+            let identifier = extract_registry_identifier(&did)
+                .ok_or_else(|| DeactivateError::IdentifierExtraction(did_str.clone()))?;
+            Some((partner_id, registry_url, identifier))
+        }
+        None => None,
+    };
     let entry = store
         .lookup(&did)?
         .ok_or_else(|| DeactivateError::KeyStoreMiss(did_str.clone()))?;
@@ -129,19 +149,12 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
 
     // --- publish (unless --no-publish) ---
     let mut published_url: Option<String> = None;
-    if !args.no_publish {
-        let (partner_id, registry_url) = crate::cmd::require_registry_credentials(
-            args.partner_id,
-            args.registry_url,
-            " (or use --no-publish)",
-        )?;
-        let identifier = extract_registry_identifier(&did)
-            .ok_or_else(|| DeactivateError::IdentifierExtraction(did_str.clone()))?;
+    if let Some((partner_id, registry_url, identifier)) = &publish_target {
         debug!("publishing deactivation to registry");
         if let Err(source) = crate::swiyu::publish_entry(
-            &registry_url,
-            &partner_id,
-            &identifier,
+            registry_url,
+            partner_id,
+            identifier,
             updated_log.trim_end(),
         ) {
             return Err(match &written_to {
@@ -250,5 +263,26 @@ mod tests {
             cmd_deactivate(&store, deactivate_args(&log_path)),
             Err(DeactivateError::AlreadyDeactivated)
         ));
+    }
+
+    #[test]
+    fn missing_partner_id_leaves_the_log_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let before = std::fs::read_to_string(&log_path).unwrap();
+
+        let mut args = deactivate_args(&log_path);
+        args.no_publish = false;
+        args.registry_url = Some("https://identifier-reg.example".into());
+
+        assert!(matches!(
+            cmd_deactivate(&store, args),
+            Err(DeactivateError::RegistryArgs(
+                crate::cmd::RegistryArgsError::PartnerIdMissing(_)
+            ))
+        ));
+        assert_eq!(std::fs::read_to_string(&log_path).unwrap(), before);
     }
 }
