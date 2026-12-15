@@ -4,14 +4,12 @@ use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
 
 /// Result of a successful identifier-entry allocation.
-///
-/// `url` is the registry-published URL where the DIDLog will be
-/// served. `identifier` is the UUID extracted from that URL and is
-/// used as the path segment for subsequent `publish_log_entry` and
-/// `fetch_log` calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Allocation {
+    /// The registry-published URL where the DIDLog will be served.
     pub url: String,
+    /// The UUID extracted from `url`, used as the path segment for
+    /// subsequent `publish_log_entry` and `fetch_log` calls.
     pub identifier: String,
 }
 
