@@ -94,8 +94,8 @@ pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
     }
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
-    let body = render_show(&loaded, format);
-    write_body(&body, args.out.as_deref(), args.force, format)
+    let body = loaded.render(format);
+    write_body(&body, args.out.as_deref(), args.force)
 }
 
 pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
@@ -109,8 +109,8 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let idx = resolve_selector(selector, &loaded.log)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
-    let body = render_entry(&loaded, idx, format);
-    write_body(&body, args.out.as_deref(), args.force, format)
+    let body = loaded.render_entry(idx, format);
+    write_body(&body, args.out.as_deref(), args.force)
 }
 
 // ---------------------------------------------------------------------------
@@ -360,45 +360,47 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
     Ok(())
 }
 
-fn render_show(loaded: &PersistedDIDLog, format: Format) -> String {
-    match format {
-        Format::Raw => {
-            let mut s = loaded.raw_lines.join("\n");
-            if !s.is_empty() {
-                s.push('\n');
-            }
-            s
-        }
-        Format::Pretty => {
-            let mut s = String::new();
-            for (i, entry) in loaded.log.entries().iter().enumerate() {
-                if i > 0 {
+impl PersistedDIDLog {
+    fn render(&self, format: Format) -> String {
+        match format {
+            Format::Raw => {
+                let mut s = self.raw_lines.join("\n");
+                if !s.is_empty() {
                     s.push('\n');
                 }
-                s.push_str(&format_pretty_header(i, entry));
+                s
+            }
+            Format::Pretty => {
+                let mut s = String::new();
+                for (i, entry) in self.log.entries().iter().enumerate() {
+                    if i > 0 {
+                        s.push('\n');
+                    }
+                    s.push_str(&format_pretty_header(i, entry));
+                    s.push('\n');
+                    s.push_str(&pretty_json(entry));
+                    s.push('\n');
+                }
+                s
+            }
+        }
+    }
+
+    fn render_entry(&self, index: usize, format: Format) -> String {
+        match format {
+            Format::Raw => {
+                let mut s = self.raw_lines[index].clone();
+                s.push('\n');
+                s
+            }
+            Format::Pretty => {
+                let entry = &self.log.entries()[index];
+                let mut s = format_pretty_header(index, entry);
                 s.push('\n');
                 s.push_str(&pretty_json(entry));
                 s.push('\n');
+                s
             }
-            s
-        }
-    }
-}
-
-fn render_entry(loaded: &PersistedDIDLog, index: usize, format: Format) -> String {
-    match format {
-        Format::Raw => {
-            let mut s = loaded.raw_lines[index].clone();
-            s.push('\n');
-            s
-        }
-        Format::Pretty => {
-            let entry = &loaded.log.entries()[index];
-            let mut s = format_pretty_header(index, entry);
-            s.push('\n');
-            s.push_str(&pretty_json(entry));
-            s.push('\n');
-            s
         }
     }
 }
@@ -412,12 +414,7 @@ fn pretty_json(entry: &DIDLogEntry) -> String {
     serde_json::to_string_pretty(&value).expect("serializable JSON value")
 }
 
-fn write_body(
-    body: &str,
-    out: Option<&Path>,
-    force: bool,
-    _format: Format,
-) -> Result<(), LogError> {
+fn write_body(body: &str, out: Option<&Path>, force: bool) -> Result<(), LogError> {
     match out {
         Some(path) => {
             if path.exists() && !force {
