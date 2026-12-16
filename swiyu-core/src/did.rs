@@ -86,6 +86,16 @@ impl DID {
         self.path.as_deref()
     }
 
+    /// The last path segment. For a DID hosted on the SWIYU identifier
+    /// registry this is the identifier entry's UUID.
+    pub fn registry_identifier(&self) -> Option<&str> {
+        let path = self.path.as_deref()?;
+        match path.rsplit_once(':') {
+            Some((_, last)) => Some(last),
+            None => Some(path),
+        }
+    }
+
     /// HTTPS URL where the DID's `did.jsonl` log is served.
     pub fn log_url(&self) -> String {
         let host = self.domain.replace("%3A", ":");
@@ -264,6 +274,30 @@ mod tests {
     fn from_str() {
         let did: DID = "did:webvh:abc123:example.com".parse().unwrap();
         assert_eq!(did.domain(), "example.com");
+    }
+
+    #[test]
+    fn registry_identifier_is_the_last_path_segment() {
+        let did = DID::from_str(
+            "did:webvh:QmScid:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:2b8e9049-1505-49a7-bcc1-a2bc73a987b8",
+        )
+        .unwrap();
+        assert_eq!(
+            did.registry_identifier(),
+            Some("2b8e9049-1505-49a7-bcc1-a2bc73a987b8")
+        );
+    }
+
+    #[test]
+    fn registry_identifier_of_a_single_segment_path() {
+        let did = DID::from_str("did:webvh:QmScid:example.com:alice").unwrap();
+        assert_eq!(did.registry_identifier(), Some("alice"));
+    }
+
+    #[test]
+    fn registry_identifier_is_none_without_a_path() {
+        let did = DID::from_str("did:webvh:QmScid:example.com").unwrap();
+        assert_eq!(did.registry_identifier(), None);
     }
 
     #[test]

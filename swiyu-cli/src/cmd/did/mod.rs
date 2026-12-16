@@ -7,7 +7,6 @@ pub use deactivate::{DeactivateArgs, cmd_deactivate};
 pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use swiyu_core::did::DID;
 
 use crate::cmd::didlog::LoadedLog;
 
@@ -28,14 +27,6 @@ fn version_time(previous: Option<&str>) -> String {
         None => now,
     };
     candidate.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-// The trailing path segment of a DID, which is the SWIYU registry's `<uuid>`.
-fn extract_registry_identifier(did: &DID) -> Option<String> {
-    did.path()
-        .and_then(|path| path.rsplit(':').next())
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
 }
 
 fn build_updated_log(loaded: &LoadedLog, new_line: &str) -> String {

@@ -7,7 +7,7 @@ use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use super::{build_updated_log, extract_registry_identifier, version_time};
+use super::{build_updated_log, version_time};
 use crate::cmd::didlog::{LogError, load_log};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 
@@ -107,8 +107,10 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     let did = DID::from_str(&did_str).map_err(|e| DeactivateError::Did(did_str.clone(), e))?;
     let publish_target = match registry_credentials {
         Some((partner_id, registry_url)) => {
-            let identifier = extract_registry_identifier(&did)
-                .ok_or_else(|| DeactivateError::IdentifierExtraction(did_str.clone()))?;
+            let identifier = did
+                .registry_identifier()
+                .ok_or_else(|| DeactivateError::IdentifierExtraction(did_str.clone()))?
+                .to_string();
             Some((partner_id, registry_url, identifier))
         }
         None => None,

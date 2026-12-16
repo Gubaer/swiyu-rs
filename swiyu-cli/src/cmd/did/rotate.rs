@@ -10,7 +10,7 @@ use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use super::{build_updated_log, extract_registry_identifier, version_time};
+use super::{build_updated_log, version_time};
 use crate::cmd::didlog::{LogError, load_log};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
@@ -132,8 +132,10 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let did = DID::from_str(&did_str).map_err(|e| RotateError::Did(did_str.clone(), e))?;
     let publish_target = match registry_credentials {
         Some((partner_id, registry_url)) => {
-            let identifier = extract_registry_identifier(&did)
-                .ok_or_else(|| RotateError::IdentifierExtraction(did_str.clone()))?;
+            let identifier = did
+                .registry_identifier()
+                .ok_or_else(|| RotateError::IdentifierExtraction(did_str.clone()))?
+                .to_string();
             Some((partner_id, registry_url, identifier))
         }
         None => None,
