@@ -5,7 +5,7 @@ use chrono::Utc;
 use serde_json::Value;
 
 use swiyu_core::did::DID;
-use swiyu_core::diddoc::{DIDDoc, PublicKey};
+use swiyu_core::diddoc::DIDDoc;
 use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
@@ -220,7 +220,7 @@ fn verify_signature(
     let doc = load_issuer_doc(statement.issuer(), &mut ctx.issuer_docs)?;
     let key = match find_verifying_key(doc, &statement.kid) {
         Ok(key) => key,
-        Err(reason) => return Ok(Check::Fail(reason)),
+        Err(error) => return Ok(Check::Fail(error.to_string())),
     };
 
     match key.verify(statement.signing_input.as_bytes(), &statement.signature) {
@@ -296,21 +296,30 @@ fn load_issuer_doc<'a>(
     Ok(cache.get(iss_did).expect("just inserted"))
 }
 
-fn find_verifying_key(doc: &DIDDoc, kid: &str) -> Result<VerifyingKey, String> {
-    let vm = doc
-        .verification_method()
-        .iter()
-        .find(|vm| vm.id() == kid)
-        .ok_or_else(|| format!("no verification method with id '{kid}'"))?;
-    let jwk = match vm.public_key() {
-        PublicKey::Jwk(jwk) => jwk,
-        PublicKey::Multibase(_) => {
-            return Err("verification method publicKey is not a JWK".into());
-        }
-    };
-    let key = VerifyingKey::try_from(jwk.as_ref()).map_err(|e| e.to_string())?;
+#[derive(Debug, thiserror::Error)]
+enum IssuerKeyError {
+    #[error("no verification method with id '{0}'")]
+    MethodMissing(String),
+    #[error("cannot read the key of verification method '{kid}': {source}")]
+    Key {
+        kid: String,
+        #[source]
+        source: JwsVerifyError,
+    },
+    #[error("expected ES256 key, got {0}")]
+    NotEs256(&'static str),
+}
+
+fn find_verifying_key(doc: &DIDDoc, kid: &str) -> Result<VerifyingKey, IssuerKeyError> {
+    let method = doc
+        .verification_method_by_id(kid)
+        .ok_or_else(|| IssuerKeyError::MethodMissing(kid.to_string()))?;
+    let key = VerifyingKey::try_from(method).map_err(|source| IssuerKeyError::Key {
+        kid: kid.to_string(),
+        source,
+    })?;
     if key.alg() != "ES256" {
-        return Err(format!("expected ES256 key, got {}", key.alg()));
+        return Err(IssuerKeyError::NotEs256(key.alg()));
     }
     Ok(key)
 }
@@ -387,9 +396,9 @@ fn parse_and_verify_status_list(
 
     // Verify signature.
     let doc = load_issuer_doc(kid_did, &mut ctx.issuer_docs)?;
-    let vk = find_verifying_key(doc, kid).map_err(|reason| VerifyError::StatusListMalformed {
+    let vk = find_verifying_key(doc, kid).map_err(|error| VerifyError::StatusListMalformed {
         url: url.to_string(),
-        reason: format!("issuer key resolution: {reason}"),
+        reason: format!("issuer key resolution: {error}"),
     })?;
     vk.verify(signing_input.as_bytes(), &signature)
         .map_err(|_| VerifyError::StatusListSignatureInvalid)?;

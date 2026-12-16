@@ -4,16 +4,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::Signer as _;
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
-use p256::ecdsa::{
-    Signature as EcdsaSignature, SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey,
-};
+use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde_json::json;
 
 use swiyu_core::did::{DID, DIDError};
+use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod};
+use swiyu_core::jws::VerifyingKey;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
@@ -192,10 +191,11 @@ fn resolve_role(
         });
     }
     let document = loaded.log.did_doc()?.ok_or(CreatePopError::EmptyLog)?;
+    let key = VerifyingKey::EcdsaP256(*signing_key.verifying_key());
     let method = document
         .methods_for(relationship)
         .into_iter()
-        .find(|method| holds_p256_key(method, signing_key.verifying_key()));
+        .find(|method| VerifyingKey::try_from(*method).is_ok_and(|method_key| method_key == key));
     match method {
         Some(method) => Ok((method.id().to_string(), Signer::Ecdsa(signing_key))),
         None => Err(CreatePopError::KeyNotInDidDocument {
@@ -204,19 +204,6 @@ fn resolve_role(
             did: did.clone(),
             version,
         }),
-    }
-}
-
-fn holds_p256_key(method: &VerificationMethod, key: &EcdsaVerifyingKey) -> bool {
-    let PublicKey::Jwk(jwk) = method.public_key() else {
-        return false;
-    };
-    let PublicKeyJWK::EC(ec_key) = jwk.as_ref() else {
-        return false;
-    };
-    match EcdsaVerifyingKey::try_from(ec_key) {
-        Ok(method_key) => &method_key == key,
-        Err(_) => false,
     }
 }
 

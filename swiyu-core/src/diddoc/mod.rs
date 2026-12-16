@@ -319,6 +319,14 @@ impl DIDDoc {
         &self.capability_delegation
     }
 
+    /// The verification method declared in `verificationMethod` with the
+    /// given `id`.
+    pub fn verification_method_by_id(&self, id: &str) -> Option<&VerificationMethod> {
+        self.verification_method
+            .iter()
+            .find(|method| method.id() == id)
+    }
+
     /// The verification methods in `relationship`, with references resolved
     /// against `verificationMethod`. A reference to a method the document
     /// does not declare is skipped.
@@ -332,7 +340,7 @@ impl DIDDoc {
             match entry {
                 VerificationMethodOrRef::Embedded(method) => methods.push(method.as_ref()),
                 VerificationMethodOrRef::Reference(id) => {
-                    if let Some(method) = self.verification_method.iter().find(|m| m.id() == id) {
+                    if let Some(method) = self.verification_method_by_id(id) {
                         methods.push(method);
                     }
                 }
@@ -766,6 +774,20 @@ mod tests {
         assert!(
             doc.methods_for(VerificationRelationship::AssertionMethod)
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn verification_method_by_id_finds_declared_methods_only() {
+        let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
+        let method = doc
+            .verification_method_by_id("did:webvh:abc123:example.com#key-1")
+            .unwrap();
+        assert_eq!(method.id(), "did:webvh:abc123:example.com#key-1");
+        // key-2 is embedded in `authentication`, not declared in `verificationMethod`.
+        assert!(
+            doc.verification_method_by_id("did:webvh:abc123:example.com#key-2")
+                .is_none()
         );
     }
 

@@ -1,4 +1,3 @@
-use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -9,8 +8,7 @@ use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::{DIDDocError, PublicKey, PublicKeyMultibase};
-use swiyu_core::didlog::DIDLog;
+use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
 use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -39,7 +37,7 @@ pub enum VerifyPopError {
     #[error("kid '{0}' is malformed")]
     KidMalformed(String),
     #[error("cannot decode did:key multikey: {0}")]
-    Multikey(String),
+    Multikey(#[source] DIDDocError),
     #[error("unsupported alg '{0}'; expected EdDSA or ES256")]
     UnsupportedAlg(String),
     #[error("alg '{alg}' does not match key type {key_type}")]
@@ -68,8 +66,6 @@ pub enum VerifyPopError {
     DidMismatch { kid_did: String, source_did: DID },
     #[error("no entry found for '{0}'")]
     NotFound(String),
-    #[error("verification-method publicKey is not a JWK; only publicKeyJwk is supported")]
-    UnsupportedKeyMaterial,
     #[error("DID log is empty")]
     EmptyLog,
     #[error("cannot read JWT from '{}': {source}", path.display())]
@@ -97,6 +93,7 @@ impl From<JwsVerifyError> for VerifyPopError {
                 key_type: jwk_alg.to_string(),
             },
             JwsVerifyError::MalformedJwk(msg) => VerifyPopError::JwtMalformed(msg),
+            JwsVerifyError::MalformedMultikey(source) => VerifyPopError::Multikey(source),
             JwsVerifyError::InvalidSignatureLength { .. } | JwsVerifyError::SignatureMismatch => {
                 VerifyPopError::SignatureInvalid
             }
@@ -273,7 +270,9 @@ fn resolve_context(
     let log_flag = args.did.is_some() || args.input.is_some();
     match shape {
         KidShape::DidKey { multikey } if log_flag => {
-            let key = decode_multikey(multikey)?;
+            let key = VerifyingKey::try_from(
+                &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
+            )?;
             let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
                 store,
                 args.did.clone(),
@@ -292,7 +291,9 @@ fn resolve_context(
             })
         }
         KidShape::DidKey { multikey } => {
-            let key = decode_multikey(multikey)?;
+            let key = VerifyingKey::try_from(
+                &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
+            )?;
             Ok(Context {
                 key,
                 iss_constraint: None,
@@ -311,7 +312,11 @@ fn resolve_context(
                     source_did: log_did,
                 });
             }
-            let key = find_vm_key_in_log(&loaded.log, kid)?;
+            let document = loaded.log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
+            let method = document
+                .verification_method_by_id(kid)
+                .ok_or_else(|| VerifyPopError::VerificationMethodMissing(kid.to_string()))?;
+            let key = VerifyingKey::try_from(method)?;
             Ok(Context {
                 key,
                 iss_constraint: Some(kid_did.clone()),
@@ -324,46 +329,6 @@ fn resolve_context(
                 iss_constraint: Some(kid_did.clone()),
             })
         }
-    }
-}
-
-fn decode_multikey(s: &str) -> Result<VerifyingKey, VerifyPopError> {
-    let mb =
-        PublicKeyMultibase::from_str(s).map_err(|e| VerifyPopError::Multikey(e.to_string()))?;
-    let bytes = mb.raw_key();
-    if bytes.len() < 2 {
-        return Err(VerifyPopError::Multikey("payload too short".into()));
-    }
-    match (bytes[0], bytes[1]) {
-        (0xed, 0x01) => {
-            if bytes.len() != 34 {
-                return Err(VerifyPopError::Multikey(format!(
-                    "Ed25519 multikey must be 34 bytes, got {}",
-                    bytes.len()
-                )));
-            }
-            let key_bytes: [u8; 32] = bytes[2..].try_into().expect("checked length above");
-            let vk = Ed25519VerifyingKey::from_bytes(&key_bytes)
-                .map_err(|e| VerifyPopError::Multikey(format!("invalid Ed25519 key: {e}")))?;
-            Ok(VerifyingKey::Ed25519(vk))
-        }
-        _ => Err(VerifyPopError::UnsupportedAlg(format!(
-            "did:key multicodec {:#04x}{:02x}",
-            bytes[0], bytes[1]
-        ))),
-    }
-}
-
-fn find_vm_key_in_log(log: &DIDLog, kid: &str) -> Result<VerifyingKey, VerifyPopError> {
-    let doc = log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
-    let vm = doc
-        .verification_method()
-        .iter()
-        .find(|vm| vm.id() == kid)
-        .ok_or_else(|| VerifyPopError::VerificationMethodMissing(kid.to_string()))?;
-    match vm.public_key() {
-        PublicKey::Jwk(jwk) => Ok(VerifyingKey::try_from(jwk.as_ref())?),
-        PublicKey::Multibase(_) => Err(VerifyPopError::UnsupportedKeyMaterial),
     }
 }
 

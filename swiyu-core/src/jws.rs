@@ -41,7 +41,7 @@ use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey as Ed25519Verify
 use p256::ecdsa::{Signature as EcdsaSignature, VerifyingKey as EcdsaVerifyingKey};
 use serde_json::{Map, Value};
 
-use crate::diddoc::PublicKeyJWK;
+use crate::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, PublicKeyMultibase, VerificationMethod};
 
 #[derive(Debug)]
 pub enum JwsVerifyError {
@@ -54,6 +54,8 @@ pub enum JwsVerifyError {
     /// `jwk` field is missing, has the wrong shape, or the encoded
     /// key material is invalid.
     MalformedJwk(String),
+    /// A multibase-encoded key is not a valid Ed25519 multikey.
+    MalformedMultikey(DIDDocError),
     /// Signature is the wrong number of bytes for the algorithm.
     /// EdDSA and ES256 (in JWS form, raw `R || S`) are both 64
     /// bytes.
@@ -74,6 +76,7 @@ impl fmt::Display for JwsVerifyError {
                 "alg {alg:?} does not match the jwk type (jwk implies alg={jwk_alg:?})"
             ),
             Self::MalformedJwk(msg) => write!(f, "malformed jwk: {msg}"),
+            Self::MalformedMultikey(source) => write!(f, "malformed multikey: {source}"),
             Self::InvalidSignatureLength { expected, actual } => write!(
                 f,
                 "invalid signature length: expected {expected} bytes, got {actual}"
@@ -83,12 +86,19 @@ impl fmt::Display for JwsVerifyError {
     }
 }
 
-impl Error for JwsVerifyError {}
+impl Error for JwsVerifyError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::MalformedMultikey(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// A verifying key parsed from a `jwk`. Two variants because that's
 /// the closed set this codebase uses for JWS verification; extend
 /// here when a new algorithm lands.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum VerifyingKey {
     Ed25519(Ed25519VerifyingKey),
     EcdsaP256(EcdsaVerifyingKey),
@@ -171,6 +181,30 @@ impl TryFrom<&PublicKeyJWK> for VerifyingKey {
                 kty = other.kty(),
                 crv = other.crv(),
             ))),
+        }
+    }
+}
+
+/// Parses an Ed25519 multikey (the only multikey type this codebase uses).
+impl TryFrom<&PublicKeyMultibase> for VerifyingKey {
+    type Error = JwsVerifyError;
+
+    fn try_from(multibase: &PublicKeyMultibase) -> Result<Self, Self::Error> {
+        let key =
+            Ed25519VerifyingKey::try_from(multibase).map_err(JwsVerifyError::MalformedMultikey)?;
+        Ok(VerifyingKey::Ed25519(key))
+    }
+}
+
+/// The public key of a verification method, given as `publicKeyJwk` or
+/// `publicKeyMultibase`.
+impl TryFrom<&VerificationMethod> for VerifyingKey {
+    type Error = JwsVerifyError;
+
+    fn try_from(method: &VerificationMethod) -> Result<Self, Self::Error> {
+        match method.public_key() {
+            PublicKey::Jwk(jwk) => VerifyingKey::try_from(jwk.as_ref()),
+            PublicKey::Multibase(multibase) => VerifyingKey::try_from(multibase),
         }
     }
 }
@@ -547,5 +581,34 @@ mod tests {
     fn decode_header_ignores_an_undecodable_signature() {
         let header = decode_header("e30.e30.~~").unwrap();
         assert!(header.is_empty());
+    }
+
+    fn ed25519_method(public_key: PublicKey) -> VerificationMethod {
+        VerificationMethod::new(
+            "did:webvh:abc:example.com#key-1".into(),
+            "Multikey".into(),
+            "did:webvh:abc:example.com".into(),
+            public_key,
+        )
+    }
+
+    #[test]
+    fn verification_method_with_a_multikey_gives_an_ed25519_key() {
+        let signing = Ed25519SigningKey::from_bytes(&ED25519_SEED);
+        let multibase = PublicKeyMultibase::from_ed25519_bytes(signing.verifying_key().as_bytes());
+        let method = ed25519_method(PublicKey::Multibase(multibase));
+        assert_eq!(
+            VerifyingKey::try_from(&method).unwrap(),
+            VerifyingKey::Ed25519(signing.verifying_key())
+        );
+    }
+
+    #[test]
+    fn multikey_that_is_not_ed25519_is_rejected() {
+        let multibase = PublicKeyMultibase::new(vec![0x12, 0x00, 1, 2, 3]);
+        assert!(matches!(
+            VerifyingKey::try_from(&multibase),
+            Err(JwsVerifyError::MalformedMultikey(_))
+        ));
     }
 }
