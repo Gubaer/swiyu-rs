@@ -10,7 +10,7 @@ use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 
-use crate::cmd::didlog::fetch_verified_log;
+use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
 use crate::cmd::http::{FetchOutcome, fetch_text};
 use crate::cmd::{iso8601, resolve_did};
 use crate::keystore::KeyStore;
@@ -279,10 +279,12 @@ fn load_issuer_doc<'a>(
         })?;
         // The issuer's DID document supplies the key the trust statement is
         // checked against, so its log must pass hash-chain and proof checks.
-        let log = fetch_verified_log(&did).map_err(|e| VerifyError::IssuerResolution {
-            iss: iss_did.to_string(),
-            reason: e.to_string(),
-        })?;
+        let log = PersistedDIDLog::load(DIDLogSource::Did(did))
+            .map_err(|e| VerifyError::IssuerResolution {
+                iss: iss_did.to_string(),
+                reason: e.to_string(),
+            })?
+            .log;
         let last = log
             .entries()
             .last()

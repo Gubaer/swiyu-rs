@@ -156,7 +156,11 @@ impl PersistedDIDLog {
     /// Loads a DID log from `source` and verifies its entry chain.
     pub(crate) fn load(source: DIDLogSource) -> Result<Self, LogError> {
         let (text, source_path, target_did) = match source {
-            DIDLogSource::Did(did) => (fetch_log_text(&did)?, None, Some(did)),
+            DIDLogSource::Did(did) => {
+                let url = did.log_url();
+                debug!("resolved DID to log URL: {}", url);
+                (fetch_log(&url)?, None, Some(did))
+            }
             DIDLogSource::File(path) => {
                 debug!("reading DID log from {}", path.display());
                 let text = fs::read_to_string(&path).map_err(|source| LogError::ReadInput {
@@ -176,17 +180,6 @@ impl PersistedDIDLog {
     }
 }
 
-pub(crate) fn fetch_verified_log(did: &DID) -> Result<DIDLog, LogError> {
-    let text = fetch_log_text(did)?;
-    parse_and_verify(&text, Some(did))
-}
-
-fn fetch_log_text(did: &DID) -> Result<String, LogError> {
-    let url = did.log_url();
-    debug!("resolved DID to log URL: {}", url);
-    fetch_log(&url)
-}
-
 fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogError> {
     let log = DIDLog::from_str(text)?;
     debug!("loaded {} log entries", log.entries().len());
@@ -203,7 +196,7 @@ fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogE
 // state — this catches accidental tampering but does not provide cryptographic
 // provenance against an adversary who can rewrite the local file.
 fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
-    let did_for_verify = match target_did {
+    let expected_did = match target_did {
         Some(d) => d.clone(),
         None => match log.did().and_then(|s| DID::from_str(&s).ok()) {
             Some(d) => d,
@@ -214,7 +207,7 @@ fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogEr
         },
     };
 
-    log.verify(&did_for_verify)?;
+    log.verify(&expected_did)?;
     debug!("DID log signature chain verified");
     Ok(())
 }
