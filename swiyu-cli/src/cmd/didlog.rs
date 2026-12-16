@@ -81,7 +81,7 @@ pub struct EntryArgs {
 }
 
 pub fn cmd_list(store: &KeyStore, args: ListArgs) -> Result<(), LogError> {
-    let loaded = PersistedDIDLog::load(store, args.did, args.input)?;
+    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     print_list(store, &loaded.log)
 }
 
@@ -92,7 +92,7 @@ pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
     if args.force && args.out.is_none() {
         return Err(LogError::ForceWithoutOut);
     }
-    let loaded = PersistedDIDLog::load(store, args.did, args.input)?;
+    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     write_show(&loaded, format, args.out.as_deref(), args.force)
 }
@@ -105,7 +105,7 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
         return Err(LogError::ForceWithoutOut);
     }
     let selector = parse_selector(args.at.as_deref().unwrap_or("latest"))?;
-    let loaded = PersistedDIDLog::load(store, args.did, args.input)?;
+    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let idx = resolve_selector(selector, &loaded.log)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     write_entry(&loaded, idx, format, args.out.as_deref(), args.force)
@@ -125,22 +125,39 @@ pub(crate) struct PersistedDIDLog {
     pub(crate) source_path: Option<PathBuf>,
 }
 
-impl PersistedDIDLog {
-    pub(crate) fn load(
+/// Where a DID log is loaded from.
+pub(crate) enum DIDLogSource {
+    /// Fetched over HTTPS; the log must verify as this DID.
+    Did(DID),
+    /// Read from a local file; the log is verified against the DID in its own
+    /// genesis entry.
+    File(PathBuf),
+}
+
+impl DIDLogSource {
+    /// Builds the source from the `--did` and `--input` arguments. `did` is a
+    /// DID or a 12-character key store hash. Without either, the source is
+    /// `did.jsonl` in the current directory. Giving both is an error.
+    pub(crate) fn from_args(
         store: &KeyStore,
         did: Option<String>,
         input: Option<PathBuf>,
     ) -> Result<Self, LogError> {
-        if did.is_some() && input.is_some() {
-            return Err(LogError::AmbiguousSource);
+        match (did, input) {
+            (Some(_), Some(_)) => Err(LogError::AmbiguousSource),
+            (Some(target), None) => Ok(Self::Did(crate::cmd::resolve_did(store, &target)?)),
+            (None, Some(path)) => Ok(Self::File(path)),
+            (None, None) => Ok(Self::File(PathBuf::from(DEFAULT_INPUT))),
         }
-        let (text, source_path, target_did) = match did {
-            Some(target) => {
-                let resolved = crate::cmd::resolve_did(store, &target)?;
-                (fetch_log_text(&resolved)?, None, Some(resolved))
-            }
-            None => {
-                let path = input.unwrap_or_else(|| PathBuf::from(DEFAULT_INPUT));
+    }
+}
+
+impl PersistedDIDLog {
+    /// Loads a DID log from `source` and verifies its entry chain.
+    pub(crate) fn load(source: DIDLogSource) -> Result<Self, LogError> {
+        let (text, source_path, target_did) = match source {
+            DIDLogSource::Did(did) => (fetch_log_text(&did)?, None, Some(did)),
+            DIDLogSource::File(path) => {
                 debug!("reading DID log from {}", path.display());
                 let text = fs::read_to_string(&path).map_err(|source| LogError::ReadInput {
                     path: path.clone(),

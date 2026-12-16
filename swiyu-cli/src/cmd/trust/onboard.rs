@@ -78,7 +78,6 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
     let mut proofs_of_possession = Vec::new();
     for (challenge, entry) in &pending {
         let jwt = create_pop_jwt(
-            store,
             entry,
             KeyRole::Assertion,
             None,

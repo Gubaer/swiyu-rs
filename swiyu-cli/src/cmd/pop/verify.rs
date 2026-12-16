@@ -10,7 +10,7 @@ use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKey, PublicKeyMultibase};
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 
-use crate::cmd::didlog::{LogError, PersistedDIDLog};
+use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::iso8601;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 
@@ -271,7 +271,11 @@ fn resolve_context(
     match shape {
         KidShape::DidKey { multikey } if log_flag => {
             let key = decode_multikey(multikey)?;
-            let loaded = PersistedDIDLog::load(store, args.did.clone(), args.input.clone())?;
+            let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
+                store,
+                args.did.clone(),
+                args.input.clone(),
+            )?)?;
             let log_did = loaded.log.did().ok_or(VerifyPopError::EmptyLog)?;
             let update_keys = loaded.log.update_keys();
             if !update_keys.iter().any(|k| k == multikey) {
@@ -292,7 +296,11 @@ fn resolve_context(
             })
         }
         KidShape::Fragment { kid_did } if log_flag => {
-            let loaded = PersistedDIDLog::load(store, args.did.clone(), args.input.clone())?;
+            let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
+                store,
+                args.did.clone(),
+                args.input.clone(),
+            )?)?;
             let log_did = loaded.log.did().ok_or(VerifyPopError::EmptyLog)?;
             if &log_did != kid_did {
                 return Err(VerifyPopError::DidMismatch {

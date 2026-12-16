@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -8,13 +9,14 @@ use rand::RngCore;
 use rand::rngs::OsRng;
 use serde_json::json;
 
+use swiyu_core::did::DID;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{
     DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
 };
 use swiyu_core::didlog::DIDLog;
 
-use crate::cmd::didlog::{LogError, PersistedDIDLog};
+use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::{ResolveError, resolve_entry};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 
@@ -91,7 +93,6 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
     };
 
     let jwt = create_pop_jwt(
-        store,
         &entry,
         args.role,
         args.version,
@@ -109,7 +110,6 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
 /// keys the `kid` comes from the DID document (`input`, or the published log
 /// fetched over HTTPS).
 pub(crate) fn create_pop_jwt(
-    store: &KeyStore,
     entry: &KeyStoreEntry,
     role: KeyRole,
     version: Option<u32>,
@@ -118,7 +118,7 @@ pub(crate) fn create_pop_jwt(
     ttl: u64,
 ) -> Result<String, CreatePopError> {
     let did = entry.did().to_string();
-    let (kid, signer) = resolve_role(store, entry, role, version, input)?;
+    let (kid, signer) = resolve_role(entry, role, version, input)?;
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -172,7 +172,6 @@ impl Signer {
 /// `#assert-key-02`, …), so their `kid` is looked up in the latest DID
 /// document.
 fn resolve_role(
-    store: &KeyStore,
     entry: &KeyStoreEntry,
     role: KeyRole,
     version: Option<u32>,
@@ -193,8 +192,11 @@ fn resolve_role(
 
     let did = entry.did().to_string();
     let loaded = match input {
-        Some(path) => PersistedDIDLog::load(store, None, Some(path.to_path_buf()))?,
-        None => PersistedDIDLog::load(store, Some(did.clone()), None)?,
+        Some(path) => PersistedDIDLog::load(DIDLogSource::File(path.to_path_buf()))?,
+        None => {
+            let parsed = DID::from_str(&did).map_err(ResolveError::from)?;
+            PersistedDIDLog::load(DIDLogSource::Did(parsed))?
+        }
     };
     let log_did = loaded.log.did().ok_or(CreatePopError::EmptyLog)?;
     if log_did != did {

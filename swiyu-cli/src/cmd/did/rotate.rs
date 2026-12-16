@@ -11,7 +11,7 @@ use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
 use super::{build_updated_log, version_time};
-use crate::cmd::didlog::{LogError, PersistedDIDLog};
+use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
@@ -119,7 +119,11 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     };
 
     // --- load existing log ---
-    let loaded = PersistedDIDLog::load(store, args.did.clone(), args.input.clone())?;
+    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
+        store,
+        args.did.clone(),
+        args.input.clone(),
+    )?)?;
     if loaded.log.entries().is_empty() {
         return Err(RotateError::EmptyLog);
     }

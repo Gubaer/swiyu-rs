@@ -8,7 +8,7 @@ use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
 use super::{build_updated_log, version_time};
-use crate::cmd::didlog::{LogError, PersistedDIDLog};
+use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 
 pub struct DeactivateArgs {
@@ -88,7 +88,11 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     };
 
     // --- load existing log ---
-    let loaded = PersistedDIDLog::load(store, args.did.clone(), args.input.clone())?;
+    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
+        store,
+        args.did.clone(),
+        args.input.clone(),
+    )?)?;
     if loaded.log.entries().is_empty() {
         return Err(DeactivateError::EmptyLog);
     }
