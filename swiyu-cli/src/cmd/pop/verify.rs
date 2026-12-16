@@ -382,6 +382,8 @@ fn print_summary(s: &Summary<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
+
     use super::*;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
@@ -453,7 +455,7 @@ mod tests {
                 input: log_path.map(Path::to_path_buf),
                 role,
                 nonce: Some(nonce.into()),
-                ttl,
+                ttl: NonZeroU64::new(ttl).unwrap(),
                 version: None,
                 out: Some(path.clone()),
                 force: false,

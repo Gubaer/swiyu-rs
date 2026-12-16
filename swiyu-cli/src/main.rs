@@ -4,6 +4,7 @@ mod swiyu;
 mod unix_time;
 
 use std::error::Error;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process;
 
@@ -144,9 +145,9 @@ enum PopCommand {
         /// Nonce embedded in the JWT. If omitted, a 128-bit random nonce is generated and printed to stderr.
         #[arg(long)]
         nonce: Option<String>,
-        /// Validity in seconds from now. Must be positive. The default of 24 hours matches the PoPs the DID Toolbox creates for the SWIYU Trust Registry.
-        #[arg(long, default_value_t = 86400)]
-        ttl: u64,
+        /// Validity in seconds from now, at least 1. The default of 24 hours matches the PoPs the DID Toolbox creates for the SWIYU Trust Registry.
+        #[arg(long, default_value = "86400")]
+        ttl: NonZeroU64,
         /// Snapshot version (defaults to latest).
         #[arg(long)]
         version: Option<u32>,
@@ -305,8 +306,8 @@ enum TrustCommand {
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
         trust_registry_api_url: Option<String>,
         /// Validity of each proof of possession in seconds. The Trust Registry expects 24 hours.
-        #[arg(long, default_value_t = 86400)]
-        ttl: u64,
+        #[arg(long, default_value = "86400")]
+        ttl: NonZeroU64,
         /// Fetch the challenges and create the proofs of possession, but do not submit them.
         #[arg(long)]
         dry_run: bool,

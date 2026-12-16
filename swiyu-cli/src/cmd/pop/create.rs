@@ -1,20 +1,13 @@
-use std::path::{Path, PathBuf};
+use std::num::NonZeroU64;
+use std::path::PathBuf;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::RngCore;
 use rand::rngs::OsRng;
-use serde_json::json;
-use swiyu_core::key_id::KeyId;
 
-use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::DIDDocError;
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::jws::{SigningKey, VerifyingKey};
-
-use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use super::{PopJwtError, create_pop_jwt};
 use crate::cmd::file::{self, OutputError};
-use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
-use crate::unix_time;
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 
 pub struct CreatePopArgs {
     pub did: DIDTarget,
@@ -23,7 +16,7 @@ pub struct CreatePopArgs {
     pub input: Option<PathBuf>,
     pub role: KeyRole,
     pub nonce: Option<String>,
-    pub ttl: u64,
+    pub ttl: NonZeroU64,
     pub version: Option<u32>,
     pub out: Option<PathBuf>,
     pub force: bool,
@@ -31,41 +24,17 @@ pub struct CreatePopArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreatePopError {
-    #[error("--ttl must be a positive integer")]
-    InvalidTtl,
     #[error("--force is only meaningful with --out")]
     ForceWithoutOut,
     #[error(transparent)]
     Output(#[from] OutputError),
-    #[error(
-        "the {role} key{} is not referenced from the {relationship} of the latest DID document of {did}; \
-         is the DID log current?",
-        version.map(|version| format!(" (key store version {version})")).unwrap_or_default()
-    )]
-    KeyNotInDidDocument {
-        role: KeyRole,
-        relationship: &'static str,
-        did: DID,
-        version: Option<u32>,
-    },
-    #[error("the DID log belongs to {log_did}, not to {did}")]
-    DidMismatch { did: Box<DID>, log_did: Box<DID> },
-    #[error("the DID log is empty")]
-    EmptyLog,
-    #[error("the DID log's DID is invalid: {0}")]
-    Did(#[from] DIDError),
     #[error(transparent)]
-    DidDoc(#[from] DIDDocError),
-    #[error(transparent)]
-    Log(#[from] LogError),
+    Jwt(#[from] PopJwtError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
 }
 
 pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), CreatePopError> {
-    if args.ttl == 0 {
-        return Err(CreatePopError::InvalidTtl);
-    }
     if args.force && args.out.is_none() {
         return Err(CreatePopError::ForceWithoutOut);
     }
@@ -93,80 +62,6 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
     Ok(())
 }
 
-/// Creates a compact PoP JWT for `entry`'s `role` key: header `{alg, kid}`,
-/// payload `{iss, iat, exp, nonce}` with `exp = iat + ttl`. For the P-256
-/// keys the `kid` comes from the DID document (`input`, or the published log
-/// fetched over HTTPS).
-pub(crate) fn create_pop_jwt(
-    entry: &KeyStoreEntry,
-    role: KeyRole,
-    version: Option<u32>,
-    input: Option<&Path>,
-    nonce: &str,
-    ttl: u64,
-) -> Result<String, CreatePopError> {
-    let (kid, signer) = resolve_role(entry, role, version, input)?;
-
-    let now = unix_time::now();
-    let payload = json!({
-        "iss": entry.did().to_string(),
-        "iat": now,
-        "exp": now + ttl,
-        "nonce": nonce,
-    });
-    Ok(signer.sign_compact(&kid, &payload))
-}
-
-/// The `kid` of the authorized key is its `did:key`. The P-256 keys are named
-/// by the DID document and change on rotation (`#assert-key-01`,
-/// `#assert-key-02`, …), so their `kid` is looked up in the latest DID
-/// document.
-fn resolve_role(
-    entry: &KeyStoreEntry,
-    role: KeyRole,
-    version: Option<u32>,
-    input: Option<&Path>,
-) -> Result<(String, SigningKey), CreatePopError> {
-    let Some(relationship) = role.relationship() else {
-        let signing_key = entry.load_eddsa(role, version)?;
-        let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
-        return Ok((
-            KeyId::DidKey(multikey).to_string(),
-            SigningKey::Ed25519(signing_key),
-        ));
-    };
-    let signing_key = entry.load_ecdsa(role, version)?;
-
-    let did = entry.did();
-    let loaded = match input {
-        Some(path) => PersistedDIDLog::load(DIDLogSource::File(path.to_path_buf()))?,
-        None => PersistedDIDLog::load(DIDLogSource::Did(did.clone()))?,
-    };
-    let log_did = loaded.log.did()?.ok_or(CreatePopError::EmptyLog)?;
-    if &log_did != did {
-        return Err(CreatePopError::DidMismatch {
-            did: Box::new(did.clone()),
-            log_did: Box::new(log_did),
-        });
-    }
-    let document = loaded.log.did_doc()?.ok_or(CreatePopError::EmptyLog)?;
-    let key = VerifyingKey::EcdsaP256(*signing_key.verifying_key());
-    let method = document
-        .methods_for(relationship)
-        .into_iter()
-        .find(|method| VerifyingKey::try_from(*method).is_ok_and(|method_key| method_key == key));
-    match method {
-        Some(method) => Ok((method.id().to_string(), SigningKey::EcdsaP256(signing_key))),
-        None => Err(CreatePopError::KeyNotInDidDocument {
-            role,
-            relationship: relationship.name(),
-            did: did.clone(),
-            version,
-        }),
-    }
-}
-
 fn generate_nonce() -> String {
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
@@ -175,10 +70,13 @@ fn generate_nonce() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::cmd::did::LogUpdateArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
+    use crate::keystore::KeyStoreEntry;
     use ed25519_dalek::Signature as Ed25519Signature;
     use ed25519_dalek::Verifier as _;
     use p256::ecdsa::Signature as EcdsaSignature;
@@ -227,7 +125,7 @@ mod tests {
                 input: Some(log_path.to_path_buf()),
                 role,
                 nonce: nonce.map(String::from),
-                ttl,
+                ttl: NonZeroU64::new(ttl).unwrap(),
                 version: None,
                 out: Some(path.clone()),
                 force: false,
@@ -327,26 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn ttl_zero_is_rejected() {
-        let (_dir, store, entry, log_path) = make_store();
-        let err = cmd_create_pop(
-            &store,
-            CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.clone()),
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: 0,
-                version: None,
-                out: None,
-                force: false,
-            },
-        )
-        .unwrap_err();
-        assert!(matches!(err, CreatePopError::InvalidTtl));
-    }
-
-    #[test]
     fn force_without_out_is_rejected() {
         let (_dir, store, entry, log_path) = make_store();
         let err = cmd_create_pop(
@@ -356,7 +234,7 @@ mod tests {
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: None,
                 out: None,
                 force: true,
@@ -377,7 +255,7 @@ mod tests {
                 input: None,
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: None,
                 out: None,
                 force: false,
@@ -416,7 +294,7 @@ mod tests {
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: None,
                 out: Some(path.clone()),
                 force: false,
@@ -444,7 +322,7 @@ mod tests {
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: None,
                 out: Some(path.clone()),
                 force: true,
@@ -515,7 +393,7 @@ mod tests {
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: Some(1),
                 out: None,
                 force: false,
@@ -524,10 +402,10 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             error,
-            CreatePopError::KeyNotInDidDocument {
+            CreatePopError::Jwt(PopJwtError::KeyNotInDidDocument {
                 relationship: "assertionMethod",
                 ..
-            }
+            })
         ));
     }
 
@@ -543,14 +421,17 @@ mod tests {
                 input: Some(other_log_path),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: None,
                 out: None,
                 force: false,
             },
         )
         .unwrap_err();
-        assert!(matches!(error, CreatePopError::DidMismatch { .. }));
+        assert!(matches!(
+            error,
+            CreatePopError::Jwt(PopJwtError::DidMismatch { .. })
+        ));
     }
 
     #[test]
@@ -565,7 +446,7 @@ mod tests {
                 input: Some(outdir.path().join("does-not-exist.jsonl")),
                 role: KeyRole::Authorized,
                 nonce: Some("x".into()),
-                ttl: 60,
+                ttl: NonZeroU64::new(60).unwrap(),
                 version: None,
                 out: Some(path),
                 force: false,

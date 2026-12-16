@@ -1,13 +1,15 @@
+use std::num::NonZeroU64;
+
 use swiyu_core::did::DID;
 use swiyu_registries::trust::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
 
-use crate::cmd::pop::create::{CreatePopError, create_pop_jwt};
+use crate::cmd::pop::{PopJwtError, create_pop_jwt};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
 
 pub struct OnboardArgs {
     pub trust_registry_api_url: Option<String>,
-    pub ttl: u64,
+    pub ttl: NonZeroU64,
     pub dry_run: bool,
 }
 
@@ -15,8 +17,6 @@ pub struct OnboardArgs {
 pub enum OnboardError {
     #[error("--trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required")]
     ApiUrlMissing,
-    #[error("--ttl must be a positive integer")]
-    InvalidTtl,
     #[error(
         "the trust onboarding submission lists no DIDs; select the DIDs in the SWIYU Service Portal first"
     )]
@@ -29,7 +29,7 @@ pub enum OnboardError {
     Pop {
         did: Box<DID>,
         #[source]
-        source: Box<CreatePopError>,
+        source: Box<PopJwtError>,
     },
     #[error("the trust registry did not accept the proof of possession for {0}")]
     Rejected(String),
@@ -45,9 +45,6 @@ pub enum OnboardError {
 /// them in one request. Submitting the application itself stays a step in
 /// the Service Portal.
 pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardError> {
-    if args.ttl == 0 {
-        return Err(OnboardError::InvalidTtl);
-    }
     let api_url = args
         .trust_registry_api_url
         .ok_or(OnboardError::ApiUrlMissing)?;
