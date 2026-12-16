@@ -186,18 +186,18 @@ impl DIDLog {
         let claimed_scid = did.scid().ok_or_else(|| DidWithoutScid {
             did: did.to_string(),
         })?;
-        let did_str = did.to_string();
+        let expected_did = did.to_string();
 
         let mut effective_update_keys: Vec<String> = Vec::new();
         let mut prev_version_id: Option<String> = None;
 
-        for (i, entry) in entries.iter().enumerate() {
-            let n = (i as u32) + 1;
+        for (entry_index, entry) in entries.iter().enumerate() {
+            let version_number = (entry_index as u32) + 1;
 
             // Determine which keys are authorized to sign THIS entry's proof.
             // Genesis: keys announced in entry 0. Subsequent: previous entry's
             // effective updateKeys (carried forward unless rotated).
-            let auth_keys: &[String] = if i == 0 {
+            let auth_keys: &[String] = if entry_index == 0 {
                 entry
                     .parameters()
                     .update_keys()
@@ -207,17 +207,17 @@ impl DIDLog {
             };
 
             verify_entry(
-                i,
-                n,
+                entry_index,
+                version_number,
                 entry,
                 claimed_scid,
-                &did_str,
+                &expected_did,
                 prev_version_id.as_deref(),
                 auth_keys,
             )?;
 
-            if let Some(uks) = entry.parameters().update_keys() {
-                effective_update_keys = uks.to_vec();
+            if let Some(update_keys) = entry.parameters().update_keys() {
+                effective_update_keys = update_keys.to_vec();
             }
             prev_version_id = Some(entry.version_id().to_string());
         }
@@ -227,8 +227,8 @@ impl DIDLog {
 }
 
 fn verify_entry(
-    i: usize,
-    n: u32,
+    entry_index: usize,
+    version_number: u32,
     entry: &DIDLogEntry,
     claimed_scid: &str,
     expected_did: &str,
@@ -242,26 +242,27 @@ fn verify_entry(
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| MalformedEntry {
-            entry: i,
+            entry: entry_index,
             message: "DID document id is missing or not a string".into(),
         })?;
     if actual_did != expected_did {
         return Err(DidIdentifierMismatch {
-            entry: i,
+            entry: entry_index,
             expected: expected_did.to_string(),
             actual: actual_did.to_string(),
         });
     }
 
-    let vid = entry.version_id();
-    let prefix = format!("{n}-");
-    let actual_hash = vid
-        .strip_prefix(&prefix)
-        .ok_or_else(|| VersionIdSequenceMismatch {
-            entry: i,
-            expected_seq: n,
-            actual: vid.to_string(),
-        })?;
+    let version_id = entry.version_id();
+    let prefix = format!("{version_number}-");
+    let actual_hash =
+        version_id
+            .strip_prefix(&prefix)
+            .ok_or_else(|| VersionIdSequenceMismatch {
+                entry: entry_index,
+                expected_seq: version_number,
+                actual: version_id.to_string(),
+            })?;
 
     let previous_version_id = prev_version_id.unwrap_or(claimed_scid);
     let proof_document = entry_without_proof(entry);
@@ -271,14 +272,14 @@ fn verify_entry(
     let derived_hash = derive_entry_hash(&hashing_entry_value);
     if derived_hash != actual_hash {
         return Err(EntryHashMismatch {
-            entry: i,
+            entry: entry_index,
             claimed: actual_hash.to_string(),
             derived: derived_hash,
         });
     }
 
     // Genesis only: re-derive SCID from the preliminary form.
-    if i == 0 {
+    if entry_index == 0 {
         let mut preliminary_entry = hashing_entry_value;
         replace_in_strings(&mut preliminary_entry, claimed_scid, SCID_PLACEHOLDER);
         let derived_scid = derive_scid(&preliminary_entry);
@@ -290,7 +291,7 @@ fn verify_entry(
         }
     }
 
-    verify_proof(i, entry, &proof_document, auth_keys)?;
+    verify_proof(entry_index, entry, &proof_document, auth_keys)?;
 
     Ok(())
 }
@@ -304,7 +305,7 @@ fn entry_without_proof(entry: &DIDLogEntry) -> Value {
 }
 
 fn verify_proof(
-    i: usize,
+    entry_index: usize,
     entry: &DIDLogEntry,
     document: &Value,
     auth_keys: &[String],
@@ -313,22 +314,24 @@ fn verify_proof(
 
     let proofs = entry.data_integrity_proofs();
     if proofs.is_empty() {
-        return Err(MissingProof(i));
+        return Err(MissingProof(entry_index));
     }
-    let proof = DataIntegrityProof::try_from(&proofs[0])
-        .map_err(|source| InvalidProof { entry: i, source })?;
+    let proof = DataIntegrityProof::try_from(&proofs[0]).map_err(|source| InvalidProof {
+        entry: entry_index,
+        source,
+    })?;
 
     let verification_method = &proof.config.verification_method;
     let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(verification_method) else {
         return Err(MalformedProof {
-            entry: i,
+            entry: entry_index,
             message: format!("verificationMethod '{verification_method}' is not did:key:<mk>#<mk>"),
         });
     };
 
     if !auth_keys.contains(&multikey) {
         return Err(ProofKeyNotAuthorized {
-            entry: i,
+            entry: entry_index,
             verification_method: verification_method.clone(),
             multikey,
         });
@@ -336,13 +339,17 @@ fn verify_proof(
 
     let verifying_key = PublicKeyMultibase::from_str(&multikey)
         .and_then(|multibase| VerifyingKey::try_from(&multibase))
-        .map_err(|source| InvalidProofKey { entry: i, source })?;
+        .map_err(|source| InvalidProofKey {
+            entry: entry_index,
+            source,
+        })?;
 
-    let signature_bytes = proof
-        .decode_signature()
-        .map_err(|source| InvalidProof { entry: i, source })?;
+    let signature_bytes = proof.decode_signature().map_err(|source| InvalidProof {
+        entry: entry_index,
+        source,
+    })?;
     let signature = Signature::from_slice(&signature_bytes).map_err(|_| MalformedProof {
-        entry: i,
+        entry: entry_index,
         message: format!(
             "proofValue must decode to 64 bytes, got {}",
             signature_bytes.len()
@@ -351,7 +358,7 @@ fn verify_proof(
 
     verifying_key
         .verify(&proof.config.signing_input(document), &signature)
-        .map_err(|_| SignatureInvalid(i))?;
+        .map_err(|_| SignatureInvalid(entry_index))?;
 
     Ok(())
 }

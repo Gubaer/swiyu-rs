@@ -62,10 +62,10 @@ pub enum Cryptosuite {
     EddsaJcs2022,
 }
 
-impl Cryptosuite {
-    pub fn as_str(self) -> &'static str {
+impl fmt::Display for Cryptosuite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EddsaJcs2022 => "eddsa-jcs-2022",
+            Self::EddsaJcs2022 => f.write_str("eddsa-jcs-2022"),
         }
     }
 }
@@ -90,10 +90,10 @@ pub enum ProofPurpose {
     AssertionMethod,
 }
 
-impl ProofPurpose {
-    pub fn as_str(self) -> &'static str {
+impl fmt::Display for ProofPurpose {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AssertionMethod => "assertionMethod",
+            Self::AssertionMethod => f.write_str("assertionMethod"),
         }
     }
 }
@@ -137,9 +137,9 @@ impl From<ProofConfig> for Value {
     fn from(config: ProofConfig) -> Self {
         json!({
             "type": PROOF_TYPE,
-            "cryptosuite": config.cryptosuite.as_str(),
+            "cryptosuite": config.cryptosuite.to_string(),
             "verificationMethod": config.verification_method,
-            "proofPurpose": config.proof_purpose.as_str(),
+            "proofPurpose": config.proof_purpose.to_string(),
             "created": config.created,
         })
     }
@@ -284,7 +284,7 @@ mod tests {
             Cryptosuite::from_str("eddsa-jcs-2022").unwrap(),
             Cryptosuite::EddsaJcs2022
         );
-        assert_eq!(Cryptosuite::EddsaJcs2022.as_str(), "eddsa-jcs-2022");
+        assert_eq!(Cryptosuite::EddsaJcs2022.to_string(), "eddsa-jcs-2022");
     }
 
     #[test]
@@ -295,7 +295,10 @@ mod tests {
     #[test]
     fn proof_purpose_round_trips() {
         let purpose = ProofPurpose::AssertionMethod;
-        assert_eq!(ProofPurpose::from_str(purpose.as_str()).unwrap(), purpose);
+        assert_eq!(
+            ProofPurpose::from_str(&purpose.to_string()).unwrap(),
+            purpose
+        );
     }
 
     #[test]

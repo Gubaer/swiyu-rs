@@ -49,21 +49,21 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
 
     let statements = super::parse_statements(&jwts)?;
 
-    let mut ctx = VerifyContext::new(expected_issuer, did);
+    let mut context = VerifyContext::new(expected_issuer, did);
     let now = unix_time::now();
 
     let mut reports = Vec::with_capacity(statements.len());
     for statement in &statements {
-        reports.push(verify_one(statement, now, &mut ctx)?);
+        reports.push(verify_one(statement, now, &mut context)?);
     }
 
-    print_header(&ctx.subject, &ctx.expected_issuer);
-    for (i, r) in reports.iter().enumerate() {
+    print_header(&context.subject, &context.expected_issuer);
+    for (index, report) in reports.iter().enumerate() {
         println!();
-        print_report(i + 1, r);
+        print_report(index + 1, report);
     }
     println!();
-    let trusted_count = reports.iter().filter(|r| r.verdict).count();
+    let trusted_count = reports.iter().filter(|report| report.verdict).count();
     let total = reports.len();
     if trusted_count > 0 {
         println!(
@@ -136,7 +136,7 @@ impl Check {
 
     fn message(&self) -> &str {
         match self {
-            Check::Ok(s) | Check::Fail(s) | Check::Skip(s) => s,
+            Check::Ok(message) | Check::Fail(message) | Check::Skip(message) => message,
         }
     }
 }
@@ -144,14 +144,14 @@ impl Check {
 fn verify_one<'s>(
     statement: &'s IdentityTrustStatement,
     now: u64,
-    ctx: &mut VerifyContext,
+    context: &mut VerifyContext,
 ) -> Result<Report<'s>, VerifyError> {
-    let issuer_check = check_issuer(statement, &ctx.expected_issuer);
-    let subject_check = check_subject(statement, &ctx.subject);
+    let issuer_check = check_issuer(statement, &context.expected_issuer);
+    let subject_check = check_subject(statement, &context.subject);
 
     // The issuer's key is only fetched for an issuer that is trusted anyway.
     let signature_check = if issuer_check.passed() {
-        verify_signature(statement, ctx)?
+        verify_signature(statement, context)?
     } else {
         Check::Skip("(issuer mismatch)".into())
     };
@@ -160,7 +160,7 @@ fn verify_one<'s>(
 
     // The status list is only meaningful if the signature is trusted.
     let status_check = if signature_check.passed() {
-        check_status(statement, ctx)?
+        check_status(statement, context)?
     } else {
         Check::Skip("(would only matter if signature were trusted)".into())
     };
@@ -203,10 +203,10 @@ fn check_subject(statement: &IdentityTrustStatement, subject: &DID) -> Check {
 
 fn verify_signature(
     statement: &IdentityTrustStatement,
-    ctx: &mut VerifyContext,
+    context: &mut VerifyContext,
 ) -> Result<Check, VerifyError> {
     // Parsing guarantees ES256 and a kid of the form `<issuer DID>#<key id>`.
-    let doc = load_issuer_doc(statement.issuer(), &mut ctx.issuer_docs)?;
+    let doc = load_issuer_doc(statement.issuer(), &mut context.issuer_docs)?;
     let key = match find_verifying_key(doc, &statement.kid) {
         Ok(key) => key,
         Err(error) => return Ok(Check::Fail(error.to_string())),
@@ -246,10 +246,10 @@ fn check_freshness(statement: &IdentityTrustStatement, now: u64) -> Check {
 
 fn check_status(
     statement: &IdentityTrustStatement,
-    ctx: &mut VerifyContext,
+    context: &mut VerifyContext,
 ) -> Result<Check, VerifyError> {
     let pointer = &statement.status;
-    let list = load_status_list(pointer.uri(), ctx)?;
+    let list = load_status_list(pointer.uri(), context)?;
     let bits = list.bits();
     let idx = pointer.idx();
     Ok(match list.value_at(idx)? {
@@ -315,9 +315,9 @@ fn find_verifying_key(
 
 fn load_status_list<'a>(
     url: &str,
-    ctx: &'a mut VerifyContext,
+    context: &'a mut VerifyContext,
 ) -> Result<&'a StatusList, VerifyError> {
-    if !ctx.status_lists.contains_key(url) {
+    if !context.status_lists.contains_key(url) {
         let text = match fetch_text(url)? {
             FetchOutcome::Ok(t) => t,
             FetchOutcome::NotFound => {
@@ -327,16 +327,16 @@ fn load_status_list<'a>(
                 });
             }
         };
-        let list = parse_and_verify_status_list(url, text.trim(), ctx)?;
-        ctx.status_lists.insert(url.to_string(), list);
+        let list = parse_and_verify_status_list(url, text.trim(), context)?;
+        context.status_lists.insert(url.to_string(), list);
     }
-    Ok(ctx.status_lists.get(url).expect("just inserted"))
+    Ok(context.status_lists.get(url).expect("just inserted"))
 }
 
 fn parse_and_verify_status_list(
     url: &str,
     jwt: &str,
-    ctx: &mut VerifyContext,
+    context: &mut VerifyContext,
 ) -> Result<StatusList, VerifyError> {
     let CompactJws {
         header,
@@ -371,23 +371,25 @@ fn parse_and_verify_status_list(
         kid: kid.to_string(),
         source,
     })?;
-    if kid.did != ctx.expected_issuer {
+    if kid.did != context.expected_issuer {
         return Err(VerifyError::StatusListMalformed {
             url: url.to_string(),
             reason: format!(
                 "kid's DID '{}' does not match expected issuer '{}'",
-                kid.did, ctx.expected_issuer
+                kid.did, context.expected_issuer
             ),
         });
     }
 
     // Verify signature.
-    let doc = load_issuer_doc(&kid.did, &mut ctx.issuer_docs)?;
-    let vk = find_verifying_key(doc, &kid).map_err(|source| VerifyError::StatusListIssuerKey {
-        url: url.to_string(),
-        source,
-    })?;
-    vk.verify(signing_input.as_bytes(), &signature)
+    let doc = load_issuer_doc(&kid.did, &mut context.issuer_docs)?;
+    let verifying_key =
+        find_verifying_key(doc, &kid).map_err(|source| VerifyError::StatusListIssuerKey {
+            url: url.to_string(),
+            source,
+        })?;
+    verifying_key
+        .verify(signing_input.as_bytes(), &signature)
         .map_err(|_| VerifyError::StatusListSignatureInvalid)?;
 
     // Decode + decompress + bit-width validate via core. Errors propagate as
@@ -408,21 +410,21 @@ fn print_header(did: &DID, expected_issuer: &DID) {
     println!("Expected issuer:    {expected_issuer}");
 }
 
-fn print_report(n: usize, r: &Report<'_>) {
-    let statement = r.statement;
+fn print_report(number: usize, report: &Report<'_>) {
+    let statement = report.statement;
     println!(
-        "#{n}  identity trust statement ({})",
+        "#{number}  identity trust statement ({})",
         statement.profile_version
     );
     println!(
         "  iat (issued at):    {}",
         unix_time::iso8601(statement.iat)
     );
-    print_check("issuer:", &r.issuer_check);
-    print_check("subject:", &r.subject_check);
-    print_check("signature:", &r.signature_check);
-    print_check("freshness:", &r.freshness_check);
-    print_check("status:", &r.status_check);
+    print_check("issuer:", &report.issuer_check);
+    print_check("subject:", &report.subject_check);
+    print_check("signature:", &report.signature_check);
+    print_check("freshness:", &report.freshness_check);
+    print_check("status:", &report.status_check);
     println!("  entity name:        {}", statement.entity_name);
     for (language_tag, name) in &statement.entity_name_localized {
         println!("                      {language_tag}: {name}");
@@ -437,8 +439,12 @@ fn print_report(n: usize, r: &Report<'_>) {
     );
     println!(
         "  verdict:            {}  {}",
-        if r.verdict { "[ok]  " } else { "[fail]" },
-        if r.verdict { "trusted" } else { "untrusted" }
+        if report.verdict { "[ok]  " } else { "[fail]" },
+        if report.verdict {
+            "trusted"
+        } else {
+            "untrusted"
+        }
     );
 }
 
@@ -523,14 +529,15 @@ mod tests {
     #[test]
     fn foreign_issuer_is_untrusted_without_fetching_anything() {
         let statement = statement(json!({ "exp": 4_000_000_000u64 }));
-        let mut ctx = VerifyContext::new(did("did:webvh:QmOther:trust.example.com"), did(SUBJECT));
-        let report = verify_one(&statement, 1_800_000_000, &mut ctx).unwrap();
+        let mut context =
+            VerifyContext::new(did("did:webvh:QmOther:trust.example.com"), did(SUBJECT));
+        let report = verify_one(&statement, 1_800_000_000, &mut context).unwrap();
 
         assert!(!report.verdict);
         assert!(matches!(report.signature_check, Check::Skip(_)));
         assert!(matches!(report.status_check, Check::Skip(_)));
         assert!(report.freshness_check.passed());
-        assert!(ctx.issuer_docs.is_empty());
-        assert!(ctx.status_lists.is_empty());
+        assert!(context.issuer_docs.is_empty());
+        assert!(context.status_lists.is_empty());
     }
 }

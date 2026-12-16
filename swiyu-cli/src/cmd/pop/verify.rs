@@ -96,8 +96,8 @@ pub enum VerifyPopError {
 }
 
 impl From<JwsVerifyError> for VerifyPopError {
-    fn from(e: JwsVerifyError) -> Self {
-        match e {
+    fn from(error: JwsVerifyError) -> Self {
+        match error {
             JwsVerifyError::UnsupportedAlg(alg) => VerifyPopError::UnsupportedAlg(alg),
             JwsVerifyError::AlgKeyMismatch { alg, jwk_alg } => VerifyPopError::AlgKeyMismatch {
                 alg,
@@ -108,7 +108,7 @@ impl From<JwsVerifyError> for VerifyPopError {
             JwsVerifyError::Jwk(_)
             | JwsVerifyError::JwkCoordinate(_)
             | JwsVerifyError::Ed25519Key(_)
-            | JwsVerifyError::P256Key(_) => VerifyPopError::Key(e),
+            | JwsVerifyError::P256Key(_) => VerifyPopError::Key(error),
             JwsVerifyError::InvalidSignatureLength { .. } | JwsVerifyError::SignatureMismatch => {
                 VerifyPopError::SignatureInvalid
             }
@@ -122,7 +122,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
     }
 
     let jwt_text = match (&args.jwt, &args.jwt_file) {
-        (Some(s), _) => s.trim().to_string(),
+        (Some(jwt), _) => jwt.trim().to_string(),
         (_, Some(p)) => fs::read_to_string(p)
             .map_err(|source| VerifyPopError::ReadJwt {
                 path: p.clone(),
@@ -258,9 +258,9 @@ fn resolve_context(
     key_id: &KeyId,
     args: &VerifyPopArgs,
 ) -> Result<Context, VerifyPopError> {
-    let log_flag = args.did.is_some() || args.input.is_some();
+    let has_did_log = args.did.is_some() || args.input.is_some();
     match key_id {
-        KeyId::DidKey(multikey) if log_flag => {
+        KeyId::DidKey(multikey) if has_did_log => {
             let key = VerifyingKey::try_from(
                 &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
             )?;
@@ -290,7 +290,7 @@ fn resolve_context(
                 iss_constraint: None,
             })
         }
-        KeyId::Method(VerificationMethodId { did: kid_did, .. }) if log_flag => {
+        KeyId::Method(VerificationMethodId { did: kid_did, .. }) if has_did_log => {
             let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
                 store,
                 args.did.clone(),
@@ -346,43 +346,47 @@ fn resolve_via_keystore(
     Ok(VerifyingKey::EcdsaP256(*signing_key.verifying_key()))
 }
 
-fn human_duration(secs: u64) -> String {
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
-    if h > 0 {
-        format!("{h}h {m}m")
-    } else if m > 0 {
-        format!("{m}m {s}s")
+fn human_duration(total_seconds: u64) -> String {
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{hours}hours {minutes}minutes")
+    } else if minutes > 0 {
+        format!("{minutes}minutes {seconds}seconds")
     } else {
-        format!("{s}s")
+        format!("{seconds}seconds")
     }
 }
 
-fn print_summary(s: &Summary<'_>) {
+fn print_summary(summary: &Summary<'_>) {
     let _ = (|| -> io::Result<()> {
         use std::io::Write;
         let mut out = io::stdout().lock();
         writeln!(out, "PoP is valid")?;
-        writeln!(out, "  alg:              {}", s.alg)?;
-        writeln!(out, "  kid:              {}", s.kid)?;
-        writeln!(out, "  iss (issuer):     {}", s.iss)?;
-        writeln!(out, "  iat (issued at):  {}", unix_time::iso8601(s.iat))?;
-        let exp_iso = unix_time::iso8601(s.exp);
-        if s.expired {
+        writeln!(out, "  alg:              {}", summary.alg)?;
+        writeln!(out, "  kid:              {}", summary.kid)?;
+        writeln!(out, "  iss (issuer):     {}", summary.iss)?;
+        writeln!(
+            out,
+            "  iat (issued at):  {}",
+            unix_time::iso8601(summary.iat)
+        )?;
+        let exp_iso = unix_time::iso8601(summary.exp);
+        if summary.expired {
             writeln!(
                 out,
                 "  exp (expires):    {exp_iso} (expired {} ago)",
-                human_duration(s.now - s.exp)
+                human_duration(summary.now - summary.exp)
             )?;
         } else {
             writeln!(
                 out,
                 "  exp (expires):    {exp_iso} (in {})",
-                human_duration(s.exp - s.now)
+                human_duration(summary.exp - summary.now)
             )?;
         }
-        writeln!(out, "  nonce:            {}", s.nonce)?;
+        writeln!(out, "  nonce:            {}", summary.nonce)?;
         Ok(())
     })();
 }

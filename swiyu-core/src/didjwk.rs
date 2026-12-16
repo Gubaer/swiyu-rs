@@ -100,10 +100,10 @@ pub struct DIDJwk {
 ///     "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
 /// );
 /// let did = DIDJwk::try_from(&jwk).unwrap();
-/// assert!(did.as_str().starts_with("did:jwk:"));
+/// assert!(did.to_string().starts_with("did:jwk:"));
 ///
 /// // Parsing the produced DID recovers the original JWK byte-for-byte.
-/// let parsed: DIDJwk = did.as_str().parse().unwrap();
+/// let parsed: DIDJwk = did.to_string().parse().unwrap();
 /// assert_eq!(parsed.jwk(), &jwk);
 /// ```
 impl TryFrom<&PublicKeyJWK> for DIDJwk {
@@ -124,10 +124,6 @@ impl TryFrom<&PublicKeyJWK> for DIDJwk {
 }
 
 impl DIDJwk {
-    pub fn as_str(&self) -> &str {
-        &self.did
-    }
-
     pub fn jwk(&self) -> &PublicKeyJWK {
         &self.jwk
     }
@@ -267,7 +263,7 @@ mod tests {
     #[test]
     fn parse_spec_example() {
         let did = DIDJwk::from_str(SPEC_EXAMPLE_P256).expect("must parse spec example");
-        assert_eq!(did.as_str(), SPEC_EXAMPLE_P256);
+        assert_eq!(did.to_string(), SPEC_EXAMPLE_P256);
         assert_eq!(did.jwk().kty(), "EC");
         assert_eq!(did.jwk().crv(), Some("P-256"));
         assert_eq!(
@@ -284,11 +280,11 @@ mod tests {
     fn parse_strips_fragment_and_query() {
         let with_frag = format!("{SPEC_EXAMPLE_P256}#0");
         let did = DIDJwk::from_str(&with_frag).expect("must parse DID URL with fragment");
-        assert_eq!(did.as_str(), SPEC_EXAMPLE_P256);
+        assert_eq!(did.to_string(), SPEC_EXAMPLE_P256);
 
         let with_query = format!("{SPEC_EXAMPLE_P256}?versionId=1");
         let did = DIDJwk::from_str(&with_query).expect("must parse DID URL with query");
-        assert_eq!(did.as_str(), SPEC_EXAMPLE_P256);
+        assert_eq!(did.to_string(), SPEC_EXAMPLE_P256);
     }
 
     #[test]
@@ -378,16 +374,16 @@ mod tests {
             "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
         );
         let did = DIDJwk::try_from(&jwk).unwrap();
-        let parsed = DIDJwk::from_str(did.as_str()).unwrap();
+        let parsed = DIDJwk::from_str(&did.to_string()).unwrap();
         assert_eq!(parsed.jwk(), &jwk);
-        assert_eq!(parsed.as_str(), did.as_str());
+        assert_eq!(parsed.to_string(), did.to_string());
     }
 
     #[test]
     fn try_from_jwk_roundtrip_ec() {
         let jwk = PublicKeyJWK::new_ec("P-256".into(), "xval".into(), "yval".into());
         let did = DIDJwk::try_from(&jwk).unwrap();
-        let parsed = DIDJwk::from_str(did.as_str()).unwrap();
+        let parsed = DIDJwk::from_str(&did.to_string()).unwrap();
         assert_eq!(parsed.jwk(), &jwk);
     }
 
@@ -399,8 +395,8 @@ mod tests {
         let jwk_a = PublicKeyJWK::new_ec("P-256".into(), "X1".into(), "Y1".into());
         let jwk_b = PublicKeyJWK::new_ec("P-256".into(), "X1".into(), "Y1".into());
         assert_eq!(
-            DIDJwk::try_from(&jwk_a).unwrap().as_str(),
-            DIDJwk::try_from(&jwk_b).unwrap().as_str()
+            DIDJwk::try_from(&jwk_a).unwrap().to_string(),
+            DIDJwk::try_from(&jwk_b).unwrap().to_string()
         );
     }
 
