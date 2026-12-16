@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use tracing::debug;
 
+use crate::cmd::resolve_entry;
 use crate::keystore::{KeyRole, KeyStore, key_role_file_stem};
 
 pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn std::error::Error>> {
@@ -14,7 +15,7 @@ pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub fn cmd_versions(store: &KeyStore, target: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let entry = crate::cmd::resolve_entry(store, target)?;
+    let entry = resolve_entry(store, target)?;
     let versions = entry.all_versions()?;
     debug!(
         "entry {} has {} version(s) on disk",
@@ -61,7 +62,7 @@ pub fn cmd_show(
     role: Option<KeyRole>,
     version: Option<u32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let entry = crate::cmd::resolve_entry(store, target)?;
+    let entry = resolve_entry(store, target)?;
     match role {
         Some(key_role) => {
             debug!(
@@ -100,7 +101,7 @@ pub fn cmd_export(
     private: bool,
     version: Option<u32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let entry = crate::cmd::resolve_entry(store, target)?;
+    let entry = resolve_entry(store, target)?;
     let visibility = if private { "private" } else { "public" };
     debug!(
         "exporting {} {} key to {}",

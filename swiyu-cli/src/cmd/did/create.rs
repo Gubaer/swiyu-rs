@@ -10,8 +10,13 @@ use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 
 use super::version_time;
-use crate::crypto::{CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair};
+use crate::cmd::{RegistryArgsError, require_registry_credentials};
+use crate::crypto::{
+    CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
+    read_private_key_eddsa,
+};
 use crate::keystore::{KeyStore, KeyStoreError, StagedKeys};
+use crate::swiyu::{self, SwiyuError};
 
 pub struct CreateArgs {
     pub url: Option<String>,
@@ -46,7 +51,7 @@ pub enum CreateError {
     #[error("URL and SWIYU mode are mutually exclusive")]
     AmbiguousUrlSource,
     #[error(transparent)]
-    RegistryArgs(#[from] crate::cmd::RegistryArgsError),
+    RegistryArgs(#[from] RegistryArgsError),
     #[error("--no-publish requires SWIYU mode")]
     NoPublishWithoutSwiyu,
     #[error("--entry-id and --allocate are mutually exclusive")]
@@ -72,7 +77,7 @@ pub enum CreateError {
     )]
     PublishFailed {
         #[source]
-        source: crate::swiyu::SwiyuError,
+        source: SwiyuError,
         path: PathBuf,
     },
     #[error("cannot write '{0}': {1}")]
@@ -84,7 +89,7 @@ pub enum CreateError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    Swiyu(#[from] crate::swiyu::SwiyuError),
+    Swiyu(#[from] SwiyuError),
 }
 
 fn holds_did(did: &Option<String>) -> String {
@@ -107,7 +112,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
         (Some(_), true) => return Err(CreateError::AmbiguousUrlSource),
         (None, false) => return Err(CreateError::NoUrlSource),
         (None, true) => {
-            let (partner_id, registry_url) = crate::cmd::require_registry_credentials(
+            let (partner_id, registry_url) = require_registry_credentials(
                 args.partner_id.clone(),
                 args.registry_url.clone(),
                 "",
@@ -175,7 +180,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
             .as_deref()
             .expect("registry-url checked above");
         debug!("publishing DID log entry to registry");
-        crate::swiyu::publish_entry(
+        swiyu::publish_entry(
             registry_url,
             partner_id,
             &allocation.identifier,
@@ -214,10 +219,10 @@ fn obtain_identifier_entry(
 ) -> Result<Allocation, CreateError> {
     if args.allocate {
         debug!("allocating a new identifier entry via the SWIYU identifier registry");
-        return Ok(crate::swiyu::allocate_did_url(partner_id, registry_url)?);
+        return Ok(swiyu::allocate_did_url(partner_id, registry_url)?);
     }
     debug!("listing identifier entries via the SWIYU identifier registry");
-    let entries = crate::swiyu::list_identifier_entries(&partner_id, &registry_url)?;
+    let entries = swiyu::list_identifier_entries(&partner_id, &registry_url)?;
     choose_identifier_entry(entries, args.entry_id.as_deref())
 }
 
@@ -307,8 +312,7 @@ fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
     let authorized_signing = match &args.authorized_key {
         Some(path) => {
             debug!("importing authorized Ed25519 key from {}", path.display());
-            let key =
-                crate::crypto::read_private_key_eddsa(path).map_err(CreateError::AuthorizedKey)?;
+            let key = read_private_key_eddsa(path).map_err(CreateError::AuthorizedKey)?;
             debug!("derived authorized public key");
             key
         }
@@ -322,8 +326,7 @@ fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
     let authentication_signing = match &args.authentication_key {
         Some(path) => {
             debug!("importing authentication P-256 key from {}", path.display());
-            let key = crate::crypto::read_private_key_ecdsa(path)
-                .map_err(CreateError::AuthenticationKey)?;
+            let key = read_private_key_ecdsa(path).map_err(CreateError::AuthenticationKey)?;
             debug!("derived authentication public key");
             key
         }
@@ -337,8 +340,7 @@ fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
     let assertion_signing = match &args.assertion_key {
         Some(path) => {
             debug!("importing assertion P-256 key from {}", path.display());
-            let key =
-                crate::crypto::read_private_key_ecdsa(path).map_err(CreateError::AssertionKey)?;
+            let key = read_private_key_ecdsa(path).map_err(CreateError::AssertionKey)?;
             debug!("derived assertion public key");
             key
         }

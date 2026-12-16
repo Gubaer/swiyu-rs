@@ -137,6 +137,7 @@ pub fn finish_update_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diddoc::public_keys::P256PublicKey;
     use crate::didlog::eddsa_jcs_2022_hash;
     use ed25519_dalek::Verifier;
 
@@ -184,11 +185,11 @@ mod tests {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
             "did:webvh:{SCID}:example.com",
-            &crate::diddoc::public_keys::P256PublicKey {
+            &P256PublicKey {
                 x: [1; 32],
                 y: [2; 32],
             },
-            &crate::diddoc::public_keys::P256PublicKey {
+            &P256PublicKey {
                 x: [3; 32],
                 y: [4; 32],
             },

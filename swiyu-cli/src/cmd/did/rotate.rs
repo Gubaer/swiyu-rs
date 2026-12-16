@@ -12,11 +12,14 @@ use swiyu_core::didlog::entry_edits::finish_update_entry;
 
 use super::{build_updated_log, version_time};
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::file::{self, WriteLogError};
+use crate::cmd::{RegistryArgsError, require_registry_credentials};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
 };
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
+use crate::swiyu::{self, SwiyuError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RotateRole {
@@ -47,7 +50,7 @@ pub enum RotateError {
     #[error("--role {role} and --{role}-key are mutually exclusive")]
     ConflictingRotation { role: &'static str },
     #[error(transparent)]
-    WriteLog(#[from] crate::cmd::file::WriteLogError),
+    WriteLog(#[from] WriteLogError),
     #[error("DID log is empty — nothing to update against")]
     EmptyLog,
     #[error("could not extract a DID from the log (the latest DID document has no id)")]
@@ -65,7 +68,7 @@ pub enum RotateError {
         source: CryptoError,
     },
     #[error(transparent)]
-    RegistryArgs(#[from] crate::cmd::RegistryArgsError),
+    RegistryArgs(#[from] RegistryArgsError),
     #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
     IdentifierExtraction(String),
     #[error(
@@ -73,7 +76,7 @@ pub enum RotateError {
     )]
     PublishFailed {
         #[source]
-        source: crate::swiyu::SwiyuError,
+        source: SwiyuError,
         path: PathBuf,
     },
     #[error(
@@ -81,7 +84,7 @@ pub enum RotateError {
     )]
     PublishFailedPending {
         #[source]
-        source: crate::swiyu::SwiyuError,
+        source: SwiyuError,
         path: PathBuf,
     },
     #[error(
@@ -111,7 +114,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let registry_credentials = if args.no_publish {
         None
     } else {
-        Some(crate::cmd::require_registry_credentials(
+        Some(require_registry_credentials(
             args.partner_id,
             args.registry_url,
             " (or use --no-publish)",
@@ -197,7 +200,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     // --- write log (atomic-rename, --out, or skip for --did without --out) ---
     let new_line = serde_json::to_string(&entry_value)?;
     let updated_log = build_updated_log(&loaded, &new_line);
-    let written_to = crate::cmd::file::write_log(
+    let written_to = file::write_log(
         &updated_log,
         loaded.source_path.as_deref(),
         args.out.as_deref(),
@@ -217,19 +220,16 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let mut published_url: Option<String> = None;
     if let Some((partner_id, registry_url, identifier)) = &publish_target {
         debug!("publishing updated DID log to registry");
-        if let Err(source) = crate::swiyu::publish_entry(
-            registry_url,
-            partner_id,
-            identifier,
-            updated_log.trim_end(),
-        ) {
+        if let Err(source) =
+            swiyu::publish_entry(registry_url, partner_id, identifier, updated_log.trim_end())
+        {
             return Err(match &written_to {
                 Some(path) => RotateError::PublishFailed {
                     source,
                     path: path.clone(),
                 },
                 None => {
-                    let pending = crate::cmd::file::write_pending_log(&updated_log)?;
+                    let pending = file::write_pending_log(&updated_log)?;
                     RotateError::PublishFailedPending {
                         source,
                         path: pending,
@@ -439,6 +439,7 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
@@ -518,9 +519,9 @@ mod tests {
     }
 
     fn create_did(store: &KeyStore, log_path: &std::path::Path) {
-        crate::cmd::did::cmd_create(
+        cmd_create(
             store,
-            crate::cmd::did::CreateArgs {
+            CreateArgs {
                 url: Some(
                     "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
                         .into(),
@@ -626,7 +627,7 @@ mod tests {
         assert!(matches!(
             cmd_rotate(&store, args),
             Err(RotateError::RegistryArgs(
-                crate::cmd::RegistryArgsError::PartnerIdMissing(_)
+                RegistryArgsError::PartnerIdMissing(_)
             ))
         ));
         assert_eq!(std::fs::read_to_string(&log_path).unwrap(), before);

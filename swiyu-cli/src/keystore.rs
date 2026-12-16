@@ -29,8 +29,9 @@ use zeroize::ZeroizeOnDrop;
 
 use crate::atomic_file;
 use crate::crypto::{
-    CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, write_private_key_ecdsa,
-    write_private_key_eddsa, write_public_key_ecdsa, write_public_key_eddsa,
+    CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, parse_private_key_ecdsa,
+    parse_private_key_eddsa, write_private_key_ecdsa, write_private_key_eddsa,
+    write_public_key_ecdsa, write_public_key_eddsa,
 };
 
 #[derive(Debug, Error)]
@@ -249,7 +250,7 @@ impl KeyStoreEntry {
             return Err(KeyStoreError::NotFound(self.hash.clone()));
         }
         let pem = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
-        Ok(crate::crypto::parse_private_key_eddsa(&pem)?)
+        Ok(parse_private_key_eddsa(&pem)?)
     }
 
     /// Loads the P-256 ECDSA private signing key for `role` at `version` (latest if `None`).
@@ -263,7 +264,7 @@ impl KeyStoreEntry {
             return Err(KeyStoreError::NotFound(self.hash.clone()));
         }
         let pem = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
-        Ok(crate::crypto::parse_private_key_ecdsa(&pem)?)
+        Ok(parse_private_key_ecdsa(&pem)?)
     }
 
     /// Writes a new snapshot version with `staged` and returns its version number.

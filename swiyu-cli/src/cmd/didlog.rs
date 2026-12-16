@@ -10,8 +10,8 @@ use swiyu_core::did::DID;
 use swiyu_core::didlog::verify::DIDLogVerifyError;
 use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
 
-use crate::cmd::ResolveError;
-use crate::cmd::http::{FetchError, FetchOutcome};
+use crate::cmd::http::{self, FetchError, FetchOutcome};
+use crate::cmd::{ResolveError, resolve_did};
 use crate::keystore::{KeyStore, KeyStoreError};
 
 const DEFAULT_INPUT: &str = "did.jsonl";
@@ -145,7 +145,7 @@ impl DIDLogSource {
     ) -> Result<Self, LogError> {
         match (did, input) {
             (Some(_), Some(_)) => Err(LogError::AmbiguousSource),
-            (Some(target), None) => Ok(Self::Did(crate::cmd::resolve_did(store, &target)?)),
+            (Some(target), None) => Ok(Self::Did(resolve_did(store, &target)?)),
             (None, Some(path)) => Ok(Self::File(path)),
             (None, None) => Ok(Self::File(PathBuf::from(DEFAULT_INPUT))),
         }
@@ -220,7 +220,7 @@ fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogEr
 
 fn fetch_log(url: &str) -> Result<String, LogError> {
     debug!("GET {url}");
-    match crate::cmd::http::fetch_text(url)? {
+    match http::fetch_text(url)? {
         FetchOutcome::Ok(text) => Ok(text),
         // A missing DID log is a hard error here — unlike a trust-registry
         // lookup, where 404 means "absent" — so surface it as a 404 HttpStatus.

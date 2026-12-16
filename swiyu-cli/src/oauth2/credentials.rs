@@ -4,6 +4,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::OAuth2Error;
+use crate::cmd::iso8601;
 
 /// A cached or supplied access token is treated as expired this many seconds
 /// before its actual expiry, so it cannot run out between the check and the
@@ -107,7 +108,7 @@ pub(super) fn resolve(
         }),
         None => Err(OAuth2Error::AccessTokenExpired {
             variable,
-            expired_at: crate::cmd::iso8601(expired_at),
+            expired_at: iso8601(expired_at),
         }),
     }
 }

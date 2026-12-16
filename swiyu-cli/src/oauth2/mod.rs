@@ -15,6 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use swiyu_registries::common::AccessToken;
 
+use crate::cmd::iso8601;
+
 use cache::TokenCache;
 use credentials::{ClientCredentials, TokenSource};
 
@@ -90,7 +92,7 @@ pub(crate) async fn access_token(api: RegistryApi) -> Result<AccessToken, OAuth2
                 eprintln!(
                     "note: the access token in {} expired at {}; refreshing instead",
                     expired.variable,
-                    crate::cmd::iso8601(expired.expired_at)
+                    iso8601(expired.expired_at)
                 );
             }
             let cache_path = TokenCache::default_path()?;

@@ -5,7 +5,7 @@ use swiyu_registries::trust::{ProofOfPossessionChallenge, TrustOnboardingSubmiss
 
 use crate::cmd::pop::create::{CreatePopError, create_pop_jwt};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
-use crate::swiyu::SwiyuError;
+use crate::swiyu::{self, SwiyuError};
 
 const STATUS_UNSUBMITTED: &str = "UNSUBMITTED";
 
@@ -62,7 +62,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
         .trust_registry_api_url
         .ok_or(OnboardError::ApiUrlMissing)?;
 
-    let challenges = crate::swiyu::fetch_onboarding_challenges(&api_url)?;
+    let challenges = swiyu::fetch_onboarding_challenges(&api_url)?;
     if challenges.is_empty() {
         return Err(OnboardError::NoChallenges);
     }
@@ -100,7 +100,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
         return Ok(());
     }
 
-    let submission = crate::swiyu::submit_proofs_of_possession(&api_url, &proofs_of_possession)?;
+    let submission = swiyu::submit_proofs_of_possession(&api_url, &proofs_of_possession)?;
     println!(
         "Submitted {} proof(s) of possession:",
         proofs_of_possession.len()

@@ -9,8 +9,8 @@ use swiyu_core::truststatement::{IdentityTrustStatement, IdentityTrustStatementE
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::trust::TrustRegistryClient;
 
-use crate::cmd::ResolveError;
 use crate::cmd::http::FetchError;
+use crate::cmd::{ResolveError, block_on};
 use crate::keystore::KeyStoreError;
 
 #[cfg(test)]
@@ -59,9 +59,7 @@ pub enum TrustError {
 /// spin up a transient current-thread tokio runtime to drive the single call.
 pub(crate) fn fetch_statements(base_url: &str, did: &DID) -> Result<Vec<String>, TrustError> {
     let client = TrustRegistryClient::new(base_url.to_string())?;
-    Ok(crate::cmd::block_on(
-        client.fetch_identity_trust_statements(did),
-    )?)
+    Ok(block_on(client.fetch_identity_trust_statements(did))?)
 }
 
 /// Parses the statements, newest first.
