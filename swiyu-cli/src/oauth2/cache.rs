@@ -34,6 +34,45 @@ pub(super) struct CacheEntry {
 }
 
 impl TokenCache {
+    /// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
+    pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
+        if let Ok(path) = std::env::var(CACHE_PATH_VARIABLE)
+            && !path.trim().is_empty()
+        {
+            return Ok(PathBuf::from(path));
+        }
+        let home = dirs::home_dir().ok_or(OAuth2Error::HomeDirNotFound)?;
+        Ok(home.join(".swiyu-cli").join("tokens.json"))
+    }
+
+    pub(super) fn load(path: &Path) -> Result<Self, OAuth2Error> {
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            // No cache yet, e.g. on the first run.
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => {
+                return Err(OAuth2Error::CacheRead {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        serde_json::from_str(&contents).map_err(|source| OAuth2Error::CacheParse {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    pub(super) fn save(&self, path: &Path) -> Result<(), OAuth2Error> {
+        // The cache is a map with string keys holding plain strings and
+        // integers, which serde_json always serialises. So expect() is fine.
+        let json = serde_json::to_string_pretty(self).expect("token cache serialises to JSON");
+        atomic_file::write(path, json.as_bytes()).map_err(|source| OAuth2Error::CacheWrite {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
     pub(super) fn valid_access_token(
         &self,
         customer_key: &str,
@@ -72,46 +111,6 @@ pub(super) fn seed_sha256(bootstrap_refresh_token: &str) -> String {
     format!("{digest:x}")
 }
 
-/// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
-pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
-    if let Ok(path) = std::env::var(CACHE_PATH_VARIABLE)
-        && !path.trim().is_empty()
-    {
-        return Ok(PathBuf::from(path));
-    }
-    let home = dirs::home_dir().ok_or(OAuth2Error::HomeDirNotFound)?;
-    Ok(home.join(".swiyu-cli").join("tokens.json"))
-}
-
-pub(super) fn load(path: &Path) -> Result<TokenCache, OAuth2Error> {
-    let contents = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(TokenCache::default()),
-        Err(source) => {
-            return Err(OAuth2Error::CacheRead {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-    };
-    serde_json::from_str(&contents).map_err(|source| OAuth2Error::CacheParse {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
-/// Writes the cache to a temporary sibling file and renames it into place, so
-/// an interrupted run never leaves a truncated cache behind.
-pub(super) fn save(path: &Path, cache: &TokenCache) -> Result<(), OAuth2Error> {
-    // The cache is a map with string keys holding plain strings and integers,
-    // which serde_json always serialises. So expect() is fine.
-    let json = serde_json::to_string_pretty(cache).expect("token cache serialises to JSON");
-    atomic_file::write(path, json.as_bytes()).map_err(|source| OAuth2Error::CacheWrite {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,7 +129,7 @@ mod tests {
     #[test]
     fn missing_file_loads_as_empty_cache() {
         let directory = tempfile::tempdir().unwrap();
-        let cache = load(&directory.path().join("tokens.json")).unwrap();
+        let cache = TokenCache::load(&directory.path().join("tokens.json")).unwrap();
         assert!(cache.entries.is_empty());
     }
 
@@ -148,9 +147,9 @@ mod tests {
         let path = directory.path().join("nested").join("tokens.json");
         let mut cache = TokenCache::default();
         cache.store("key-A", entry("seed", NOW + 3600));
-        save(&path, &cache).unwrap();
+        cache.save(&path).unwrap();
 
-        let loaded = load(&path).unwrap();
+        let loaded = TokenCache::load(&path).unwrap();
         let seed = seed_sha256("seed");
         assert_eq!(
             loaded.refresh_token("key-A", &seed).as_deref(),
@@ -168,7 +167,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("tokens.json");
-        save(&path, &TokenCache::default()).unwrap();
+        TokenCache::default().save(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
@@ -178,7 +177,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("tokens.json");
         std::fs::write(&path, "not json").unwrap();
-        assert!(matches!(load(&path), Err(OAuth2Error::CacheParse { .. })));
+        assert!(matches!(
+            TokenCache::load(&path),
+            Err(OAuth2Error::CacheParse { .. })
+        ));
     }
 
     #[test]

@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use swiyu_registries::common::AccessToken;
 
+use cache::TokenCache;
 use credentials::{ClientCredentials, TokenSource};
 
 pub(crate) use credentials::RegistryApi;
@@ -92,7 +93,7 @@ pub(crate) async fn access_token(api: RegistryApi) -> Result<AccessToken, OAuth2
                     crate::cmd::iso8601(expired.expired_at)
                 );
             }
-            let cache_path = cache::default_path()?;
+            let cache_path = TokenCache::default_path()?;
             access_token_via_cache(&credentials, &cache_path, now).await
         }
     }
@@ -106,7 +107,7 @@ async fn access_token_via_cache(
     cache_path: &Path,
     now: u64,
 ) -> Result<AccessToken, OAuth2Error> {
-    let mut token_cache = cache::load(cache_path)?;
+    let mut token_cache = TokenCache::load(cache_path)?;
     let seed_sha256 = cache::seed_sha256(&credentials.bootstrap_refresh_token);
 
     if let Some(token) =
@@ -149,7 +150,7 @@ async fn access_token_via_cache(
     );
     // The access token is good for this run even if saving fails, so report the
     // problem instead of failing the command.
-    if let Err(error) = cache::save(cache_path, &token_cache) {
+    if let Err(error) = token_cache.save(cache_path) {
         eprintln!("warning: {error}; the rotated refresh token was not saved");
     }
 
@@ -206,7 +207,7 @@ mod tests {
     }
 
     fn cached_refresh_token(path: &Path, bootstrap: &str) -> Option<String> {
-        cache::load(path)
+        TokenCache::load(path)
             .unwrap()
             .refresh_token("key-A", &cache::seed_sha256(bootstrap))
     }
