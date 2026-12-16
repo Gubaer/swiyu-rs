@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use chrono::Utc;
 use serde_json::Value;
+use swiyu_core::key_id::{KeyId, KeyIdError};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
@@ -34,8 +35,12 @@ pub enum VerifyPopError {
     NoJwt,
     #[error("JWT is malformed: {0}")]
     JwtMalformed(String),
-    #[error("kid '{0}' is malformed")]
-    KidMalformed(String),
+    #[error("kid '{kid}' is malformed: {source}")]
+    KidMalformed {
+        kid: String,
+        #[source]
+        source: KeyIdError,
+    },
     #[error("cannot decode did:key multikey: {0}")]
     Multikey(#[source] DIDDocError),
     #[error("unsupported alg '{0}'; expected EdDSA or ES256")]
@@ -45,7 +50,7 @@ pub enum VerifyPopError {
     #[error("signature verification failed")]
     SignatureInvalid,
     #[error("payload.iss '{iss}' does not match expected '{expected}'")]
-    IssMismatch { expected: String, iss: String },
+    IssMismatch { expected: Box<DID>, iss: String },
     #[error(
         "did:key multikey is not present in the latest entry's parameters.updateKeys of '{source_did}'"
     )]
@@ -63,9 +68,12 @@ pub enum VerifyPopError {
     )]
     UnknownKeyId(String),
     #[error("DID '{source_did}' does not match kid's DID '{kid_did}'")]
-    DidMismatch { kid_did: String, source_did: DID },
-    #[error("no entry found for '{0}'")]
-    NotFound(String),
+    DidMismatch {
+        kid_did: Box<DID>,
+        source_did: Box<DID>,
+    },
+    #[error("no key store entry for '{0}'")]
+    NotFound(DID),
     #[error("DID log is empty")]
     EmptyLog,
     #[error("cannot read JWT from '{}': {source}", path.display())]
@@ -140,8 +148,11 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         .ok_or_else(|| VerifyPopError::JwtMalformed("missing 'kid' in header".into()))?
         .to_string();
 
-    let kid_shape = parse_kid(&kid)?;
-    let context = resolve_context(store, &kid, &kid_shape, &args)?;
+    let key_id = KeyId::from_str(&kid).map_err(|source| VerifyPopError::KidMalformed {
+        kid: kid.clone(),
+        source,
+    })?;
+    let context = resolve_context(store, &kid, &key_id, &args)?;
 
     if alg != context.key.alg() {
         return Err(VerifyPopError::AlgKeyMismatch {
@@ -160,10 +171,10 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         .ok_or_else(|| VerifyPopError::JwtMalformed("missing 'iss' in payload".into()))?;
 
     if let Some(expected) = &context.iss_constraint
-        && iss != expected
+        && iss != expected.to_string()
     {
         return Err(VerifyPopError::IssMismatch {
-            expected: expected.clone(),
+            expected: Box::new(expected.clone()),
             iss: iss.to_string(),
         });
     }
@@ -229,47 +240,21 @@ struct Summary<'a> {
     now: u64,
 }
 
-enum KidShape {
-    DidKey { multikey: String },
-    Fragment { kid_did: String },
-}
-
-fn parse_kid(kid: &str) -> Result<KidShape, VerifyPopError> {
-    if let Some(rest) = kid.strip_prefix("did:key:") {
-        let (multikey, frag) = rest
-            .split_once('#')
-            .ok_or_else(|| VerifyPopError::KidMalformed(kid.to_string()))?;
-        if multikey != frag {
-            return Err(VerifyPopError::KidMalformed(kid.to_string()));
-        }
-        Ok(KidShape::DidKey {
-            multikey: multikey.to_string(),
-        })
-    } else {
-        let (kid_did, _) = kid
-            .split_once('#')
-            .ok_or_else(|| VerifyPopError::KidMalformed(kid.to_string()))?;
-        Ok(KidShape::Fragment {
-            kid_did: kid_did.to_string(),
-        })
-    }
-}
-
 struct Context {
     key: VerifyingKey,
-    /// Some(did) → `payload.iss` must equal this; None → iss is informational.
-    iss_constraint: Option<String>,
+    // Some(did): `payload.iss` must be this DID; None: iss is informational.
+    iss_constraint: Option<DID>,
 }
 
 fn resolve_context(
     store: &KeyStore,
     kid: &str,
-    shape: &KidShape,
+    key_id: &KeyId,
     args: &VerifyPopArgs,
 ) -> Result<Context, VerifyPopError> {
     let log_flag = args.did.is_some() || args.input.is_some();
-    match shape {
-        KidShape::DidKey { multikey } if log_flag => {
+    match key_id {
+        KeyId::DidKey(multikey) if log_flag => {
             let key = VerifyingKey::try_from(
                 &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
             )?;
@@ -287,10 +272,10 @@ fn resolve_context(
             }
             Ok(Context {
                 key,
-                iss_constraint: Some(log_did.to_string()),
+                iss_constraint: Some(log_did),
             })
         }
-        KidShape::DidKey { multikey } => {
+        KeyId::DidKey(multikey) => {
             let key = VerifyingKey::try_from(
                 &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
             )?;
@@ -299,17 +284,17 @@ fn resolve_context(
                 iss_constraint: None,
             })
         }
-        KidShape::Fragment { kid_did } if log_flag => {
+        KeyId::Method { did: kid_did, .. } if log_flag => {
             let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
                 store,
                 args.did.clone(),
                 args.input.clone(),
             )?)?;
             let log_did = loaded.log.did()?.ok_or(VerifyPopError::EmptyLog)?;
-            if log_did.to_string() != *kid_did {
+            if log_did != *kid_did {
                 return Err(VerifyPopError::DidMismatch {
-                    kid_did: kid_did.clone(),
-                    source_did: log_did,
+                    kid_did: Box::new(kid_did.clone()),
+                    source_did: Box::new(log_did),
                 });
             }
             let document = loaded.log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
@@ -322,8 +307,11 @@ fn resolve_context(
                 iss_constraint: Some(kid_did.clone()),
             })
         }
-        KidShape::Fragment { kid_did } => {
-            let key = resolve_via_keystore(store, kid_did, kid)?;
+        KeyId::Method {
+            did: kid_did,
+            fragment,
+        } => {
+            let key = resolve_via_keystore(store, kid_did, fragment, kid)?;
             Ok(Context {
                 key,
                 iss_constraint: Some(kid_did.clone()),
@@ -334,15 +322,14 @@ fn resolve_context(
 
 fn resolve_via_keystore(
     store: &KeyStore,
-    kid_did: &str,
+    kid_did: &DID,
+    fragment: &str,
     kid: &str,
 ) -> Result<VerifyingKey, VerifyPopError> {
-    let did = DID::from_str(kid_did)?;
     let entry = store
-        .lookup(&did)?
-        .ok_or_else(|| VerifyPopError::NotFound(kid_did.to_string()))?;
+        .lookup(kid_did)?
+        .ok_or_else(|| VerifyPopError::NotFound(kid_did.clone()))?;
 
-    let fragment = kid.split_once('#').map(|(_, f)| f).unwrap_or("");
     let role =
         role_for_key_id(fragment).ok_or_else(|| VerifyPopError::UnknownKeyId(kid.to_string()))?;
     debug!("resolving kid via keystore role {:?}", role);
@@ -552,7 +539,7 @@ mod tests {
         let signing_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
         let pub_bytes = signing_key.verifying_key().to_bytes();
         let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
-        let kid = format!("did:key:{multikey}#{multikey}");
+        let kid = KeyId::DidKey(multikey).to_string();
         let now = current_unix_seconds();
         let payload = json!({
             "iss": "did:webvh:QmOther:example.com",   // not the log's DID
@@ -582,7 +569,7 @@ mod tests {
         let other_key = Ed25519SigningKey::from_bytes(&seed);
         let pub_bytes = other_key.verifying_key().to_bytes();
         let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
-        let kid = format!("did:key:{multikey}#{multikey}");
+        let kid = KeyId::DidKey(multikey).to_string();
 
         // We need a separate keystore for the verifier: it must not see the
         // log's DID via keystore (but log_path provides it). The store is unused

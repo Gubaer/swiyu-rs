@@ -23,6 +23,7 @@ use crate::did::DID;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry, eddsa_jcs_2022_hash};
+use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
 
 #[derive(Debug)]
@@ -329,20 +330,22 @@ fn verify_proof(
             entry: i,
             message: "verificationMethod missing or not a string".into(),
         })?;
-    let multikey = parse_did_key_vm(vm).ok_or_else(|| MalformedProof {
-        entry: i,
-        message: format!("verificationMethod '{vm}' is not did:key:<mk>#<mk>"),
-    })?;
+    let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(vm) else {
+        return Err(MalformedProof {
+            entry: i,
+            message: format!("verificationMethod '{vm}' is not did:key:<mk>#<mk>"),
+        });
+    };
 
-    if !auth_keys.iter().any(|k| k == multikey) {
+    if !auth_keys.contains(&multikey) {
         return Err(ProofKeyNotAuthorized {
             entry: i,
             verification_method: vm.to_string(),
-            multikey: multikey.to_string(),
+            multikey,
         });
     }
 
-    let vk = PublicKeyMultibase::from_str(multikey)
+    let vk = PublicKeyMultibase::from_str(&multikey)
         .and_then(|multibase| VerifyingKey::try_from(&multibase))
         .map_err(|e| MalformedProof {
             entry: i,
@@ -379,15 +382,6 @@ fn verify_proof(
         .map_err(|_| SignatureInvalid(i))?;
 
     Ok(())
-}
-
-fn parse_did_key_vm(vm: &str) -> Option<&str> {
-    let after_prefix = vm.strip_prefix("did:key:")?;
-    let (mk1, mk2) = after_prefix.split_once('#')?;
-    if mk1 != mk2 {
-        return None;
-    }
-    Some(mk1)
 }
 
 #[cfg(test)]

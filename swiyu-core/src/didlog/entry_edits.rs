@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use super::DIDLogEntry;
 use super::scid::{derive_entry_hash, derive_scid};
 use crate::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use crate::key_id::KeyId;
 use crate::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
 
 /// Removes the `proof` field from a serialised entry so the SCID and
@@ -56,7 +57,7 @@ fn sign_entry(entry: &mut Value, signing_key: &SigningKey, created: &str) {
     let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
     let config = ProofConfig {
         cryptosuite: Cryptosuite::EddsaJcs2022,
-        verification_method: format!("did:key:{multikey}#{multikey}"),
+        verification_method: KeyId::DidKey(multikey).to_string(),
         proof_purpose: ProofPurpose::AssertionMethod,
         created: created.to_string(),
     };

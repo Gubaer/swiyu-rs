@@ -3,6 +3,7 @@ pub mod diddoc;
 pub mod didjwk;
 pub mod didlog;
 pub mod jws;
+pub mod key_id;
 pub mod key_role;
 mod multibase;
 pub mod oid4vci;
