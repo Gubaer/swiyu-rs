@@ -94,7 +94,8 @@ pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
     }
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
-    write_show(&loaded, format, args.out.as_deref(), args.force)
+    let body = render_show(&loaded, format);
+    write_body(&body, args.out.as_deref(), args.force, format)
 }
 
 pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
@@ -108,7 +109,8 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let idx = resolve_selector(selector, &loaded.log)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
-    write_entry(&loaded, idx, format, args.out.as_deref(), args.force)
+    let body = render_entry(&loaded, idx, format);
+    write_body(&body, args.out.as_deref(), args.force, format)
 }
 
 // ---------------------------------------------------------------------------
@@ -356,27 +358,6 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .map_err(LogError::WriteStdout)?;
     }
     Ok(())
-}
-
-fn write_show(
-    loaded: &PersistedDIDLog,
-    format: Format,
-    out: Option<&Path>,
-    force: bool,
-) -> Result<(), LogError> {
-    let body = render_show(loaded, format);
-    write_body(&body, out, force, format)
-}
-
-fn write_entry(
-    loaded: &PersistedDIDLog,
-    index: usize,
-    format: Format,
-    out: Option<&Path>,
-    force: bool,
-) -> Result<(), LogError> {
-    let body = render_entry(loaded, index, format);
-    write_body(&body, out, force, format)
 }
 
 fn render_show(loaded: &PersistedDIDLog, format: Format) -> String {
