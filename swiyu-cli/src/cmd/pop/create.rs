@@ -17,11 +17,12 @@ use swiyu_core::jws::VerifyingKey;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
-use crate::cmd::{ResolveError, resolve_entry};
-use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, key_role_file_stem};
+use crate::keystore::{
+    DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, key_role_file_stem,
+};
 
 pub struct CreatePopArgs {
-    pub did: String,
+    pub did: DIDTarget,
     /// Local DID log to take the key ids from; `None` fetches the published
     /// log of `did` over HTTPS.
     pub input: Option<PathBuf>,
@@ -63,8 +64,6 @@ pub enum CreatePopError {
     #[error(transparent)]
     Log(#[from] LogError),
     #[error(transparent)]
-    Resolve(#[from] ResolveError),
-    #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
 }
 
@@ -76,7 +75,7 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
         return Err(CreatePopError::ForceWithoutOut);
     }
 
-    let entry = resolve_entry(store, &args.did)?;
+    let entry = store.lookup_target(&args.did)?;
     let nonce = match args.nonce {
         Some(n) => n,
         None => {
@@ -265,7 +264,7 @@ mod tests {
         cmd_create_pop(
             store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(log_path.to_path_buf()),
                 role,
                 nonce: nonce.map(String::from),
@@ -374,7 +373,7 @@ mod tests {
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -394,7 +393,7 @@ mod tests {
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -415,7 +414,7 @@ mod tests {
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: "0a1b2c3d4e5f".into(),
+                did: DIDTarget::Hash("0a1b2c3d4e5f".into()),
                 input: None,
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -428,7 +427,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             err,
-            CreatePopError::Resolve(ResolveError::NotFound(_))
+            CreatePopError::KeyStore(KeyStoreError::NotFound(_))
         ));
     }
 
@@ -454,7 +453,7 @@ mod tests {
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -482,7 +481,7 @@ mod tests {
         cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -553,7 +552,7 @@ mod tests {
         let error = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(log_path.clone()),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -581,7 +580,7 @@ mod tests {
         let error = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(other_log_path),
                 role: KeyRole::Assertion,
                 nonce: Some("x".into()),
@@ -603,7 +602,7 @@ mod tests {
         cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(outdir.path().join("does-not-exist.jsonl")),
                 role: KeyRole::Authorized,
                 nonce: Some("x".into()),

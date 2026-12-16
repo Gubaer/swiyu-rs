@@ -14,14 +14,14 @@ use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::iso8601;
-use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 
 const IAT_SKEW_SECS: u64 = 60;
 
 pub struct VerifyPopArgs {
     pub jwt: Option<String>,
     pub jwt_file: Option<PathBuf>,
-    pub did: Option<String>,
+    pub did: Option<DIDTarget>,
     pub input: Option<PathBuf>,
     pub nonce: Option<String>,
     pub allow_expired: bool,
@@ -470,7 +470,7 @@ mod tests {
         cmd_create_pop(
             store,
             CreatePopArgs {
-                did: entry.hash().to_string(),
+                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: log_path.map(Path::to_path_buf),
                 role,
                 nonce: Some(nonce.into()),

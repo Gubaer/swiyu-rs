@@ -13,15 +13,15 @@ use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
 use crate::cmd::http::{FetchOutcome, fetch_text};
-use crate::cmd::{iso8601, resolve_did};
-use crate::keystore::KeyStore;
+use crate::cmd::iso8601;
+use crate::keystore::{DIDTarget, KeyStore};
 
 use super::TrustError;
 
 pub use super::TrustError as VerifyError;
 
 pub struct VerifyArgs {
-    pub did: String,
+    pub did: DIDTarget,
     pub trust_registry_url: Option<String>,
     pub trust_issuer: Option<DID>,
 }
@@ -37,7 +37,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
         .trust_registry_url
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
     let expected_issuer = args.trust_issuer.ok_or(TrustError::TrustIssuerMissing)?;
-    let did = resolve_did(store, &args.did)?;
+    let did = store.resolve_did(&args.did)?;
 
     let jwts = super::fetch_statements(&base_url, &did)?;
 

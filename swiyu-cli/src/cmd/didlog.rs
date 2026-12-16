@@ -12,8 +12,7 @@ use swiyu_core::didlog::{DIDLog, DIDLogError};
 
 use crate::cmd::file::{self, OutputError};
 use crate::cmd::http::{self, FetchError, FetchOutcome};
-use crate::cmd::{ResolveError, resolve_did};
-use crate::keystore::{KeyStore, KeyStoreError};
+use crate::keystore::{DIDTarget, KeyStore, KeyStoreError};
 
 const DEFAULT_INPUT: &str = "did.jsonl";
 
@@ -40,26 +39,22 @@ pub enum LogError {
     #[error(transparent)]
     Fetch(#[from] FetchError),
     #[error(transparent)]
-    Resolve(#[from] ResolveError),
-    #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error("DID log parse error: {0}")]
     LogParse(#[from] DIDLogError),
     #[error("DID log failed verification: {0}")]
     Verification(#[from] DIDLogVerifyError),
-    #[error("invalid --at selector '{0}': must be 'latest' or a positive integer")]
-    BadSelector(String),
     #[error("no entry at index {index} (log has {total} entries)")]
     IndexOutOfRange { index: usize, total: usize },
 }
 
 pub struct ListArgs {
-    pub did: Option<String>,
+    pub did: Option<DIDTarget>,
     pub input: Option<PathBuf>,
 }
 
 pub struct ShowArgs {
-    pub did: Option<String>,
+    pub did: Option<DIDTarget>,
     pub input: Option<PathBuf>,
     pub out: Option<PathBuf>,
     pub force: bool,
@@ -68,9 +63,9 @@ pub struct ShowArgs {
 }
 
 pub struct EntryArgs {
-    pub did: Option<String>,
+    pub did: Option<DIDTarget>,
     pub input: Option<PathBuf>,
-    pub at: Option<String>,
+    pub at: Selector,
     pub out: Option<PathBuf>,
     pub force: bool,
     pub raw: bool,
@@ -103,9 +98,8 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
     if args.force && args.out.is_none() {
         return Err(LogError::ForceWithoutOut);
     }
-    let selector = parse_selector(args.at.as_deref().unwrap_or("latest"))?;
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
-    let idx = resolve_selector(selector, &loaded.log)?;
+    let idx = args.at.position_in(&loaded.log)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     let body = loaded.render_entry(idx, format);
     file::write_output(&body, args.out.as_deref(), args.force)?;
@@ -141,12 +135,12 @@ impl DIDLogSource {
     /// `did.jsonl` in the current directory. Giving both is an error.
     pub(crate) fn from_args(
         store: &KeyStore,
-        did: Option<String>,
+        did: Option<DIDTarget>,
         input: Option<PathBuf>,
     ) -> Result<Self, LogError> {
         match (did, input) {
             (Some(_), Some(_)) => Err(LogError::AmbiguousSource),
-            (Some(target), None) => Ok(Self::Did(resolve_did(store, &target)?)),
+            (Some(target), None) => Ok(Self::Did(store.resolve_did(&target)?)),
             (None, Some(path)) => Ok(Self::File(path)),
             (None, None) => Ok(Self::File(PathBuf::from(DEFAULT_INPUT))),
         }
@@ -236,36 +230,48 @@ fn fetch_log(url: &str) -> Result<String, LogError> {
 // ---------------------------------------------------------------------------
 // Selector
 
+// The entry `didlog entry --at` selects: `latest` or a 1-based index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Selector {
+pub enum Selector {
     Latest,
     Index(usize),
 }
 
-fn parse_selector(s: &str) -> Result<Selector, LogError> {
-    if s == "latest" {
-        return Ok(Selector::Latest);
-    }
-    match s.parse::<usize>() {
-        Ok(n) if n >= 1 => Ok(Selector::Index(n)),
-        _ => Err(LogError::BadSelector(s.to_string())),
+#[derive(Debug, thiserror::Error)]
+#[error("invalid selector '{0}': must be 'latest' or a positive integer")]
+pub struct InvalidSelector(String);
+
+impl FromStr for Selector {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "latest" {
+            return Ok(Self::Latest);
+        }
+        match text.parse::<usize>() {
+            Ok(index) if index >= 1 => Ok(Self::Index(index)),
+            _ => Err(InvalidSelector(text.to_string())),
+        }
     }
 }
 
-fn resolve_selector(selector: Selector, log: &DIDLog) -> Result<usize, LogError> {
-    let total = log.entries().len();
-    match selector {
-        Selector::Latest => {
-            if total == 0 {
-                return Err(LogError::IndexOutOfRange { index: 1, total });
+impl Selector {
+    // The 0-based position of the selected entry in `log`.
+    fn position_in(self, log: &DIDLog) -> Result<usize, LogError> {
+        let total = log.entries().len();
+        match self {
+            Self::Latest => {
+                if total == 0 {
+                    return Err(LogError::IndexOutOfRange { index: 1, total });
+                }
+                Ok(total - 1)
             }
-            Ok(total - 1)
-        }
-        Selector::Index(n) => {
-            if n > total {
-                return Err(LogError::IndexOutOfRange { index: n, total });
+            Self::Index(index) => {
+                if index > total {
+                    return Err(LogError::IndexOutOfRange { index, total });
+                }
+                Ok(index - 1)
             }
-            Ok(n - 1)
         }
     }
 }
@@ -395,25 +401,22 @@ mod tests {
 
     #[test]
     fn parse_selector_latest() {
-        assert_eq!(parse_selector("latest").unwrap(), Selector::Latest);
+        assert_eq!(Selector::from_str("latest").unwrap(), Selector::Latest);
     }
 
     #[test]
     fn parse_selector_numeric() {
-        assert_eq!(parse_selector("3").unwrap(), Selector::Index(3));
+        assert_eq!(Selector::from_str("3").unwrap(), Selector::Index(3));
     }
 
     #[test]
     fn parse_selector_rejects_zero() {
-        assert!(matches!(parse_selector("0"), Err(LogError::BadSelector(_))));
+        assert!(Selector::from_str("0").is_err());
     }
 
     #[test]
     fn parse_selector_rejects_non_numeric() {
-        assert!(matches!(
-            parse_selector("1-QmAbc"),
-            Err(LogError::BadSelector(_))
-        ));
+        assert!(Selector::from_str("1-QmAbc").is_err());
     }
 
     #[test]

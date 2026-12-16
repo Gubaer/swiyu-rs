@@ -19,13 +19,13 @@ use swiyu_core::didlog::entry_edits::finish_update_entry;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, WriteLogError};
 use crate::cmd::{RegistryArgsError, require_registry_credentials};
-use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::keystore::{DIDTarget, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
 
 // Where `did rotate` and `did deactivate` read the DID log from, and where the
 // log with the new entry goes.
 pub struct LogUpdateArgs {
-    pub did: Option<String>,
+    pub did: Option<DIDTarget>,
     pub input: Option<PathBuf>,
     pub out: Option<PathBuf>,
     pub force: bool,

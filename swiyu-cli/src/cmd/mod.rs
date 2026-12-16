@@ -6,15 +6,8 @@ pub mod key;
 pub mod pop;
 pub mod trust;
 
-use std::str::FromStr;
-
 use chrono::{DateTime, SecondsFormat};
 use tokio::runtime::Builder;
-use tracing::debug;
-
-use swiyu_core::did::{DID, DIDError};
-
-use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError, is_entry_hash};
 
 /// Drives a single async call to completion from swiyu-cli's otherwise
 /// synchronous command code, used to invoke the async `swiyu-registries`
@@ -64,56 +57,4 @@ pub(crate) fn require_registry_credentials(
     let registry_url =
         registry_url.ok_or(RegistryArgsError::RegistryUrlMissing(no_publish_hint))?;
     Ok((partner_id, registry_url))
-}
-
-/// Errors common to the `<hash|did>` resolution helpers below. Each command's error
-/// type wraps this via `#[from] ResolveError` (transparent), so `?` propagates cleanly
-/// from `resolve_did` / `resolve_entry` into any command function.
-#[derive(Debug, thiserror::Error)]
-pub enum ResolveError {
-    #[error("no entry found for '{0}'")]
-    NotFound(String),
-    #[error(transparent)]
-    Did(#[from] DIDError),
-    #[error(transparent)]
-    KeyStore(#[from] KeyStoreError),
-}
-
-/// Resolves a `<hash|did>` target to a [`DID`].
-///
-/// A 12-character ASCII-hex string is treated as a BLAKE3 hash and looked up in the
-/// key store and the entry's DID is returned. Anything
-/// else is parsed directly via the `FromStr` impl on [`DID`] without consulting the
-/// key store — this means foreign DIDs (e.g. an issuer DID looked up at the trust
-/// registry) are accepted even when they aren't present locally.
-pub(crate) fn resolve_did(store: &KeyStore, target: &str) -> Result<DID, ResolveError> {
-    if is_entry_hash(target) {
-        debug!("resolving '{target}' as BLAKE3 hash via key store");
-        let entry = store
-            .lookup_by_hash(target)?
-            .ok_or_else(|| ResolveError::NotFound(target.to_string()))?;
-        Ok(entry.did().clone())
-    } else {
-        debug!("resolving '{target}' as DID string");
-        Ok(DID::from_str(target)?)
-    }
-}
-
-/// Resolves a `<hash|did>` target to a [`KeyStoreEntry`].
-///
-/// Both forms require the entry to exist locally — used by commands that need access
-/// to the DID's keys (e.g. `key show`, `pop create`).
-pub(crate) fn resolve_entry(store: &KeyStore, target: &str) -> Result<KeyStoreEntry, ResolveError> {
-    if is_entry_hash(target) {
-        debug!("resolving '{target}' as BLAKE3 hash via key store");
-        store
-            .lookup_by_hash(target)?
-            .ok_or_else(|| ResolveError::NotFound(target.to_string()))
-    } else {
-        debug!("resolving '{target}' as DID string");
-        let did = DID::from_str(target)?;
-        store
-            .lookup(&did)?
-            .ok_or_else(|| ResolveError::NotFound(target.to_string()))
-    }
 }

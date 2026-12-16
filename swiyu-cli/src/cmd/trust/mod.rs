@@ -11,9 +11,10 @@ use swiyu_core::truststatement::{IdentityTrustStatement, IdentityTrustStatementE
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::trust::TrustRegistryClient;
 
+use crate::cmd::block_on;
 use crate::cmd::didlog::LogError;
 use crate::cmd::http::FetchError;
-use crate::cmd::{ResolveError, block_on};
+use crate::keystore::KeyStoreError;
 
 #[cfg(test)]
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -51,7 +52,7 @@ pub enum TrustError {
     #[error(transparent)]
     Fetch(#[from] FetchError),
     #[error(transparent)]
-    Resolve(#[from] ResolveError),
+    KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
     DidDoc(#[from] DIDDocError),
 }

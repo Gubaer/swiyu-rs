@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use swiyu_core::did::DID;
 use swiyu_core::truststatement::IdentityTrustStatement;
 
-use crate::cmd::{iso8601, resolve_did};
-use crate::keystore::KeyStore;
+use crate::cmd::iso8601;
+use crate::keystore::{DIDTarget, KeyStore};
 
 use super::{TrustError, parse_statements};
 
@@ -12,7 +12,7 @@ use super::{TrustError, parse_statements};
 pub use super::TrustError as LookupError;
 
 pub struct LookupArgs {
-    pub did: String,
+    pub did: DIDTarget,
     pub trust_registry_url: Option<String>,
     pub raw: bool,
 }
@@ -27,7 +27,7 @@ pub fn cmd_lookup(store: &KeyStore, args: LookupArgs) -> Result<LookupOutcome, L
     let base_url = args
         .trust_registry_url
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
-    let did = resolve_did(store, &args.did)?;
+    let did = store.resolve_did(&args.did)?;
     let jwts = super::fetch_statements(&base_url, &did)?;
     process_statements(&did, jwts, args.raw)
 }

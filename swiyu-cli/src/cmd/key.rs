@@ -3,8 +3,7 @@ use std::path::PathBuf;
 
 use tracing::debug;
 
-use crate::cmd::resolve_entry;
-use crate::keystore::{KeyRole, KeyStore, key_role_file_stem};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, key_role_file_stem};
 
 pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn Error>> {
     let entries = store.list()?;
@@ -15,8 +14,8 @@ pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub fn cmd_versions(store: &KeyStore, target: &str) -> Result<(), Box<dyn Error>> {
-    let entry = resolve_entry(store, target)?;
+pub fn cmd_versions(store: &KeyStore, target: &DIDTarget) -> Result<(), Box<dyn Error>> {
+    let entry = store.lookup_target(target)?;
     let versions = entry.all_versions()?;
     debug!(
         "entry {} has {} version(s) on disk",
@@ -59,11 +58,11 @@ pub fn cmd_versions(store: &KeyStore, target: &str) -> Result<(), Box<dyn Error>
 
 pub fn cmd_show(
     store: &KeyStore,
-    target: &str,
+    target: &DIDTarget,
     role: Option<KeyRole>,
     version: Option<u32>,
 ) -> Result<(), Box<dyn Error>> {
-    let entry = resolve_entry(store, target)?;
+    let entry = store.lookup_target(target)?;
     match role {
         Some(key_role) => {
             debug!(
@@ -96,13 +95,13 @@ pub fn cmd_show(
 
 pub fn cmd_export(
     store: &KeyStore,
-    target: &str,
+    target: &DIDTarget,
     role: KeyRole,
     out: PathBuf,
     private: bool,
     version: Option<u32>,
 ) -> Result<(), Box<dyn Error>> {
-    let entry = resolve_entry(store, target)?;
+    let entry = store.lookup_target(target)?;
     let visibility = if private { "private" } else { "public" };
     debug!(
         "exporting {} {} key to {}",

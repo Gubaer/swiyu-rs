@@ -13,7 +13,7 @@ use swiyu_core::did::DID;
 // here puts `keystore` and `crypto` in the crate root so the `cmd` submodules
 // keep resolving `crate::keystore` / `crate::crypto` unchanged.
 use swiyu_cli::crypto;
-use swiyu_cli::keystore::{self, KeyRole, KeyStore};
+use swiyu_cli::keystore::{self, DIDTarget, KeyRole, KeyStore};
 
 #[derive(Parser)]
 #[command(
@@ -133,7 +133,7 @@ enum PopCommand {
     Create {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
-        did: String,
+        did: DIDTarget,
         /// Local DID log to take the key id (`kid`) from. Default: fetch the DID's published log over HTTPS. Not needed for --role authorized.
         #[arg(long)]
         input: Option<PathBuf>,
@@ -196,7 +196,7 @@ struct SwiyuRegistryArgs {
 struct DidOrInputArgs {
     /// Full DID string or 12-character BLAKE3 hash; resolved to an HTTPS URL and fetched.
     #[arg(long, conflicts_with = "input")]
-    did: Option<String>,
+    did: Option<DIDTarget>,
     /// Local DID log file (defaults to `did.jsonl`).
     #[arg(long)]
     input: Option<PathBuf>,
@@ -255,8 +255,8 @@ enum DidlogCommand {
         #[command(flatten)]
         source: DidOrInputArgs,
         /// Entry selector: `latest` (default) or a 1-based numeric index.
-        #[arg(long)]
-        at: Option<String>,
+        #[arg(long, default_value = "latest")]
+        at: cmd::didlog::Selector,
         /// Write to this file instead of stdout. Default file format is raw JSONL.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -278,7 +278,7 @@ enum TrustCommand {
     Lookup {
         /// Subject DID — full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
-        did: String,
+        did: DIDTarget,
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
@@ -290,7 +290,7 @@ enum TrustCommand {
     Verify {
         /// Subject DID — full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
-        did: String,
+        did: DIDTarget,
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
@@ -320,13 +320,13 @@ enum KeyCommand {
     Versions {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
-        did: String,
+        did: DIDTarget,
     },
     /// Display public key(s) for an entry.
     Show {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
-        did: String,
+        did: DIDTarget,
         /// Show only the key for this role; omit to show all three.
         #[arg(long)]
         role: Option<Role>,
@@ -338,7 +338,7 @@ enum KeyCommand {
     Export {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
-        did: String,
+        did: DIDTarget,
         /// The key role to export.
         #[arg(long, required = true)]
         role: Role,

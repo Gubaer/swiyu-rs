@@ -16,6 +16,7 @@
 //! side effect of DID operations (`generate`/`commit`, `update`) and can only be read or
 //! exported afterwards.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -504,6 +505,26 @@ impl KeyStore {
         }))
     }
 
+    /// The DID `target` names. A DID is returned as it is, even without a key
+    /// store entry (e.g. an issuer DID looked up at the trust registry); a hash
+    /// must name an existing entry.
+    pub fn resolve_did(&self, target: &DIDTarget) -> KeyStoreResult<DID> {
+        match target {
+            DIDTarget::Did(did) => Ok(did.clone()),
+            DIDTarget::Hash(_) => Ok(self.lookup_target(target)?.did),
+        }
+    }
+
+    /// The key store entry `target` names; it must exist.
+    pub fn lookup_target(&self, target: &DIDTarget) -> KeyStoreResult<KeyStoreEntry> {
+        debug!("resolving '{target}' via the key store");
+        let entry = match target {
+            DIDTarget::Hash(hash) => self.lookup_by_hash(hash)?,
+            DIDTarget::Did(did) => self.lookup(did)?,
+        };
+        entry.ok_or_else(|| KeyStoreError::NotFound(target.to_string()))
+    }
+
     /// Removes the entry for `did` and all its contents.
     ///
     /// # Errors
@@ -552,6 +573,35 @@ const HASH_LEN: usize = 12;
 /// Whether `text` has the form of a key store entry hash: 12 hex characters.
 pub fn is_entry_hash(text: &str) -> bool {
     text.len() == HASH_LEN && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// A DID given on the command line, either directly or as the hash of its key
+/// store entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DIDTarget {
+    Hash(String),
+    Did(DID),
+}
+
+impl FromStr for DIDTarget {
+    type Err = DIDError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if is_entry_hash(text) {
+            Ok(Self::Hash(text.to_string()))
+        } else {
+            Ok(Self::Did(DID::from_str(text)?))
+        }
+    }
+}
+
+impl fmt::Display for DIDTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Hash(hash) => f.write_str(hash),
+            Self::Did(did) => write!(f, "{did}"),
+        }
+    }
 }
 
 /// Returns the 12-character BLAKE3 hex prefix used as the on-disk subdirectory name for `did`.
@@ -815,5 +865,27 @@ mod tests {
         assert!(!is_entry_hash("abc123"));
         assert!(!is_entry_hash("did:webvh:abc"));
         assert!(!is_entry_hash("0123456789xy"));
+    }
+
+    #[test]
+    fn a_target_is_a_hash_or_a_did() {
+        assert_eq!(
+            DIDTarget::from_str("0a1b2c3d4e5f").unwrap(),
+            DIDTarget::Hash("0a1b2c3d4e5f".into())
+        );
+        assert_eq!(
+            DIDTarget::from_str(&test_did().to_string()).unwrap(),
+            DIDTarget::Did(test_did())
+        );
+        assert!(DIDTarget::from_str("not-a-did").is_err());
+    }
+
+    #[test]
+    fn lookup_target_reports_an_unknown_hash() {
+        let (_dir, store) = temp_store();
+        let error = store
+            .lookup_target(&DIDTarget::Hash("0a1b2c3d4e5f".into()))
+            .unwrap_err();
+        assert!(matches!(error, KeyStoreError::NotFound(_)));
     }
 }
