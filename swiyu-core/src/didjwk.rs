@@ -4,7 +4,10 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::diddoc::{DIDDoc, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef};
+use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256};
+use crate::diddoc::{
+    DIDDoc, JSON_WEB_KEY_2020, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
+};
 
 const PREFIX: &str = "did:jwk:";
 
@@ -126,7 +129,7 @@ impl From<DIDJwk> for DIDDoc {
         let vm_id = format!("{did}#0");
         let vm = VerificationMethod::new(
             vm_id.clone(),
-            "JsonWebKey2020".into(),
+            JSON_WEB_KEY_2020.into(),
             did.clone(),
             PublicKey::Jwk(Box::new(jwk)),
         );
@@ -226,8 +229,8 @@ impl fmt::Display for DIDJwk {
 
 fn validate_curve(jwk: &PublicKeyJWK) -> Result<(), DIDJwkError> {
     match jwk {
-        PublicKeyJWK::OKP(k) if k.crv() == "Ed25519" => Ok(()),
-        PublicKeyJWK::EC(k) if k.crv() == "P-256" => Ok(()),
+        PublicKeyJWK::OKP(k) if k.crv() == CURVE_ED25519 => Ok(()),
+        PublicKeyJWK::EC(k) if k.crv() == CURVE_P256 => Ok(()),
         PublicKeyJWK::OKP(k) => Err(DIDJwkError::UnsupportedAlgorithm(format!(
             "OKP/{}",
             k.crv()

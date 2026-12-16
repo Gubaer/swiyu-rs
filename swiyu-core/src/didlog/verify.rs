@@ -19,7 +19,7 @@ use std::str::FromStr;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
 
-use crate::did::DID;
+use crate::did::{DID, SCID_PLACEHOLDER};
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry, eddsa_jcs_2022_hash};
@@ -259,7 +259,7 @@ fn verify_entry(
             entry: i,
             message: format!("serialize for SCID re-derivation: {e}"),
         })?;
-        let prelim_str = s.replace(claimed_scid, "{SCID}");
+        let prelim_str = s.replace(claimed_scid, SCID_PLACEHOLDER);
         let prelim: Value = serde_json::from_str(&prelim_str).map_err(|e| MalformedEntry {
             entry: i,
             message: format!("re-parse preliminary form: {e}"),

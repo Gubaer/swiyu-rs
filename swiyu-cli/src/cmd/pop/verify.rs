@@ -10,7 +10,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
-use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
+use swiyu_core::jws::{CompactJws, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::iso8601;
@@ -138,7 +138,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         .get("alg")
         .and_then(Value::as_str)
         .ok_or_else(|| VerifyPopError::JwtMalformed("missing 'alg' in header".into()))?;
-    if alg != "EdDSA" && alg != "ES256" {
+    if !SUPPORTED_ALGS.contains(&alg) {
         return Err(VerifyPopError::UnsupportedAlg(alg.to_string()));
     }
 

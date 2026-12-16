@@ -12,6 +12,11 @@ use std::fmt;
 use std::str::FromStr;
 
 use super::{DIDDocError, DIDDocResult};
+
+/// JWK `crv` of P-256 keys.
+pub const CURVE_P256: &str = "P-256";
+/// JWK `crv` of Ed25519 keys.
+pub const CURVE_ED25519: &str = "Ed25519";
 use crate::multibase::{decode_base58btc, encode_base58btc};
 
 /// Intended use of a JWK key (RFC 7517 §4.2).
@@ -117,7 +122,7 @@ impl ECKey {
     pub fn from_p256_coordinates(x_bytes: &[u8], y_bytes: &[u8]) -> Self {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
         Self::new(
-            "P-256".into(),
+            CURVE_P256.into(),
             URL_SAFE_NO_PAD.encode(x_bytes),
             URL_SAFE_NO_PAD.encode(y_bytes),
         )
@@ -205,7 +210,7 @@ impl TryFrom<&ECKey> for EcdsaVerifyingKey {
     fn try_from(key: &ECKey) -> Result<Self, Self::Error> {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
-        if key.crv != "P-256" {
+        if key.crv != CURVE_P256 {
             return Err(ECKeyError::UnsupportedCurve(key.crv.clone()));
         }
         let x_bytes =
@@ -265,7 +270,7 @@ impl OKPKey {
     /// [rfc8037]: https://www.rfc-editor.org/rfc/rfc8037#section-2
     pub fn from_ed25519_bytes(key_bytes: &[u8; 32]) -> Self {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-        Self::new("Ed25519".into(), URL_SAFE_NO_PAD.encode(key_bytes))
+        Self::new(CURVE_ED25519.into(), URL_SAFE_NO_PAD.encode(key_bytes))
     }
 
     pub fn crv(&self) -> &str {

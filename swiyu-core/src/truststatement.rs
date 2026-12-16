@@ -26,8 +26,6 @@ pub const IDENTITY_TRUST_STATEMENT_TYP: &str = "swiyu-identity-trust-statement+j
 /// Accepted `profile_version` prefix: any 1.x of the Swiss Profile Trust.
 const PROFILE_VERSION_PREFIX: &str = "swiss-profile-trust:1.";
 
-const SUPPORTED_ALG: &str = "ES256";
-
 const LOCALIZED_ENTITY_NAME_PREFIX: &str = "entity_name#";
 
 #[derive(Debug)]
@@ -73,7 +71,11 @@ impl fmt::Display for IdentityTrustStatementError {
                 "profile_version '{version}' is not supported (expected swiss-profile-trust:1.x)"
             ),
             Self::UnsupportedAlg(alg) => {
-                write!(f, "alg '{alg}' is not supported (expected {SUPPORTED_ALG})")
+                write!(
+                    f,
+                    "alg '{alg}' is not supported (expected {})",
+                    jws::ALG_ES256
+                )
             }
             Self::InvalidKid { kid, source } => write!(f, "kid '{kid}' is invalid: {source}"),
             Self::InvalidSubject { sub, source } => write!(f, "sub '{sub}' is invalid: {source}"),
@@ -222,7 +224,7 @@ fn check_header(header: &Map<String, Value>) -> Result<HeaderFields, IdentityTru
         ));
     }
     let alg = header_string(header, "alg")?;
-    if alg != SUPPORTED_ALG {
+    if alg != jws::ALG_ES256 {
         return Err(IdentityTrustStatementError::UnsupportedAlg(alg));
     }
     let kid = header_string(header, "kid")?;

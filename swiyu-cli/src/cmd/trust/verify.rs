@@ -7,7 +7,7 @@ use swiyu_core::key_id::VerificationMethodId;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDoc;
-use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
+use swiyu_core::jws::{ALG_ES256, CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 
@@ -315,7 +315,7 @@ fn find_verifying_key(
         kid: Box::new(kid.clone()),
         source,
     })?;
-    if key.alg() != "ES256" {
+    if key.alg() != ALG_ES256 {
         return Err(IssuerKeyError::NotEs256(key.alg()));
     }
     Ok(key)
@@ -362,7 +362,7 @@ fn parse_and_verify_status_list(
         .get("alg")
         .and_then(Value::as_str)
         .unwrap_or("(missing)");
-    if alg != "ES256" {
+    if alg != ALG_ES256 {
         return Err(VerifyError::StatusListMalformed {
             url: url.to_string(),
             reason: format!("unsupported alg '{alg}' (expected ES256)"),

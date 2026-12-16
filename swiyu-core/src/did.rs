@@ -4,6 +4,13 @@ use std::str::FromStr;
 
 const PREFIX: &str = "did:webvh:";
 
+/// The `method` parameter of a did:webvh 1.0 DID log.
+pub const METHOD_VERSION: &str = "did:webvh:1.0";
+
+/// Stands in for the SCID before it is known: in the DID of a genesis entry
+/// and in its `versionId`.
+pub const SCID_PLACEHOLDER: &str = "{SCID}";
+
 /// A DID (Decentralized Identifier) according to the
 /// [did:webvh v1.0][did-webvh-v1-0] specification, as used in the Swiss Trust
 /// Infrastructure for the Swiss E-ID.
@@ -112,7 +119,7 @@ impl DID {
 
 impl fmt::Display for DID {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let scid = self.scid.as_deref().unwrap_or("{SCID}");
+        let scid = self.scid.as_deref().unwrap_or(SCID_PLACEHOLDER);
         write!(f, "{PREFIX}{scid}:{}", self.domain)?;
         if let Some(path) = &self.path {
             write!(f, ":{path}")?;

@@ -17,6 +17,8 @@
 
 use serde_json::{Value, json};
 
+use crate::jws;
+
 /// `profile_version` an issuer's credential issuer metadata must carry.
 pub const PROFILE_VERSION: &str = "swiss-profile-issuance:1.0.0";
 
@@ -26,7 +28,7 @@ pub const PROFILE_VERSION: &str = "swiss-profile-issuance:1.0.0";
 pub const FORMAT: &str = "dc+sd-jwt";
 
 /// JOSE algorithm ES256: ECDSA over the P-256 curve.
-pub const SIGNING_ALG_ES256: &str = "ES256";
+pub const SIGNING_ALG_ES256: &str = jws::ALG_ES256;
 
 /// JOSE algorithm Ed25519 (RFC 9864), the fully-specified name for
 /// EdDSA over Ed25519. SWIYU uses this name, not `EdDSA`.

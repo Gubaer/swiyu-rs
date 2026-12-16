@@ -15,6 +15,9 @@ pub type DIDDocResult<T> = Result<T, DIDDocError>;
 /// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
 pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
 
+/// Verification method `type` of a key given as `publicKeyJwk`.
+pub const JSON_WEB_KEY_2020: &str = "JsonWebKey2020";
+
 #[derive(Debug, PartialEq)]
 pub enum DIDDocError {
     MissingField(String),
@@ -230,13 +233,13 @@ impl DIDDoc {
         let mut doc = DIDDoc::new(did.to_string())
             .add_verification_method(VerificationMethod::new(
                 auth_vm_id.clone(),
-                "JsonWebKey2020".into(),
+                JSON_WEB_KEY_2020.into(),
                 did.to_string(),
                 auth_key,
             ))
             .add_verification_method(VerificationMethod::new(
                 assert_vm_id.clone(),
-                "JsonWebKey2020".into(),
+                JSON_WEB_KEY_2020.into(),
                 did.to_string(),
                 assert_key,
             ))

@@ -41,7 +41,15 @@ use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey as Ed25519Verify
 use p256::ecdsa::{Signature as EcdsaSignature, VerifyingKey as EcdsaVerifyingKey};
 use serde_json::{Map, Value};
 
+use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256};
 use crate::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, PublicKeyMultibase, VerificationMethod};
+
+/// JWS `alg` of Ed25519 signatures.
+pub const ALG_EDDSA: &str = "EdDSA";
+/// JWS `alg` of ECDSA P-256 signatures.
+pub const ALG_ES256: &str = "ES256";
+/// The JWS algorithms this module verifies.
+pub const SUPPORTED_ALGS: [&str; 2] = [ALG_EDDSA, ALG_ES256];
 
 #[derive(Debug)]
 pub enum JwsVerifyError {
@@ -108,8 +116,8 @@ impl VerifyingKey {
     /// JWS `alg` value matching the key's algorithm.
     pub fn alg(&self) -> &'static str {
         match self {
-            Self::Ed25519(_) => "EdDSA",
-            Self::EcdsaP256(_) => "ES256",
+            Self::Ed25519(_) => ALG_EDDSA,
+            Self::EcdsaP256(_) => ALG_ES256,
         }
     }
 
@@ -156,7 +164,7 @@ impl TryFrom<&PublicKeyJWK> for VerifyingKey {
 
     fn try_from(jwk: &PublicKeyJWK) -> Result<Self, Self::Error> {
         match jwk {
-            PublicKeyJWK::OKP(k) if k.crv() == "Ed25519" => {
+            PublicKeyJWK::OKP(k) if k.crv() == CURVE_ED25519 => {
                 let x = URL_SAFE_NO_PAD
                     .decode(k.x())
                     .map_err(|e| JwsVerifyError::MalformedJwk(format!("`x` not base64url: {e}")))?;
@@ -171,7 +179,7 @@ impl TryFrom<&PublicKeyJWK> for VerifyingKey {
                 })?;
                 Ok(VerifyingKey::Ed25519(vk))
             }
-            PublicKeyJWK::EC(k) if k.crv() == "P-256" => {
+            PublicKeyJWK::EC(k) if k.crv() == CURVE_P256 => {
                 let vk = EcdsaVerifyingKey::try_from(k)
                     .map_err(|e| JwsVerifyError::MalformedJwk(e.to_string()))?;
                 Ok(VerifyingKey::EcdsaP256(vk))
@@ -227,7 +235,7 @@ pub fn verify_with_embedded_jwk(
         .get("alg")
         .and_then(Value::as_str)
         .ok_or_else(|| JwsVerifyError::MalformedJwk("header missing `alg`".into()))?;
-    if alg != "EdDSA" && alg != "ES256" {
+    if !SUPPORTED_ALGS.contains(&alg) {
         return Err(JwsVerifyError::UnsupportedAlg(alg.to_string()));
     }
     let jwk_value = header

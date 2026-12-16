@@ -8,7 +8,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::did::{DID, DIDError};
+use crate::did::{DID, DIDError, METHOD_VERSION, SCID_PLACEHOLDER};
 use crate::diddoc::public_keys::P256PublicKey;
 use crate::diddoc::{DIDDoc, DIDDocError};
 
@@ -204,13 +204,13 @@ impl DIDLogEntry {
         now: &str,
     ) -> Self {
         let parameters = LogParameters::new_minimal(
-            "did:webvh:1.0".into(),
-            "{SCID}".into(),
+            METHOD_VERSION.into(),
+            SCID_PLACEHOLDER.into(),
             vec![authorized_multikey.into()],
         );
         let genesis_doc = DIDDoc::new_genesis(did_placeholder, authentication, assertion);
         Self::new(
-            "{SCID}".into(),
+            SCID_PLACEHOLDER.into(),
             now.into(),
             parameters,
             Value::from(genesis_doc),

@@ -13,7 +13,7 @@ use swiyu_core::key_id::KeyId;
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::jws::VerifyingKey;
+use swiyu_core::jws::{ALG_EDDSA, ALG_ES256, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
@@ -141,8 +141,8 @@ enum Signer {
 impl Signer {
     fn alg(&self) -> &'static str {
         match self {
-            Self::Eddsa(_) => "EdDSA",
-            Self::Ecdsa(_) => "ES256",
+            Self::Eddsa(_) => ALG_EDDSA,
+            Self::Ecdsa(_) => ALG_ES256,
         }
     }
 

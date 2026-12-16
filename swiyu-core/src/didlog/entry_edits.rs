@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::DIDLogEntry;
 use super::scid::{derive_entry_hash, derive_scid};
+use crate::did::SCID_PLACEHOLDER;
 use crate::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use crate::key_id::KeyId;
 use crate::proof::{Cryptosuite, DataIntegrityProof, ProofConfig, ProofPurpose};
@@ -87,8 +88,6 @@ pub fn finish_genesis_entry(entry: DIDLogEntry, signing_key: &SigningKey) -> (Va
     sign_entry(&mut value, signing_key, &created);
     (value, scid)
 }
-
-const SCID_PLACEHOLDER: &str = "{SCID}";
 
 fn replace_in_strings(value: &mut Value, from: &str, to: &str) {
     match value {
