@@ -130,7 +130,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     debug!("authorized multikey: {}", authorized_multikey);
 
     // --- placeholder DID (scid = None → displays as {SCID}) ---
-    let did_placeholder = build_did(None, &domain, path.as_deref())?;
+    let did_placeholder = DID::try_new(None, domain.clone(), path.clone())?;
     let did_placeholder_str = did_placeholder.to_string();
     debug!("DID placeholder: {}", did_placeholder_str);
 
@@ -148,7 +148,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     let (entry_value, scid) = finish_genesis_entry(entry_template, staged.authorized_signing());
     debug!("derived SCID: {}", scid);
 
-    let real_did = build_did(Some(scid), &domain, path.as_deref())?;
+    let real_did = DID::try_new(Some(scid), domain, path)?;
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 
@@ -299,14 +299,6 @@ fn url_to_did_components(url: &str) -> Result<(String, Option<String>), CreateEr
     };
 
     Ok((did_host, did_path))
-}
-
-fn build_did(
-    scid: Option<String>,
-    domain: &str,
-    path: Option<&str>,
-) -> Result<DID, swiyu_core::did::DIDError> {
-    DID::try_new(scid, domain.to_string(), path.map(str::to_string))
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
