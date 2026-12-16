@@ -8,7 +8,7 @@ use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
+use swiyu_core::didlog::{DIDLog, DIDLogError};
 
 use crate::cmd::http::{self, FetchError, FetchOutcome};
 use crate::cmd::{ResolveError, resolve_did};
@@ -362,56 +362,31 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
 
 impl PersistedDIDLog {
     fn render(&self, format: Format) -> String {
-        match format {
-            Format::Raw => {
-                let mut s = self.raw_lines.join("\n");
-                if !s.is_empty() {
-                    s.push('\n');
-                }
-                s
+        let mut s = String::new();
+        for index in 0..self.log.entries().len() {
+            if index > 0 && format == Format::Pretty {
+                // Blank line between pretty entries.
+                s.push('\n');
             }
-            Format::Pretty => {
-                let mut s = String::new();
-                for (i, entry) in self.log.entries().iter().enumerate() {
-                    if i > 0 {
-                        s.push('\n');
-                    }
-                    s.push_str(&format_pretty_header(i, entry));
-                    s.push('\n');
-                    s.push_str(&pretty_json(entry));
-                    s.push('\n');
-                }
-                s
-            }
+            s.push_str(&self.render_entry(index, format));
         }
+        s
     }
 
     fn render_entry(&self, index: usize, format: Format) -> String {
         match format {
-            Format::Raw => {
-                let mut s = self.raw_lines[index].clone();
-                s.push('\n');
-                s
-            }
+            Format::Raw => format!("{}\n", self.raw_lines[index]),
             Format::Pretty => {
                 let entry = &self.log.entries()[index];
-                let mut s = format_pretty_header(index, entry);
-                s.push('\n');
-                s.push_str(&pretty_json(entry));
-                s.push('\n');
-                s
+                // A parsed entry converts to a JSON object of strings, arrays
+                // and objects, which serde_json always serialises. So expect()
+                // is fine.
+                let json = serde_json::to_string_pretty(&Value::from(entry.clone()))
+                    .expect("log entry serialises to JSON");
+                format!("# entry {} — {}\n{json}\n", index + 1, entry.version_id())
             }
         }
     }
-}
-
-fn format_pretty_header(index: usize, entry: &DIDLogEntry) -> String {
-    format!("# entry {} — {}", index + 1, entry.version_id())
-}
-
-fn pretty_json(entry: &DIDLogEntry) -> String {
-    let value: Value = Value::from(entry.clone());
-    serde_json::to_string_pretty(&value).expect("serializable JSON value")
 }
 
 fn write_body(body: &str, out: Option<&Path>, force: bool) -> Result<(), LogError> {
