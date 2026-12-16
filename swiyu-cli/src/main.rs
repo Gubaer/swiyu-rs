@@ -518,7 +518,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 private,
                 version,
             } => cmd::key::cmd_export(&store, &did, role.into(), out, private, version),
-        },
+        }
+        .map_err(|e| e.into()),
         Command::Pop { command } => match command {
             PopCommand::Create {
                 did,

@@ -1,11 +1,10 @@
-use std::error::Error;
 use std::path::PathBuf;
 
 use tracing::debug;
 
-use crate::keystore::{DIDTarget, KeyRole, KeyStore};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 
-pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn Error>> {
+pub fn cmd_list(store: &KeyStore) -> Result<(), KeyStoreError> {
     let entries = store.list()?;
     debug!("found {} entries in key store", entries.len());
     for entry in entries {
@@ -14,7 +13,7 @@ pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub fn cmd_versions(store: &KeyStore, target: &DIDTarget) -> Result<(), Box<dyn Error>> {
+pub fn cmd_versions(store: &KeyStore, target: &DIDTarget) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
     let versions = entry.all_versions()?;
     debug!(
@@ -55,7 +54,7 @@ pub fn cmd_show(
     target: &DIDTarget,
     role: Option<KeyRole>,
     version: Option<u32>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
     match role {
         Some(key_role) => {
@@ -90,7 +89,7 @@ pub fn cmd_export(
     out: PathBuf,
     private: bool,
     version: Option<u32>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
     let visibility = if private { "private" } else { "public" };
     debug!("exporting {} {} key to {}", role, visibility, out.display());
