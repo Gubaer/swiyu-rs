@@ -9,7 +9,7 @@ use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKey, PublicKeyMultibase};
+use swiyu_core::diddoc::{DIDDocError, PublicKey, PublicKeyMultibase};
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{CompactJws, JwsVerifyError, VerifyingKey};
 
@@ -355,8 +355,7 @@ fn decode_multikey(s: &str) -> Result<VerifyingKey, VerifyPopError> {
 }
 
 fn find_vm_key_in_log(log: &DIDLog, kid: &str) -> Result<VerifyingKey, VerifyPopError> {
-    let last = log.entries().last().ok_or(VerifyPopError::EmptyLog)?;
-    let doc = DIDDoc::try_from(last.did_doc())?;
+    let doc = log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
     let vm = doc
         .verification_method()
         .iter()

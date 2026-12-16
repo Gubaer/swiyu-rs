@@ -17,7 +17,6 @@ use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{
     DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
 };
-use swiyu_core::didlog::DIDLog;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
@@ -198,7 +197,7 @@ fn resolve_role(
     if log_did != did {
         return Err(CreatePopError::DidMismatch { did, log_did });
     }
-    let document = latest_did_document(&loaded.log)?;
+    let document = loaded.log.did_doc()?.ok_or(CreatePopError::EmptyLog)?;
     match find_key_id(&document, relationship, signing_key.verifying_key()) {
         Some(kid) => Ok((kid, Signer::Ecdsa(signing_key))),
         None => Err(CreatePopError::KeyNotInDidDocument {
@@ -223,11 +222,6 @@ impl Relationship {
             Relationship::AssertionMethod => "assertionMethod",
         }
     }
-}
-
-fn latest_did_document(log: &DIDLog) -> Result<DIDDoc, CreatePopError> {
-    let last = log.entries().last().ok_or(CreatePopError::EmptyLog)?;
-    Ok(DIDDoc::try_from(last.did_doc())?)
 }
 
 /// The id of the verification method in `relationship` whose public key is

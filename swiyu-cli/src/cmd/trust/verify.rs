@@ -285,14 +285,12 @@ fn load_issuer_doc<'a>(
                 reason: e.to_string(),
             })?
             .log;
-        let last = log
-            .entries()
-            .last()
+        let doc = log
+            .did_doc()?
             .ok_or_else(|| VerifyError::IssuerResolution {
                 iss: iss_did.to_string(),
                 reason: "log is empty".into(),
             })?;
-        let doc = DIDDoc::try_from(last.did_doc())?;
         cache.insert(iss_did.to_string(), doc);
     }
     Ok(cache.get(iss_did).expect("just inserted"))

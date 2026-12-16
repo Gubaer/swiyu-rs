@@ -8,8 +8,8 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::diddoc::DIDDoc;
 use crate::diddoc::public_keys::P256PublicKey;
+use crate::diddoc::{DIDDoc, DIDDocError};
 
 pub type DIDLogResult<T> = Result<T, DIDLogError>;
 
@@ -456,6 +456,15 @@ impl DIDLog {
         Some(id.to_string())
     }
 
+    /// Returns the current DID document: the newest entry's state, or `None`
+    /// for an empty log.
+    pub fn did_doc(&self) -> Result<Option<DIDDoc>, DIDDocError> {
+        match self.entries.last() {
+            Some(last) => Ok(Some(DIDDoc::try_from(last.did_doc())?)),
+            None => Ok(None),
+        }
+    }
+
     /// Returns the update keys in force after the newest entry. An entry
     /// without `updateKeys` keeps the previous entry's keys, so this is the
     /// value of the newest entry that sets them; empty if none does.
@@ -608,6 +617,19 @@ mod tests {
     #[test]
     fn did_of_an_empty_log_is_none() {
         assert_eq!(DIDLog::new(Vec::new()).did(), None);
+    }
+
+    #[test]
+    fn did_doc_is_the_newest_document() {
+        let text = [log_line(1, json!({})), log_line(2, json!({}))].join("\n");
+        let log = DIDLog::from_str(&text).unwrap();
+        let document = log.did_doc().unwrap().unwrap();
+        assert_eq!(document.id(), "did:webvh:Qm:example.com:v2");
+    }
+
+    #[test]
+    fn did_doc_of_an_empty_log_is_none() {
+        assert_eq!(DIDLog::new(Vec::new()).did_doc(), Ok(None));
     }
 
     #[test]
