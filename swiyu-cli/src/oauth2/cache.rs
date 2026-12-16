@@ -99,34 +99,24 @@ pub(super) fn load(path: &Path) -> Result<TokenCache, OAuth2Error> {
 /// Writes the cache to a temporary sibling file and renames it into place, so
 /// an interrupted run never leaves a truncated cache behind.
 pub(super) fn save(path: &Path, cache: &TokenCache) -> Result<(), OAuth2Error> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).map_err(|error| cache_error(path, error.to_string()))?;
-    }
     let json = serde_json::to_string_pretty(cache)
         .map_err(|error| cache_error(path, error.to_string()))?;
-
-    let mut temporary_name = path.as_os_str().to_owned();
-    temporary_name.push(".tmp");
-    let temporary_path = PathBuf::from(temporary_name);
-
-    write_private_file(&temporary_path, json.as_bytes())
-        .map_err(|error| cache_error(path, error.to_string()))?;
-    std::fs::rename(&temporary_path, path).map_err(|error| cache_error(path, error.to_string()))
+    write_private_file(path, json.as_bytes()).map_err(|error| cache_error(path, error.to_string()))
 }
 
+// NamedTempFile creates the file with mode 0600 on Unix, so the tokens are
+// never readable by others. On Windows the file gets default permissions; the
+// user profile directory is not readable by other local accounts by default.
 fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    // On Windows the file gets default permissions; the user profile directory
-    // is not readable by other local accounts by default.
-    options.open(path)?.write_all(contents)
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    std::fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(contents)?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn cache_error(path: &Path, reason: String) -> OAuth2Error {

@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAX_PENDING_INDEX: u32 = 9999;
@@ -77,9 +78,12 @@ pub(crate) fn write_pending_log(content: &str) -> Result<PathBuf, WriteLogError>
 }
 
 fn write_atomic(target: &Path, content: &str) -> std::io::Result<()> {
-    let mut tmp_name = target.as_os_str().to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = PathBuf::from(tmp_name);
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, target)
+    let directory = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(content.as_bytes())?;
+    file.persist(target).map_err(|error| error.error)?;
+    Ok(())
 }

@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::Path;
 
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
@@ -108,30 +109,18 @@ pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))
 }
 
-/// Creates `path` and writes `contents` to it, ensuring the file is never visible with
-/// permissions broader than 0600. On Unix the file is opened with mode 0600 at creation
-/// time, avoiding the race between write and a subsequent chmod.
+// NamedTempFile creates the file with mode 0600 on Unix, so the key is never
+// readable by others, and persist() renames it into place atomically. On
+// Windows the file gets default permissions; the user profile directory is not
+// readable by other local accounts by default.
 pub(crate) fn write_private_key_file(path: &Path, contents: &[u8]) -> CryptoResult<()> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?
-            .write_all(contents)?;
-    }
-    #[cfg(not(unix))]
-    {
-        // Windows ACL restriction is not implemented. Private key files are written
-        // with default permissions. On shared Windows systems, ensure the user profile
-        // directory (~\AppData) is not accessible to other local accounts, which is
-        // the default on modern Windows.
-        std::fs::write(path, contents)?;
-    }
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(contents)?;
+    file.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
 
