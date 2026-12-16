@@ -148,12 +148,10 @@ pub struct KeyStoreListEntry {
 /// the lookup itself already did.
 #[derive(Debug)]
 pub struct KeyStoreEntry {
-    /// 12-character BLAKE3 hex prefix of the DID string; names the entry's directory on disk.
+    // BLAKE3 hex prefix of the DID; names the entry's directory on disk.
     hash: String,
-    /// The full DID this entry holds keys for.
     did: DID,
-    /// Absolute path to the entry's directory, holding `did.txt` and the numbered key
-    /// snapshots (`0001/`, `0002/`, …).
+    // Holds `did.txt` and the numbered key snapshots (`0001/`, `0002/`, …).
     entry_dir: PathBuf,
 }
 
@@ -560,7 +558,6 @@ impl fmt::Display for DIDTarget {
     }
 }
 
-/// Returns the 12-character BLAKE3 hex prefix used as the on-disk subdirectory name for `did`.
 fn did_to_hash(did: &str) -> String {
     let hash = blake3::hash(did.as_bytes());
     let hex = hash.to_hex();

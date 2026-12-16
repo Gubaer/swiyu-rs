@@ -326,6 +326,9 @@ fn resolve_context(
     }
 }
 
+// Without a DID document the role is taken from the key id, as swiyu-cli and
+// the DID Toolbox name them: `auth-key-NN` / `assert-key-NN`. The latest key
+// store version is used, so a PoP signed with a rotated-out key fails.
 fn resolve_via_keystore(
     store: &KeyStore,
     kid_did: &DID,
@@ -343,9 +346,6 @@ fn resolve_via_keystore(
     Ok(VerifyingKey::EcdsaP256(*signing_key.verifying_key()))
 }
 
-/// Without a DID document the role is taken from the key id, as swiyu-cli and
-/// the DID Toolbox name them: `auth-key-NN` / `assert-key-NN`. The latest key
-/// store version is used, so a PoP signed with a rotated-out key fails.
 fn human_duration(secs: u64) -> String {
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
@@ -415,8 +415,6 @@ mod tests {
         (dir, store, entry)
     }
 
-    /// Build a real DID (keystore + log file) via `cmd_create`.
-    /// Returns (tempdir, keystore, log_path, entry).
     fn make_real_did() -> (tempfile::TempDir, KeyStore, PathBuf, KeyStoreEntry) {
         let dir = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&dir.path().join("ks")).unwrap();

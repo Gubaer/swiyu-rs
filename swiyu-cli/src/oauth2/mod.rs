@@ -1,10 +1,7 @@
-//! Access tokens for the protected SWIYU APIs.
-//!
-//! Credentials follow the naming of the SWIYU onboarding cookbook. An access
-//! token supplied in the environment is used as is while it is valid. Otherwise
-//! swiyu-cli runs the OAuth2 `refresh_token` grant and keeps the rotated refresh
-//! token and the access token in a local token cache (see [`cache`]), because
-//! the SWIYU realm invalidates a refresh token shortly after it is used.
+// An access token supplied in the environment is used as is while it is valid.
+// Otherwise swiyu-cli runs the OAuth2 `refresh_token` grant and keeps the rotated
+// refresh token in a local token cache, because the SWIYU realm invalidates a
+// refresh token shortly after it is used.
 
 mod cache;
 mod credentials;
@@ -82,7 +79,6 @@ pub enum OAuth2Error {
     HomeDirNotFound,
 }
 
-/// Returns an access token for `api`, reading credentials from the environment.
 pub(crate) async fn access_token(api: RegistryApi) -> Result<AccessToken, OAuth2Error> {
     let now = unix_time::now();
     match credentials::resolve(api, &environment_variable, now)? {
@@ -104,9 +100,7 @@ pub(crate) async fn access_token(api: RegistryApi) -> Result<AccessToken, OAuth2
     }
 }
 
-/// Serves the access token from the cache while it is valid; otherwise runs the
-/// refresh grant with the cached (rotated) refresh token, or with the bootstrap
-/// token if the cache has none for this seed, and stores the result.
+// Without a cached refresh token for this seed, the bootstrap token is used.
 async fn access_token_via_cache(
     credentials: &ClientCredentials,
     cache_path: &Path,

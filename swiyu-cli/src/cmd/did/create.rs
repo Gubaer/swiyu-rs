@@ -26,9 +26,8 @@ pub struct CreateArgs {
     pub log_url: Option<String>,
     pub partner_id: Option<String>,
     pub registry_url: Option<String>,
-    /// Use this identifier entry instead of the oldest `NOT_INITIALIZED` one.
+    // Use this identifier entry instead of the oldest `NOT_INITIALIZED` one.
     pub entry_id: Option<String>,
-    /// Create a new identifier entry instead of using an existing one.
     pub allocate: bool,
     pub no_publish: bool,
     pub out: PathBuf,
@@ -202,9 +201,9 @@ struct RegistryEntry {
     registry_url: String,
 }
 
-/// Creates a new identifier entry with `--allocate`; otherwise picks an
-/// existing one, because every new entry is charged against the business
-/// partner's DID quota while the registry already creates one on registration.
+// Creates a new identifier entry with `--allocate`; otherwise picks an
+// existing one, because every new entry is charged against the business
+// partner's DID quota while the registry already creates one on registration.
 fn obtain_identifier_entry(
     args: &CreateArgs,
     partner_id: &str,
@@ -219,7 +218,6 @@ fn obtain_identifier_entry(
     choose_identifier_entry(entries, args.entry_id.as_deref())
 }
 
-/// Returns the entry named by `entry_id`, or else the oldest `NOT_INITIALIZED` entry.
 fn choose_identifier_entry(
     entries: Vec<IdentifierEntry>,
     entry_id: Option<&str>,

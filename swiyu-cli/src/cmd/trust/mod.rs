@@ -79,17 +79,12 @@ pub enum TrustError {
     DidDoc(#[from] DIDDocError),
 }
 
-/// Fetches the identity trust statements for `did` from the registry at `base_url`,
-/// returning the raw JWT strings (empty when the registry has none).
-///
-/// `swiyu-registries`' client is async; swiyu-cli is otherwise synchronous, so we
-/// spin up a transient current-thread tokio runtime to drive the single call.
 pub(crate) fn fetch_statements(base_url: &str, did: &DID) -> Result<Vec<String>, TrustError> {
     let client = TrustRegistryClient::new(base_url.to_string())?;
     Ok(block_on(client.fetch_identity_trust_statements(did))?)
 }
 
-/// Parses the statements, newest first.
+// Parses the statements, newest first.
 pub(crate) fn parse_statements(jwts: &[String]) -> Result<Vec<IdentityTrustStatement>, TrustError> {
     let mut statements = Vec::with_capacity(jwts.len());
     for (index, jwt) in jwts.iter().enumerate() {
@@ -107,9 +102,9 @@ pub(crate) fn parse_statements(jwts: &[String]) -> Result<Vec<IdentityTrustState
 
 // ── Test fixtures (cfg(test) only, shared across submodules) ─────────────────
 
-/// Builds an identity trust statement (Trust Protocol 2.0) about `subject`,
-/// issued by `did:webvh:QmIssuer:trust.example.com`. `payload_overrides`
-/// replace or add payload claims. The signature segment is junk.
+// Builds an identity trust statement (Trust Protocol 2.0) about `subject`,
+// issued by `did:webvh:QmIssuer:trust.example.com`. `payload_overrides`
+// replace or add payload claims. The signature segment is junk.
 #[cfg(test)]
 pub(crate) fn build_identity_statement_jwt(subject: &str, payload_overrides: Value) -> String {
     use serde_json::json;

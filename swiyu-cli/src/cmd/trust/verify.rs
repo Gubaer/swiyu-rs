@@ -79,26 +79,16 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
 
 // ── Verification ─────────────────────────────────────────────────────────────
 
-/// Per-invocation state threaded through the verification chain.
-///
-/// Holds the expected SWIYU trust statement issuer and the DID being verified,
-/// plus two caches so a single command run performs at most one fetch per
-/// unique issuer DID and one per unique status-list URL, regardless of how many
-/// statements reference them.
+// Caches make a run fetch each issuer DID and each status-list URL at most once,
+// however many statements reference them.
 struct VerifyContext {
-    /// The SWIYU trust statement issuer (from `--trust-issuer` /
-    /// `SWIYU_TRUST_ISSUER_DID`). The DID in every statement's `kid` must equal
-    /// this, and the status list a statement points to must be signed by it.
+    // The DID in every statement's `kid` must equal this, and the status list a
+    // statement points to must be signed by it.
     expected_issuer: DID,
-    /// The DID being verified; every statement's `sub` must equal it.
+    // Every statement's `sub` must equal this.
     subject: DID,
-    /// Cache of issuer DID documents, keyed by DID. Populated on first reference;
-    /// re-used for both the trust-statement signature check and the status-list signature
-    /// check (which both resolve their `kid` against the issuer DID's verification methods).
     issuer_docs: HashMap<DID, DIDDoc>,
-    /// Cache of decoded, signature-verified status lists, keyed by URL. Parsing
-    /// (decompression, slot-width validation) is done by `StatusList::try_from`;
-    /// signature verification is done locally before insertion.
+    // Holds only lists whose signature has been verified.
     status_lists: HashMap<String, StatusList>,
 }
 

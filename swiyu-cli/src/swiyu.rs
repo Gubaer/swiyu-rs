@@ -1,8 +1,6 @@
-//! Thin synchronous adapter over the async SWIYU Identifier and Trust Registry
-//! clients in `swiyu-registries`. swiyu-cli is otherwise synchronous, so each call is driven
-//! to completion via [`crate::cmd::block_on`]. The bearer token comes from
-//! [`crate::oauth2`] (environment, token cache, or the OAuth2 refresh grant);
-//! the registry client itself is credential-agnostic and takes the token per call.
+// Synchronous adapter over the async registry clients in `swiyu-registries`;
+// swiyu-cli is otherwise synchronous. The registry clients are credential-agnostic,
+// so the bearer token from `oauth2` is passed per call.
 
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
@@ -21,8 +19,6 @@ pub enum SwiyuError {
     Registry(#[from] RegistryError),
 }
 
-/// Allocates a new DID space via the SWIYU identifier registry and returns the
-/// registry-published DID-log URL plus the UUID extracted from it.
 pub fn allocate_did_url(partner_id: &str, registry_url: &str) -> Result<Allocation, SwiyuError> {
     block_on(async move {
         let token = access_token(RegistryApi::Identifier).await?;
@@ -31,7 +27,6 @@ pub fn allocate_did_url(partner_id: &str, registry_url: &str) -> Result<Allocati
     })
 }
 
-/// Lists all identifier entries (DID spaces) of `partner_id`.
 pub fn list_identifier_entries(
     partner_id: &str,
     registry_url: &str,
@@ -43,8 +38,7 @@ pub fn list_identifier_entries(
     })
 }
 
-/// Uploads `entry_body` (a single line of JSON, no trailing newline) to the
-/// identifier entry `identifier`, completing the DID's registration.
+// `entry_body` is a single line of JSON without a trailing newline.
 pub fn publish_entry(
     registry_url: &str,
     partner_id: &str,
@@ -60,8 +54,6 @@ pub fn publish_entry(
     })
 }
 
-/// Fetches the proof-of-possession challenges of the open trust onboarding
-/// submission from the Trust Registry API at `trust_registry_api_url`.
 pub fn fetch_onboarding_challenges(
     trust_registry_api_url: &str,
 ) -> Result<Vec<ProofOfPossessionChallenge>, SwiyuError> {
@@ -72,8 +64,6 @@ pub fn fetch_onboarding_challenges(
     })
 }
 
-/// Submits all proofs of possession of the open trust onboarding submission
-/// in one request.
 pub fn submit_proofs_of_possession(
     trust_registry_api_url: &str,
     proofs_of_possession: &[String],

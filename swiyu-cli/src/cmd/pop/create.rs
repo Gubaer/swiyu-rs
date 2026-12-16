@@ -11,8 +11,8 @@ use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 
 pub struct CreatePopArgs {
     pub did: DIDTarget,
-    /// Local DID log to take the key ids from; `None` fetches the published
-    /// log of `did` over HTTPS.
+    // Local DID log to take the key ids from; `None` fetches the published
+    // log of `did` over HTTPS.
     pub input: Option<PathBuf>,
     pub role: KeyRole,
     pub nonce: Option<String>,

@@ -116,23 +116,21 @@ pub(crate) struct PersistedDIDLog {
     // output must keep the existing lines unchanged.
     pub(crate) raw_lines: Vec<String>,
     pub(crate) log: DIDLog,
-    /// Local source path, if the log was read from disk. `None` when fetched via HTTPS.
+    // `None` when fetched over HTTPS.
     pub(crate) source_path: Option<PathBuf>,
 }
 
-/// Where a DID log is loaded from.
 pub(crate) enum DIDLogSource {
-    /// Fetched over HTTPS; the log must verify as this DID.
+    // Fetched over HTTPS; the log must verify as this DID.
     Did(DID),
-    /// Read from a local file; the log is verified against the DID in its own
-    /// genesis entry.
+    // Read from a local file; the log is verified against the DID in its own
+    // genesis entry.
     File(PathBuf),
 }
 
 impl DIDLogSource {
-    /// Builds the source from the `--did` and `--input` arguments. `did` is a
-    /// DID or a 12-character key store hash. Without either, the source is
-    /// `did.jsonl` in the current directory. Giving both is an error.
+    // `did` is a DID or a key store hash. Without either, the source is `did.jsonl`
+    // in the current directory.
     pub(crate) fn from_args(
         store: &KeyStore,
         did: Option<DIDTarget>,
@@ -148,7 +146,6 @@ impl DIDLogSource {
 }
 
 impl PersistedDIDLog {
-    /// Loads a DID log from `source` and verifies its entry chain.
     pub(crate) fn load(source: DIDLogSource) -> Result<Self, LogError> {
         let (text, source_path, target_did) = match source {
             DIDLogSource::Did(did) => {

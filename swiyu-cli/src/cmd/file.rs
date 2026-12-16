@@ -20,8 +20,6 @@ pub enum OutputError {
     WriteStdout(#[source] io::Error),
 }
 
-/// Writes `content` to `out`, refusing to overwrite an existing file unless
-/// `force`, or to stdout when `out` is `None`.
 pub(crate) fn write_output(
     content: &str,
     out: Option<&Path>,
@@ -62,12 +60,8 @@ pub enum WriteLogError {
     PendingExhausted { max: u32 },
 }
 
-/// Writes the DID log to either an explicit `out` path (with overwrite gated
-/// by `force`) or atomically back to `source_path` when `out` is `None`.
-/// Returns the written path, or `None` if neither destination was provided
-/// (i.e. the log was loaded over HTTPS via `--did` and the caller did not
-/// pass `--out`). In that case the caller is expected to publish the log to
-/// the registry; persistence relies on the publish step.
+// Returns `None` when there is neither `out` nor `source_path`, i.e. the log
+// was fetched over HTTPS and is persisted only by publishing it.
 pub(crate) fn write_log(
     content: &str,
     source_path: Option<&Path>,
@@ -92,10 +86,8 @@ pub(crate) fn write_log(
     Ok(None)
 }
 
-/// Writes `content` to the lowest-numbered free `did-pending-<N>.jsonl` in the
-/// current working directory, where `N` is a positive integer. Used as a
-/// recovery path when a registry publish fails and there is no local log file
-/// to retry from. Returns the chosen path.
+// Recovery path when a registry publish fails and there is no local log file
+// to retry from.
 pub(crate) fn write_pending_log(content: &str) -> Result<PathBuf, WriteLogError> {
     for n in 1..=MAX_PENDING_INDEX {
         let path = PathBuf::from(format!("did-pending-{n}.jsonl"));

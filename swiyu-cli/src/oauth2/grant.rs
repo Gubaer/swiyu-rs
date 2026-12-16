@@ -12,15 +12,13 @@ const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct GrantResponse {
     pub(super) access_token: Zeroizing<String>,
-    /// The rotated refresh token. The realm normally returns one; `None` means
-    /// the caller should keep using the token it sent.
+    // `None` means the caller should keep using the token it sent.
     pub(super) refresh_token: Option<Zeroizing<String>>,
     pub(super) expires_in: Option<u64>,
 }
 
-/// Performs one OAuth2 `refresh_token` grant. SWIYU partner applications cannot
-/// use `client_credentials` (the API gateway forbids it), so this is the only
-/// way to obtain an access token.
+// SWIYU partner applications cannot use `client_credentials` (the API gateway
+// forbids it), so this is the only way to obtain an access token.
 pub(super) async fn refresh_token_grant(
     credentials: &ClientCredentials,
     refresh_token: &str,

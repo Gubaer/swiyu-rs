@@ -1,26 +1,17 @@
-//! Shared HTTPS-fetch primitives used by swiyu-cli's three fetchers (DID log,
-//! trust registry, status list). Constants and the `fetch_text` helper live
-//! here; per-command wrappers translate `FetchError` into their own error
-//! types via `#[from]`.
-
 use std::io::{self, Read};
 
 use reqwest::blocking::Client;
 
-/// Hard cap on HTTPS response body size, in bytes (1 MiB). Generous compared to
-/// realistic response sizes (DID logs in the hundreds of KB; trust statements
-/// and status lists in the tens of KB) but tight enough to keep a misbehaving
-/// server from streaming the process to death.
+// Generous compared to realistic responses (DID logs in the hundreds of KB, trust
+// statements and status lists in the tens of KB), but keeps a misbehaving server
+// from streaming the process to death.
 const MAX_BYTES: usize = 1024 * 1024;
 
-/// Maximum number of characters from a non-2xx response body to include in the
-/// error message. Keeps error output readable when servers return long HTML
-/// error pages.
+// Long HTML error pages would make the error message unreadable.
 const FETCH_BODY_SNIPPET: usize = 200;
 
-/// Outcome of a successful fetch. Whether `NotFound` is treated as an error or
-/// as "absent" is the caller's call — the trust registry uses absent semantics
-/// (no statements for that DID), the DID-log fetcher treats it as an error.
+// Whether `NotFound` is an error is the caller's call: the trust registry treats
+// it as "no statements", the DID-log fetcher as an error.
 pub(crate) enum FetchOutcome {
     Ok(String),
     NotFound,
@@ -52,11 +43,6 @@ pub enum FetchError {
     },
 }
 
-/// Performs a blocking HTTPS GET against `url` and returns the body text. A
-/// 404 response is reported as [`FetchOutcome::NotFound`] rather than an error,
-/// so callers can distinguish "absent" from "broken". All other non-2xx
-/// statuses, network failures, oversize responses, and UTF-8 issues come back
-/// as [`FetchError`] variants.
 pub(crate) fn fetch_text(url: &str) -> Result<FetchOutcome, FetchError> {
     let client = Client::new();
     let response = client.get(url).send().map_err(|e| FetchError::Http {

@@ -45,10 +45,8 @@ pub enum PopJwtError {
     KeyStore(#[from] KeyStoreError),
 }
 
-/// Creates a compact PoP JWT for `entry`'s `role` key: header `{alg, kid}`,
-/// payload `{iss, iat, exp, nonce}` with `exp = iat + ttl`. For the P-256
-/// keys the `kid` comes from the DID document (`input`, or the published log
-/// fetched over HTTPS).
+// For the P-256 keys the `kid` comes from the DID document (`input`, or the
+// published log fetched over HTTPS).
 pub(crate) fn create_pop_jwt(
     entry: &KeyStoreEntry,
     role: KeyRole,
@@ -69,10 +67,10 @@ pub(crate) fn create_pop_jwt(
     Ok(signer.sign_compact(&kid, &payload))
 }
 
-/// The `kid` of the authorized key is its `did:key`. The P-256 keys are named
-/// by the DID document and change on rotation (`#assert-key-01`,
-/// `#assert-key-02`, …), so their `kid` is looked up in the latest DID
-/// document.
+// The `kid` of the authorized key is its `did:key`. The P-256 keys are named
+// by the DID document and change on rotation (`#assert-key-01`,
+// `#assert-key-02`, …), so their `kid` is looked up in the latest DID
+// document.
 fn resolve_role(
     entry: &KeyStoreEntry,
     role: KeyRole,

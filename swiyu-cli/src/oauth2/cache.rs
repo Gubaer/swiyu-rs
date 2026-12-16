@@ -12,12 +12,10 @@ use super::credentials::EXPIRY_MARGIN_SECS;
 
 const CACHE_PATH_VARIABLE: &str = "SWIYU_CLI_TOKEN_CACHE";
 
-/// Tokens persisted between runs, keyed by customer key.
-///
-/// The SWIYU realm rotates the refresh token on every grant and the previous
-/// one stops working shortly after, so the rotated value must be kept. Caching
-/// the access token as well means swiyu-cli refreshes about once per access-token
-/// lifetime instead of on every run.
+// The SWIYU realm rotates the refresh token on every grant and the previous one
+// stops working shortly after, so the rotated value must be kept. Caching the
+// access token as well means swiyu-cli refreshes about once per access-token
+// lifetime instead of on every run.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct TokenCache {
     entries: BTreeMap<String, CacheEntry>,
@@ -25,9 +23,8 @@ pub(super) struct TokenCache {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct CacheEntry {
-    /// SHA-256 of the bootstrap refresh token the entry descends from. A
-    /// different bootstrap token in the environment means the user re-seeded
-    /// from the portal, which invalidates the entry.
+    // A different bootstrap token in the environment means the user re-seeded from
+    // the portal, which invalidates the entry.
     pub(super) seed_sha256: String,
     pub(super) refresh_token: String,
     pub(super) access_token: String,
@@ -35,7 +32,6 @@ pub(super) struct CacheEntry {
 }
 
 impl TokenCache {
-    /// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
     pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
         if let Some(path) = super::environment_variable(CACHE_PATH_VARIABLE) {
             return Ok(PathBuf::from(path));

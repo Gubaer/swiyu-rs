@@ -6,16 +6,14 @@ use zeroize::Zeroizing;
 use super::OAuth2Error;
 use crate::unix_time;
 
-/// A cached or supplied access token is treated as expired this many seconds
-/// before its actual expiry, so it cannot run out between the check and the
-/// registry call.
+// So a token cannot run out between the check and the registry call.
 pub(super) const EXPIRY_MARGIN_SECS: u64 = 60;
 
 const GENERIC_PREFIX: &str = "SWIYU_";
 const TOKEN_URL_VARIABLE: &str = "SWIYU_TOKEN_URL";
 
-/// A SWIYU API with its own credential variables, named as in the SWIYU
-/// onboarding cookbook (`SWIYU_<API>_REGISTRY_<FIELD>`).
+// Each API has its own credential variables, named as in the SWIYU onboarding
+// cookbook (`SWIYU_<API>_REGISTRY_<FIELD>`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RegistryApi {
     // The status registry joins once a swiyu-cli command calls an
@@ -40,23 +38,20 @@ impl RegistryApi {
     }
 }
 
-/// The inputs of the OAuth2 `refresh_token` grant for one partner application.
 pub(super) struct ClientCredentials {
     pub(super) token_url: String,
     pub(super) customer_key: String,
     pub(super) customer_secret: Zeroizing<String>,
     pub(super) bootstrap_refresh_token: Zeroizing<String>,
-    /// Name of the variable the bootstrap refresh token came from, for error hints.
+    // For error hints.
     pub(super) bootstrap_variable: String,
 }
 
 pub(super) enum TokenSource {
-    /// An access token supplied directly through the environment.
     AccessToken(Zeroizing<String>),
-    /// Obtain an access token with the refresh grant (or from the token cache).
+    // The access token may also come from the token cache.
     Refresh {
         credentials: ClientCredentials,
-        /// Set when a supplied access token was ignored because it has expired.
         expired_access_token: Option<ExpiredAccessToken>,
     },
 }
@@ -66,12 +61,10 @@ pub(super) struct ExpiredAccessToken {
     pub(super) expired_at: u64,
 }
 
-/// Decides how to authenticate against `api`.
-///
-/// Precedence: a supplied access token that has not expired wins. Otherwise the
-/// API-specific credential set is used, falling back to the generic one. A set
-/// is all or nothing: a partially filled set is an error, it never borrows
-/// fields from the other set.
+// A supplied access token that has not expired wins. Otherwise the API-specific
+// credential set is used, falling back to the generic one. A set is all or
+// nothing: a partially filled set is an error, it never borrows fields from the
+// other set.
 pub(super) fn resolve(
     api: RegistryApi,
     lookup: &impl Fn(&str) -> Option<String>,
@@ -138,8 +131,7 @@ fn resolve_client_credentials(
     Ok(None)
 }
 
-/// Reads the set `<prefix>CUSTOMER_KEY`, `<prefix>CUSTOMER_SECRET` and
-/// `<prefix>BOOTSTRAP_REFRESH_TOKEN`. Returns `None` if none of them is set.
+// `None` if none of the three variables is set.
 fn read_credential_set(
     prefix: &str,
     lookup: &impl Fn(&str) -> Option<String>,
@@ -174,8 +166,8 @@ fn read_credential_set(
     }
 }
 
-/// `fields` holds each variable name with whether it is set; at least one is
-/// set and at least one is not.
+// `fields` holds each variable name with whether it is set; at least one is
+// set and at least one is not.
 fn incomplete_set_error(fields: &[(String, bool)]) -> OAuth2Error {
     let mut present = String::new();
     let mut missing = String::new();
@@ -199,8 +191,8 @@ fn read_token_url(lookup: &impl Fn(&str) -> Option<String>) -> Result<String, OA
     Ok(token_url)
 }
 
-/// Reads the `exp` claim of a JWT without verifying its signature. Only used to
-/// give a clear message for an expired token; the registry does the real check.
+// The signature is not verified: the expiry only serves a clear message for an
+// expired token, the registry does the real check.
 fn jwt_expiry(token: &str) -> Option<u64> {
     let jws = CompactJws::from_str(token).ok()?;
     jws.payload.get("exp")?.as_u64()

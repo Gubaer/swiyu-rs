@@ -122,17 +122,15 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
 // ---------------------------------------------------------------------------
 // did:webvh key ids
 
-/// Key ids (verification method fragments and JWK `kid`s) of a did:webvh
-/// rotation entry.
 #[derive(Debug, PartialEq)]
 struct KeyIds {
     authentication: String,
     assertion: String,
 }
 
-/// A rotated role gets its previous key id with the number counted up
-/// (`assert-key-01` → `assert-key-02`), so a `kid` never names two different
-/// keys over the DID's history; a role that is kept keeps its id.
+// A rotated role gets its previous key id with the number counted up
+// (`assert-key-01` → `assert-key-02`), so a `kid` never names two different
+// keys over the DID's history; a role that is kept keeps its id.
 fn rotated_key_ids(previous_document: &DIDDoc, plan: &Plan) -> Result<KeyIds, RotateError> {
     let previous_authentication =
         first_key_id(previous_document, VerificationRelationship::Authentication)?;
@@ -166,9 +164,9 @@ fn first_key_id(
     Ok(id.fragment)
 }
 
-/// Counts up the number at the end of a key id, keeping its zero padding:
-/// `assert-key-01` → `assert-key-02`, `key-9` → `key-10`. An id without a
-/// trailing number gets `-02`, since it was the first key of its role.
+// Counts up the number at the end of a key id, keeping its zero padding:
+// `assert-key-01` → `assert-key-02`, `key-9` → `key-10`. An id without a
+// trailing number gets `-02`, since it was the first key of its role.
 fn next_key_id(key_id: &str) -> String {
     if let Some((stem, number)) = key_id.rsplit_once('-')
         && !number.is_empty()

@@ -39,11 +39,7 @@ pub enum OnboardError {
     KeyStore(#[from] KeyStoreError),
 }
 
-/// Runs the API part of the SWIYU trust onboarding: fetches a challenge for
-/// every DID selected in the Service Portal, signs a proof of possession for
-/// each DID that has none yet with its assertion key, and submits all of
-/// them in one request. Submitting the application itself stays a step in
-/// the Service Portal.
+// Submitting the application itself stays a step in the Service Portal.
 pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardError> {
     let api_url = args
         .trust_registry_api_url
@@ -108,9 +104,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
     }
 }
 
-/// The challenges without a valid proof of possession, each with its key
-/// store entry. Fails if any of them has no key store entry, before a single
-/// proof is created.
+// Fails if any challenge has no key store entry, before a single proof is created.
 fn pending_with_keys<'a>(
     store: &KeyStore,
     challenges: &'a [ProofOfPossessionChallenge],
