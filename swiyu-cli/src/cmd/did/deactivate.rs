@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use tracing::debug;
 
@@ -32,16 +31,16 @@ pub enum DeactivateError {
     EmptyLog,
     #[error("could not extract a DID from the log (the latest DID document has no id)")]
     DidNotInLog,
-    #[error("invalid DID '{0}': {1}")]
-    Did(String, DIDError),
+    #[error("the DID log's DID is invalid: {0}")]
+    Did(#[from] DIDError),
     #[error("no key store entry for DID '{0}' — cannot sign deactivate entry")]
-    KeyStoreMiss(String),
+    KeyStoreMiss(DID),
     #[error(transparent)]
     WriteLog(#[from] WriteLogError),
     #[error(transparent)]
     RegistryArgs(#[from] RegistryArgsError),
     #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
-    IdentifierExtraction(String),
+    IdentifierExtraction(DID),
     #[error(
         "DID log deactivated and saved locally, but registry upload failed: {source} — retry manually with the file at {}", path.display()
     )]
@@ -110,13 +109,12 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     let prev_doc = last.did_doc().clone();
 
     // --- resolve DID + previous key store entry ---
-    let did_str = loaded.log.did().ok_or(DeactivateError::DidNotInLog)?;
-    let did = DID::from_str(&did_str).map_err(|e| DeactivateError::Did(did_str.clone(), e))?;
+    let did = loaded.log.did()?.ok_or(DeactivateError::DidNotInLog)?;
     let publish_target = match registry_credentials {
         Some((partner_id, registry_url)) => {
             let identifier = did
                 .registry_identifier()
-                .ok_or_else(|| DeactivateError::IdentifierExtraction(did_str.clone()))?
+                .ok_or_else(|| DeactivateError::IdentifierExtraction(did.clone()))?
                 .to_string();
             Some((partner_id, registry_url, identifier))
         }
@@ -124,7 +122,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     };
     let entry = store
         .lookup(&did)?
-        .ok_or_else(|| DeactivateError::KeyStoreMiss(did_str.clone()))?;
+        .ok_or_else(|| DeactivateError::KeyStoreMiss(did.clone()))?;
     let prev_version = entry.latest_version()?;
     let prev_authorized = entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
 
@@ -178,7 +176,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
         published_url = Some(did.log_url());
     }
 
-    println!("Deactivated DID: {did_str}");
+    println!("Deactivated DID: {did}");
     println!("New versionId: {new_version_id}");
     if let Some(path) = &written_to {
         println!("Saved DID log: {}", path.display());
@@ -197,6 +195,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
+    use std::str::FromStr;
     use swiyu_core::didlog::DIDLog;
 
     fn create_did(store: &KeyStore, log_path: &Path) {

@@ -39,7 +39,7 @@ pub enum OnboardError {
     Pop {
         did: String,
         #[source]
-        source: CreatePopError,
+        source: Box<CreatePopError>,
     },
     #[error("the trust registry did not accept the proof of possession for {0}")]
     Rejected(String),
@@ -87,7 +87,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
         )
         .map_err(|source| OnboardError::Pop {
             did: challenge.did.clone(),
-            source,
+            source: Box::new(source),
         })?;
         proofs_of_possession.push(jwt);
     }
@@ -220,7 +220,7 @@ mod tests {
         let pending = pending_with_keys(&store, &challenges).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].0.did, KNOWN);
-        assert_eq!(pending[0].1.did(), KNOWN);
+        assert_eq!(pending[0].1.did().to_string(), KNOWN);
     }
 
     #[test]

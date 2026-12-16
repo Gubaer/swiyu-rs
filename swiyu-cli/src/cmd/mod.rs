@@ -82,7 +82,7 @@ pub enum ResolveError {
 /// Resolves a `<hash|did>` target to a [`DID`].
 ///
 /// A 12-character ASCII-hex string is treated as a BLAKE3 hash and looked up in the
-/// key store; the entry's stored DID string is then parsed into a [`DID`]. Anything
+/// key store and the entry's DID is returned. Anything
 /// else is parsed directly via the `FromStr` impl on [`DID`] without consulting the
 /// key store — this means foreign DIDs (e.g. an issuer DID looked up at the trust
 /// registry) are accepted even when they aren't present locally.
@@ -92,7 +92,7 @@ pub(crate) fn resolve_did(store: &KeyStore, target: &str) -> Result<DID, Resolve
         let entry = store
             .lookup_by_hash(target)?
             .ok_or_else(|| ResolveError::NotFound(target.to_string()))?;
-        Ok(DID::from_str(entry.did())?)
+        Ok(entry.did().clone())
     } else {
         debug!("resolving '{target}' as DID string");
         Ok(DID::from_str(target)?)

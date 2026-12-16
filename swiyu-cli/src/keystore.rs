@@ -19,8 +19,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
-use swiyu_core::did::DID;
+use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::public_keys::P256PublicKey;
 use thiserror::Error;
 use tracing::debug;
@@ -49,6 +50,12 @@ pub enum KeyStoreError {
     /// corruption.
     #[error("entry '{0}': did.txt contains a different DID")]
     Mismatch(String),
+    #[error("entry '{hash}': did.txt does not hold a valid DID: {source}")]
+    InvalidDid {
+        hash: String,
+        #[source]
+        source: DIDError,
+    },
     #[error("home directory not found")]
     HomeDirNotFound,
     #[error("crypto error: {0}")]
@@ -148,7 +155,7 @@ pub struct KeyStoreEntry {
     /// 12-character BLAKE3 hex prefix of the DID string; names the entry's directory on disk.
     hash: String,
     /// The full DID this entry holds keys for.
-    did: String,
+    did: DID,
     /// Absolute path to the entry's directory, holding `did.txt` and the numbered key
     /// snapshots (`0001/`, `0002/`, …).
     entry_dir: PathBuf,
@@ -160,8 +167,8 @@ impl KeyStoreEntry {
         &self.hash
     }
 
-    /// The full DID string.
-    pub fn did(&self) -> &str {
+    /// The DID this entry holds keys for.
+    pub fn did(&self) -> &DID {
         &self.did
     }
 
@@ -438,7 +445,7 @@ impl KeyStore {
 
         Ok(KeyStoreEntry {
             hash,
-            did: did_str,
+            did: did.clone(),
             entry_dir,
         })
     }
@@ -470,7 +477,7 @@ impl KeyStore {
 
         Ok(Some(KeyStoreEntry {
             hash,
-            did: did_str,
+            did: did.clone(),
             entry_dir,
         }))
     }
@@ -485,9 +492,11 @@ impl KeyStore {
             return Ok(None);
         }
 
-        let did = fs::read_to_string(entry_dir.join("did.txt"))?
-            .trim()
-            .to_string();
+        let stored = fs::read_to_string(entry_dir.join("did.txt"))?;
+        let did = DID::from_str(stored.trim()).map_err(|source| KeyStoreError::InvalidDid {
+            hash: hash.to_string(),
+            source,
+        })?;
         Ok(Some(KeyStoreEntry {
             hash: hash.to_string(),
             did,
@@ -562,7 +571,6 @@ fn p256_coords(key: &EcdsaVerifyingKey) -> P256PublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
 
     fn test_did() -> DID {
         DID::from_str("did:webvh:abc123:example.com").unwrap()
@@ -633,7 +641,7 @@ mod tests {
             .commit(KeyStore::generate().unwrap(), &test_did())
             .unwrap();
         let entry = store.lookup(&test_did()).unwrap().unwrap();
-        assert_eq!(entry.did(), test_did().to_string());
+        assert_eq!(entry.did(), &test_did());
     }
 
     #[test]
@@ -643,8 +651,19 @@ mod tests {
             .commit(KeyStore::generate().unwrap(), &test_did())
             .unwrap();
         let found = store.lookup_by_hash(created.hash()).unwrap().unwrap();
-        assert_eq!(found.did(), test_did().to_string());
+        assert_eq!(found.did(), &test_did());
         assert_eq!(found.hash(), created.hash());
+    }
+
+    #[test]
+    fn lookup_by_hash_rejects_an_entry_without_a_valid_did() {
+        let (_dir, store) = temp_store();
+        let created = store
+            .commit(KeyStore::generate().unwrap(), &test_did())
+            .unwrap();
+        fs::write(store.root.join(created.hash()).join("did.txt"), "not a DID").unwrap();
+        let error = store.lookup_by_hash(created.hash()).unwrap_err();
+        assert!(matches!(error, KeyStoreError::InvalidDid { .. }), "{error}");
     }
 
     #[test]

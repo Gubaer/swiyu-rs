@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -12,7 +11,7 @@ use rand::RngCore;
 use rand::rngs::OsRng;
 use serde_json::json;
 
-use swiyu_core::did::DID;
+use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod};
 
@@ -50,13 +49,15 @@ pub enum CreatePopError {
     KeyNotInDidDocument {
         role: &'static str,
         relationship: &'static str,
-        did: String,
+        did: DID,
         version: Option<u32>,
     },
     #[error("the DID log belongs to {log_did}, not to {did}")]
-    DidMismatch { did: String, log_did: String },
+    DidMismatch { did: Box<DID>, log_did: Box<DID> },
     #[error("the DID log is empty")]
     EmptyLog,
+    #[error("the DID log's DID is invalid: {0}")]
+    Did(#[from] DIDError),
     #[error(transparent)]
     DidDoc(#[from] DIDDocError),
     #[error(transparent)]
@@ -110,7 +111,6 @@ pub(crate) fn create_pop_jwt(
     nonce: &str,
     ttl: u64,
 ) -> Result<String, CreatePopError> {
-    let did = entry.did().to_string();
     let (kid, signer) = resolve_role(entry, role, version, input)?;
 
     let now = SystemTime::now()
@@ -119,7 +119,7 @@ pub(crate) fn create_pop_jwt(
         .unwrap_or(0);
     let header = json!({ "alg": signer.alg(), "kid": kid });
     let payload = json!({
-        "iss": did,
+        "iss": entry.did().to_string(),
         "iat": now,
         "exp": now + ttl,
         "nonce": nonce,
@@ -179,17 +179,17 @@ fn resolve_role(
     };
     let signing_key = entry.load_ecdsa(role, version)?;
 
-    let did = entry.did().to_string();
+    let did = entry.did();
     let loaded = match input {
         Some(path) => PersistedDIDLog::load(DIDLogSource::File(path.to_path_buf()))?,
-        None => {
-            let parsed = DID::from_str(&did).map_err(ResolveError::from)?;
-            PersistedDIDLog::load(DIDLogSource::Did(parsed))?
-        }
+        None => PersistedDIDLog::load(DIDLogSource::Did(did.clone()))?,
     };
-    let log_did = loaded.log.did().ok_or(CreatePopError::EmptyLog)?;
-    if log_did != did {
-        return Err(CreatePopError::DidMismatch { did, log_did });
+    let log_did = loaded.log.did()?.ok_or(CreatePopError::EmptyLog)?;
+    if &log_did != did {
+        return Err(CreatePopError::DidMismatch {
+            did: Box::new(did.clone()),
+            log_did: Box::new(log_did),
+        });
     }
     let document = loaded.log.did_doc()?.ok_or(CreatePopError::EmptyLog)?;
     let method = document
@@ -201,7 +201,7 @@ fn resolve_role(
         None => Err(CreatePopError::KeyNotInDidDocument {
             role: key_role_file_stem(role),
             relationship: relationship.name(),
-            did,
+            did: did.clone(),
             version,
         }),
     }
@@ -315,7 +315,7 @@ mod tests {
 
         assert_eq!(header["alg"], "EdDSA");
         assert!(header["kid"].as_str().unwrap().starts_with("did:key:z6Mk"));
-        assert_eq!(payload["iss"], entry.did());
+        assert_eq!(payload["iss"], entry.did().to_string());
         assert_eq!(payload["nonce"], "n1");
         assert_eq!(
             payload["exp"].as_u64().unwrap(),

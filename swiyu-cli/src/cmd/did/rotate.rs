@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use serde_json::Value;
 use tracing::debug;
@@ -57,10 +56,10 @@ pub enum RotateError {
     DidNotInLog,
     #[error("cannot determine the key ids of the previous DID document: {0}")]
     PreviousKeyIds(String),
-    #[error("invalid DID '{0}': {1}")]
-    Did(String, DIDError),
+    #[error("the DID log's DID is invalid: {0}")]
+    Did(#[from] DIDError),
     #[error("no key store entry for DID '{0}' — cannot sign update")]
-    KeyStoreMiss(String),
+    KeyStoreMiss(DID),
     #[error("--{role}-key: {source}")]
     KeyImport {
         role: &'static str,
@@ -70,7 +69,7 @@ pub enum RotateError {
     #[error(transparent)]
     RegistryArgs(#[from] RegistryArgsError),
     #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
-    IdentifierExtraction(String),
+    IdentifierExtraction(DID),
     #[error(
         "DID log updated and saved locally, but registry upload failed: {source} — retry manually with the file at {}", path.display()
     )]
@@ -135,13 +134,12 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let prev_version_time = last.version_time().to_string();
 
     // --- resolve DID + previous key store entry ---
-    let did_str = loaded.log.did().ok_or(RotateError::DidNotInLog)?;
-    let did = DID::from_str(&did_str).map_err(|e| RotateError::Did(did_str.clone(), e))?;
+    let did = loaded.log.did()?.ok_or(RotateError::DidNotInLog)?;
     let publish_target = match registry_credentials {
         Some((partner_id, registry_url)) => {
             let identifier = did
                 .registry_identifier()
-                .ok_or_else(|| RotateError::IdentifierExtraction(did_str.clone()))?
+                .ok_or_else(|| RotateError::IdentifierExtraction(did.clone()))?
                 .to_string();
             Some((partner_id, registry_url, identifier))
         }
@@ -149,7 +147,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     };
     let entry = store
         .lookup(&did)?
-        .ok_or_else(|| RotateError::KeyStoreMiss(did_str.clone()))?;
+        .ok_or_else(|| RotateError::KeyStoreMiss(did.clone()))?;
     let prev_version = entry.latest_version()?;
     debug!(
         "key store entry hash {} at version {}",
@@ -177,7 +175,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let assertion = staged.assertion_key_coords();
     let key_ids = rotated_key_ids(last.did_doc(), &plan)?;
     let new_did_doc = DIDDoc::new_with_key_ids(
-        &did_str,
+        &did.to_string(),
         &authentication,
         &assertion,
         &key_ids.authentication,
@@ -241,7 +239,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
         debug!("published to {}", published_url.as_deref().unwrap_or(""));
     }
 
-    println!("Updated DID: {did_str}");
+    println!("Updated DID: {did}");
     println!("New versionId: {new_version_id}");
     if let Some(path) = &written_to {
         println!("Saved DID log: {}", path.display());
@@ -443,6 +441,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
+    use std::str::FromStr;
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
         RotateArgs {

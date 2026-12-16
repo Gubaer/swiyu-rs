@@ -51,7 +51,7 @@ pub enum VerifyPopError {
     #[error(
         "did:key multikey is not present in the latest entry's parameters.updateKeys of '{source_did}'"
     )]
-    MultikeyNotInUpdateKeys { source_did: String },
+    MultikeyNotInUpdateKeys { source_did: DID },
     #[error("JWT expired at {exp_iso} ({delta} ago)")]
     Expired { exp_iso: String, delta: String },
     #[error("JWT has iat in the future ({delta} ahead)")]
@@ -65,7 +65,7 @@ pub enum VerifyPopError {
     )]
     UnknownKeyId(String),
     #[error("DID '{source_did}' does not match kid's DID '{kid_did}'")]
-    DidMismatch { kid_did: String, source_did: String },
+    DidMismatch { kid_did: String, source_did: DID },
     #[error("no entry found for '{0}'")]
     NotFound(String),
     #[error("verification-method publicKey is not a JWK; only publicKeyJwk is supported")]
@@ -279,16 +279,16 @@ fn resolve_context(
                 args.did.clone(),
                 args.input.clone(),
             )?)?;
-            let log_did = loaded.log.did().ok_or(VerifyPopError::EmptyLog)?;
+            let log_did = loaded.log.did()?.ok_or(VerifyPopError::EmptyLog)?;
             let update_keys = loaded.log.update_keys();
             if !update_keys.iter().any(|k| k == multikey) {
                 return Err(VerifyPopError::MultikeyNotInUpdateKeys {
-                    source_did: log_did,
+                    source_did: log_did.clone(),
                 });
             }
             Ok(Context {
                 key,
-                iss_constraint: Some(log_did),
+                iss_constraint: Some(log_did.to_string()),
             })
         }
         KidShape::DidKey { multikey } => {
@@ -304,8 +304,8 @@ fn resolve_context(
                 args.did.clone(),
                 args.input.clone(),
             )?)?;
-            let log_did = loaded.log.did().ok_or(VerifyPopError::EmptyLog)?;
-            if &log_did != kid_did {
+            let log_did = loaded.log.did()?.ok_or(VerifyPopError::EmptyLog)?;
+            if log_did.to_string() != *kid_did {
                 return Err(VerifyPopError::DidMismatch {
                     kid_did: kid_did.clone(),
                     source_did: log_did,
@@ -766,7 +766,7 @@ mod tests {
         let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
-            "iss": entry.did(),
+            "iss": entry.did().to_string(),
             "iat": now - 7200,
             "exp": now - 3600,
             "nonce": "n",
@@ -783,7 +783,7 @@ mod tests {
         let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
-            "iss": entry.did(),
+            "iss": entry.did().to_string(),
             "iat": now - 7200,
             "exp": now - 3600,
             "nonce": "n",
@@ -801,7 +801,7 @@ mod tests {
         let kid = format!("{}#assert-key-01", entry.did());
         let now = current_unix_seconds();
         let payload = json!({
-            "iss": entry.did(),
+            "iss": entry.did().to_string(),
             "iat": now + 3600,
             "exp": now + 7200,
             "nonce": "n",
@@ -881,7 +881,7 @@ mod tests {
         let now = current_unix_seconds();
         let header = json!({ "alg": "EdDSA", "kid": kid });
         let payload = json!({
-            "iss": entry.did(),
+            "iss": entry.did().to_string(),
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",

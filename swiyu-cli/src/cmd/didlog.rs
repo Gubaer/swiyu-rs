@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde_json::Value;
 use tracing::debug;
 
-use swiyu_core::did::DID;
+use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::verify::DIDLogVerifyError;
 use swiyu_core::didlog::{DIDLog, DIDLogError};
 
@@ -23,6 +23,8 @@ pub enum LogError {
     AmbiguousSource,
     #[error("--raw and --pretty are mutually exclusive")]
     AmbiguousFormat,
+    #[error("the DID log's DID is invalid: {0}")]
+    Did(#[from] DIDError),
     #[error("--force is only meaningful with --out")]
     ForceWithoutOut,
     #[error("cannot read '{}': {source}", path.display())]
@@ -203,7 +205,7 @@ fn parse_and_verify(text: &str, target_did: Option<&DID>) -> Result<DIDLog, LogE
 fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
     let expected_did = match target_did {
         Some(d) => d.clone(),
-        None => match log.did().and_then(|s| DID::from_str(&s).ok()) {
+        None => match log.did()? {
             Some(d) => d,
             None => {
                 debug!("skipping log verification (no DID in genesis state)");
@@ -306,18 +308,19 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .unwrap_or(0)
         .max("VERSION-TIME".len());
 
-    let did_str = log.did();
-    let keystore_hash = did_str
-        .as_deref()
-        .and_then(|did| DID::from_str(did).ok())
-        .and_then(|did| store.lookup(&did).ok().flatten())
+    // A listing shows whatever it can; an invalid DID is shown as unknown.
+    let did = log.did().ok().flatten();
+    let keystore_hash = did
+        .as_ref()
+        .and_then(|did| store.lookup(did).ok().flatten())
         .map(|entry| entry.hash().to_string());
 
     let mut out = io::stdout().lock();
     writeln!(
         out,
         "DID:            {}",
-        did_str.as_deref().unwrap_or("(unknown)"),
+        did.map(|did| did.to_string())
+            .unwrap_or_else(|| "(unknown)".to_string()),
     )
     .map_err(LogError::WriteStdout)?;
     writeln!(

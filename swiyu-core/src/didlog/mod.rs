@@ -8,6 +8,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::did::{DID, DIDError};
 use crate::diddoc::public_keys::P256PublicKey;
 use crate::diddoc::{DIDDoc, DIDDocError};
 
@@ -450,10 +451,14 @@ impl DIDLog {
 
     /// Returns the DID: the `id` of the newest entry's DID document, or
     /// `None` for an empty log or a document without a string `id`.
-    pub fn did(&self) -> Option<String> {
-        let last = self.entries.last()?;
-        let id = last.did_doc().get("id")?.as_str()?;
-        Some(id.to_string())
+    pub fn did(&self) -> Result<Option<DID>, DIDError> {
+        let Some(last) = self.entries.last() else {
+            return Ok(None);
+        };
+        match last.did_doc().get("id").and_then(Value::as_str) {
+            Some(id) => Ok(Some(DID::from_str(id)?)),
+            None => Ok(None),
+        }
     }
 
     /// Returns the current DID document: the newest entry's state, or `None`
@@ -611,12 +616,26 @@ mod tests {
     fn did_is_the_id_of_the_newest_document() {
         let text = [log_line(1, json!({})), log_line(2, json!({}))].join("\n");
         let log = DIDLog::from_str(&text).unwrap();
-        assert_eq!(log.did().as_deref(), Some("did:webvh:Qm:example.com:v2"));
+        let did = log.did().unwrap().unwrap();
+        assert_eq!(did.to_string(), "did:webvh:Qm:example.com:v2");
     }
 
     #[test]
     fn did_of_an_empty_log_is_none() {
-        assert_eq!(DIDLog::new(Vec::new()).did(), None);
+        assert_eq!(DIDLog::new(Vec::new()).did(), Ok(None));
+    }
+
+    #[test]
+    fn did_that_is_not_a_webvh_did_is_an_error() {
+        let line = json!({
+            "versionId": "1-QmHash",
+            "versionTime": "2026-01-01T00:00:00Z",
+            "parameters": {},
+            "state": {"id": "did:example:123"},
+            "proof": []
+        });
+        let log = DIDLog::from_str(&line.to_string()).unwrap();
+        assert_eq!(log.did(), Err(DIDError::MissingPrefix));
     }
 
     #[test]
