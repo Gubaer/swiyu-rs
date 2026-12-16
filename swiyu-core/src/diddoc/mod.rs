@@ -50,14 +50,11 @@ impl Error for DIDDocError {
 /// A cryptographic key or other mechanism used to authenticate or prove control of a DID subject.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VerificationMethod {
-    /// DID URL identifying this verification method.
     id: String,
-    /// The cryptographic suite type (e.g. "JsonWebKey2020", "Ed25519VerificationKey2020").
     type_: String,
-    /// DID of the entity that controls this key.
     controller: String,
-    /// The public key material. Required here because did:webvh always embeds key material
-    /// directly in the verification method rather than referencing it externally.
+    // The public key material. Required here because did:webvh always embeds key material
+    // directly in the verification method rather than referencing it externally.
     public_key: PublicKey,
 }
 
@@ -117,11 +114,8 @@ impl VerificationRelationship {
 /// A network endpoint through which the DID subject can be reached or interacted with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Service {
-    /// URI identifying the service.
     id: String,
-    /// One or more service type strings (e.g. "LinkedDomains", "DIDCommMessaging").
     type_: Vec<String>,
-    /// The endpoint URI(s) or map(s) where the service operates.
     service_endpoint: Value,
 }
 
@@ -150,30 +144,20 @@ impl Service {
 /// A DID Document as defined by the W3C DID 1.0 data model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DIDDoc {
-    /// The JSON-LD context(s). `None` omits `@context`, as the Swiss
-    /// profile for `did:webvh` does.
+    // The JSON-LD context(s). `None` omits `@context`, as the Swiss
+    // profile for `did:webvh` does.
     context: Option<Value>,
-    /// The DID that identifies this document's subject. Required.
     id: String,
-    /// The Swiss profile marker (e.g. `swiss-profile-anchor:1.0.0`).
+    // The Swiss profile marker (e.g. `swiss-profile-anchor:1.0.0`).
     profile_version: Option<String>,
-    /// Alternative URIs or DIDs by which the subject is also known.
     also_known_as: Vec<String>,
-    /// DIDs of entities authorized to update this document.
     controller: Vec<String>,
-    /// Cryptographic verification methods associated with the subject.
     verification_method: Vec<VerificationMethod>,
-    /// Methods usable for authenticating as the DID subject.
     authentication: Vec<VerificationMethodOrRef>,
-    /// Methods usable for expressing claims (e.g. issuing verifiable credentials).
     assertion_method: Vec<VerificationMethodOrRef>,
-    /// Methods usable for key agreement (encrypted communication).
     key_agreement: Vec<VerificationMethodOrRef>,
-    /// Methods usable for invoking a cryptographic capability.
     capability_invocation: Vec<VerificationMethodOrRef>,
-    /// Methods usable for delegating a cryptographic capability.
     capability_delegation: Vec<VerificationMethodOrRef>,
-    /// Service endpoints for interacting with the DID subject.
     service: Vec<Service>,
 }
 

@@ -107,15 +107,14 @@ impl Error for StatusListError {
 /// status list to consult and the slot within it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusListPointer {
-    /// Issuer-supplied type tag, e.g. `"SwissTokenStatusList-1.0"`. Stored
-    /// verbatim; not interpreted by this crate (slot-width interpretation comes
-    /// from the fetched list's `bits` field, not this tag). `None` when absent:
-    /// the Token Status List draft defines only `idx` and `uri`, and Trust
-    /// Protocol 2.0 trust statements omit the tag.
+    // Issuer-supplied type tag, e.g. `"SwissTokenStatusList-1.0"`. Stored
+    // verbatim; not interpreted by this crate (slot-width interpretation comes
+    // from the fetched list's `bits` field, not this tag). `None` when absent:
+    // the Token Status List draft defines only `idx` and `uri`, and Trust
+    // Protocol 2.0 trust statements omit the tag.
     type_: Option<String>,
-    /// 0-based index of this credential's slot in the bitstring.
+    // 0-based index of this credential's slot in the bitstring.
     idx: u64,
-    /// HTTPS URL where the status-list JWT is served.
     uri: String,
 }
 

@@ -23,7 +23,7 @@ use crate::statuslist::{StatusListError, StatusListPointer};
 /// JWT header `typ` of an identity trust statement.
 pub const IDENTITY_TRUST_STATEMENT_TYP: &str = "swiyu-identity-trust-statement+jwt";
 
-/// Accepted `profile_version` prefix: any 1.x of the Swiss Profile Trust.
+// Accepted `profile_version` prefix: any 1.x of the Swiss Profile Trust.
 const PROFILE_VERSION_PREFIX: &str = "swiss-profile-trust:1.";
 
 const LOCALIZED_ENTITY_NAME_PREFIX: &str = "entity_name#";

@@ -22,9 +22,9 @@ pub struct Disclosure {
     salt: String,
     name: String,
     value: Value,
-    /// base64url(`[salt, name, value]`) — the exact wire bytes. Kept so
-    /// [`digest`][Self::digest] hashes what was produced or received, never a
-    /// re-encoding.
+    // base64url(`[salt, name, value]`) — the exact wire bytes. Kept so
+    // [`digest`][Self::digest] hashes what was produced or received, never a
+    // re-encoding.
     encoded: String,
 }
 

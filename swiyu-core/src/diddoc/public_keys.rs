@@ -595,7 +595,6 @@ const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
 /// as used by `Ed25519VerificationKey2020` and similar suites in DID documents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublicKeyMultibase {
-    /// Raw decoded public key bytes.
     key: Vec<u8>,
 }
 

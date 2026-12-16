@@ -68,13 +68,13 @@ impl Error for DIDJwkError {
 /// [did-jwk-spec]: https://github.com/quartzjer/did-jwk/blob/main/spec.md
 #[derive(Debug, Clone, PartialEq)]
 pub struct DIDJwk {
-    /// The full `did:jwk:<base64url(json)>` identifier string. On `parse`, this
-    /// preserves the input verbatim (without any DID URL fragment or query) so
-    /// signatures over the DID string remain verifiable; on `try_from` it holds
-    /// the canonical (JCS-encoded) form.
+    // The full `did:jwk:<base64url(json)>` identifier string. On `parse`, this
+    // preserves the input verbatim (without any DID URL fragment or query) so
+    // signatures over the DID string remain verifiable; on `try_from` it holds
+    // the canonical (JCS-encoded) form.
     did: String,
-    /// The decoded public JWK. Always public-only: any private key components
-    /// in the input cause `parse` to fail with [`DIDJwkError::PrivateKeyMaterial`].
+    // The decoded public JWK. Always public-only: any private key components
+    // in the input cause `parse` to fail with [`DIDJwkError::PrivateKeyMaterial`].
     jwk: PublicKeyJWK,
 }
 

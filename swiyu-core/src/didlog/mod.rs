@@ -55,27 +55,21 @@ impl Error for DIDLogError {
 /// The parameters field of a log entry, controlling DID generation and verification.
 #[derive(Debug, Clone)]
 pub struct LogParameters {
-    /// The DID method version string (`did:webvh:1.0`). Present only in the first log entry.
+    // The DID method version string (`did:webvh:1.0`). Present only in the first log entry.
     method: Option<String>,
-    /// The self-certifying identifier hash. Present only in the first log entry.
+    // The self-certifying identifier hash. Present only in the first log entry.
     scid: Option<String>,
-    /// The keys authorized to sign subsequent log entries.
     update_keys: Option<Vec<String>>,
-    /// When `true`, the next-key-hashes commitment is active and key rotation takes effect
-    /// immediately upon publishing the current entry.
+    // When `true`, the next-key-hashes commitment is active and key rotation takes effect
+    // immediately upon publishing the current entry.
     prerotation: Option<bool>,
-    /// Hashes of the next update keys, committing to a future rotation.
     next_key_hashes: Option<Vec<String>>,
-    /// When `true`, the DID may be moved to a different domain.
     portable: Option<bool>,
-    /// When `true`, the DID is deactivated and resolvers withhold the DID document.
     deactivated: Option<bool>,
-    /// How long resolvers may cache the DID document, in seconds. Defaults to 3600 s when
-    /// absent.
+    // How long resolvers may cache the DID document, in seconds. Defaults to 3600 s when
+    // absent.
     ttl: Option<u64>,
-    /// Witness configuration.
     witness: Option<Value>,
-    /// URLs of monitoring services that independently cache and observe the DID log.
     watchers: Option<Vec<String>>,
 }
 
@@ -157,17 +151,13 @@ impl LogParameters {
 /// A single entry in the DID log.
 #[derive(Debug, Clone)]
 pub struct DIDLogEntry {
-    /// Unique identifier for this version of the DID document, composed of the sequence number
-    /// and a hash of the entry (e.g. `1-QmHash…`).
+    // Unique identifier for this version of the DID document, composed of the sequence number
+    // and a hash of the entry (e.g. `1-QmHash…`).
     version_id: String,
-    /// ISO 8601 timestamp at which this version was published.
     version_time: String,
-    /// Control parameters for this log entry, such as update keys, pre-rotation commitments,
-    /// and witness configuration.
     parameters: LogParameters,
-    /// The DID document of this version (the entry's `state`).
+    // The DID document of this version (the entry's `state`).
     did_doc: Value,
-    /// Data integrity proofs authorising this log entry.
     data_integrity_proofs: Vec<Value>,
 }
 

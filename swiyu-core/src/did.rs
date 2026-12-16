@@ -20,11 +20,9 @@ pub const SCID_PLACEHOLDER: &str = "{SCID}";
 /// [did-webvh-v1-0]: https://identity.foundation/didwebvh/v1.0/
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DID {
-    /// The Self-Certifying Identifier (SCID) component of the DID, if present.
     scid: Option<String>,
-    /// The domain component of the DID.
     domain: String,
-    /// The optional path component, as a `:`-separated list of path segments.
+    // The optional path component, as a `:`-separated list of path segments.
     path: Option<String>,
 }
 
