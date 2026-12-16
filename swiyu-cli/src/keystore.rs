@@ -538,11 +538,18 @@ impl KeyStore {
     }
 }
 
+const HASH_LEN: usize = 12;
+
+/// Whether `text` has the form of a key store entry hash: 12 hex characters.
+pub fn is_entry_hash(text: &str) -> bool {
+    text.len() == HASH_LEN && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// Returns the 12-character BLAKE3 hex prefix used as the on-disk subdirectory name for `did`.
 fn did_to_hash(did: &str) -> String {
     let hash = blake3::hash(did.as_bytes());
     let hex = hash.to_hex();
-    hex[..12].to_string()
+    hex[..HASH_LEN].to_string()
 }
 
 fn p256_coords(key: &EcdsaVerifyingKey) -> P256PublicKey {
@@ -781,5 +788,13 @@ mod tests {
         let hash = did_to_hash("did:webvh:abc123:example.com");
         assert_eq!(hash.len(), 12);
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn entry_hashes_are_recognised() {
+        assert!(is_entry_hash(&did_to_hash("did:webvh:abc123:example.com")));
+        assert!(!is_entry_hash("abc123"));
+        assert!(!is_entry_hash("did:webvh:abc"));
+        assert!(!is_entry_hash("0123456789xy"));
     }
 }

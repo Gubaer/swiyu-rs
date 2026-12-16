@@ -14,7 +14,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 
-use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError, is_entry_hash};
 
 /// Drives a single async call to completion from swiyu-cli's otherwise
 /// synchronous command code, used to invoke the async `swiyu-registries`
@@ -87,7 +87,7 @@ pub enum ResolveError {
 /// key store — this means foreign DIDs (e.g. an issuer DID looked up at the trust
 /// registry) are accepted even when they aren't present locally.
 pub(crate) fn resolve_did(store: &KeyStore, target: &str) -> Result<DID, ResolveError> {
-    if is_hash(target) {
+    if is_entry_hash(target) {
         debug!("resolving '{target}' as BLAKE3 hash via key store");
         let entry = store
             .lookup_by_hash(target)?
@@ -104,7 +104,7 @@ pub(crate) fn resolve_did(store: &KeyStore, target: &str) -> Result<DID, Resolve
 /// Both forms require the entry to exist locally — used by commands that need access
 /// to the DID's keys (e.g. `key show`, `pop create`).
 pub(crate) fn resolve_entry(store: &KeyStore, target: &str) -> Result<KeyStoreEntry, ResolveError> {
-    if is_hash(target) {
+    if is_entry_hash(target) {
         debug!("resolving '{target}' as BLAKE3 hash via key store");
         store
             .lookup_by_hash(target)?
@@ -116,8 +116,4 @@ pub(crate) fn resolve_entry(store: &KeyStore, target: &str) -> Result<KeyStoreEn
             .lookup(&did)?
             .ok_or_else(|| ResolveError::NotFound(target.to_string()))
     }
-}
-
-fn is_hash(s: &str) -> bool {
-    s.len() == 12 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
