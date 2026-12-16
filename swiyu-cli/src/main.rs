@@ -411,8 +411,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             } => cmd::did::cmd_create(
                 &store,
                 cmd::did::CreateArgs {
-                    url: None,
-                    swiyu: true,
+                    log_url: None,
                     partner_id,
                     registry_url,
                     entry_id,

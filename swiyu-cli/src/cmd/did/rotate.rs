@@ -387,11 +387,10 @@ mod tests {
         cmd_create(
             store,
             CreateArgs {
-                url: Some(
+                log_url: Some(
                     "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
                         .into(),
                 ),
-                swiyu: false,
                 partner_id: None,
                 registry_url: None,
                 entry_id: None,

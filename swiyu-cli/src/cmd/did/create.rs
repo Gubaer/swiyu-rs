@@ -20,8 +20,10 @@ use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, SwiyuError};
 
 pub struct CreateArgs {
-    pub url: Option<String>,
-    pub swiyu: bool,
+    // A fixed DID log URL instead of an identifier entry of the SWIYU registry.
+    // The CLI always uses the registry; tests set this to create DIDs offline.
+    // Nothing is published for such a DID.
+    pub log_url: Option<String>,
     pub partner_id: Option<String>,
     pub registry_url: Option<String>,
     /// Use this identifier entry instead of the oldest `NOT_INITIALIZED` one.
@@ -45,16 +47,8 @@ pub enum CreateError {
     AssertionKey(CryptoError),
     #[error("--authentication-key and --assertion-key must differ")]
     IdenticalKeys,
-    #[error("neither URL nor SWIYU mode set")]
-    NoUrlSource,
-    #[error("URL and SWIYU mode are mutually exclusive")]
-    AmbiguousUrlSource,
     #[error(transparent)]
     RegistryArgs(#[from] RegistryArgsError),
-    #[error("--no-publish requires SWIYU mode")]
-    NoPublishWithoutSwiyu,
-    #[error("--entry-id and --allocate are mutually exclusive")]
-    EntryIdWithAllocate,
     #[error(
         "no NOT_INITIALIZED identifier entry: every entry of this business partner already holds a DID; \
          pass --allocate to create a new one (it counts against your DID quota)"
@@ -99,31 +93,28 @@ fn holds_did(did: &Option<String>) -> String {
 }
 
 pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError> {
-    if args.no_publish && !args.swiyu {
-        return Err(CreateError::NoPublishWithoutSwiyu);
-    }
-    if args.entry_id.is_some() && args.allocate {
-        return Err(CreateError::EntryIdWithAllocate);
-    }
-
-    // --- resolve URL (and, in SWIYU mode, the registry-assigned identifier) ---
-    let (url, allocation) = match (&args.url, args.swiyu) {
-        (Some(_), true) => return Err(CreateError::AmbiguousUrlSource),
-        (None, false) => return Err(CreateError::NoUrlSource),
-        (None, true) => {
+    // --- the DID log URL: an identifier entry of the registry, or fixed ---
+    let (url, registry_entry) = match &args.log_url {
+        Some(log_url) => (log_url.clone(), None),
+        None => {
             let (partner_id, registry_url) = require_registry_credentials(
                 args.partner_id.clone(),
                 args.registry_url.clone(),
                 false,
             )?;
-            let allocation = obtain_identifier_entry(&args, partner_id, registry_url)?;
+            let allocation = obtain_identifier_entry(&args, &partner_id, &registry_url)?;
             debug!(
                 "using identifier entry {} at {}",
                 allocation.identifier, allocation.url
             );
-            (allocation.url.clone(), Some(allocation))
+            let url = allocation.url.clone();
+            let registry_entry = RegistryEntry {
+                allocation,
+                partner_id,
+                registry_url,
+            };
+            (url, Some(registry_entry))
         }
-        (Some(u), false) => (u.clone(), None),
     };
 
     // --- assemble key pairs ---
@@ -162,22 +153,15 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     let entry = store.commit(staged, &real_did)?;
     debug!("committed keys to key store (hash: {})", entry.hash());
 
-    // --- publish to registry (SWIYU mode only, unless --no-publish) ---
-    let published_url = if let Some(allocation) = &allocation
+    // --- publish to the registry entry, unless --no-publish ---
+    let published_url = if let Some(registry_entry) = &registry_entry
         && !args.no_publish
     {
-        let partner_id = args
-            .partner_id
-            .as_deref()
-            .expect("partner-id checked above");
-        let registry_url = args
-            .registry_url
-            .as_deref()
-            .expect("registry-url checked above");
+        let allocation = &registry_entry.allocation;
         debug!("publishing DID log entry to registry");
         swiyu::publish_entry(
-            registry_url,
-            partner_id,
+            &registry_entry.registry_url,
+            &registry_entry.partner_id,
             &allocation.identifier,
             line.trim_end(),
         )
@@ -204,20 +188,27 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 
 // --- helpers ---
 
+// The identifier entry the new DID goes into, with the registry it belongs to.
+struct RegistryEntry {
+    allocation: Allocation,
+    partner_id: String,
+    registry_url: String,
+}
+
 /// Creates a new identifier entry with `--allocate`; otherwise picks an
 /// existing one, because every new entry is charged against the business
 /// partner's DID quota while the registry already creates one on registration.
 fn obtain_identifier_entry(
     args: &CreateArgs,
-    partner_id: String,
-    registry_url: String,
+    partner_id: &str,
+    registry_url: &str,
 ) -> Result<Allocation, CreateError> {
     if args.allocate {
         debug!("allocating a new identifier entry via the SWIYU identifier registry");
         return Ok(swiyu::allocate_did_url(partner_id, registry_url)?);
     }
     debug!("listing identifier entries via the SWIYU identifier registry");
-    let entries = swiyu::list_identifier_entries(&partner_id, &registry_url)?;
+    let entries = swiyu::list_identifier_entries(partner_id, registry_url)?;
     choose_identifier_entry(entries, args.entry_id.as_deref())
 }
 
@@ -314,11 +305,10 @@ mod tests {
         cmd_create(
             &store,
             CreateArgs {
-                url: Some(
+                log_url: Some(
                     "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
                         .into(),
                 ),
-                swiyu: false,
                 partner_id: None,
                 registry_url: None,
                 entry_id: None,

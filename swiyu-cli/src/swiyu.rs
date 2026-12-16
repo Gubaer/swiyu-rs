@@ -23,14 +23,11 @@ pub enum SwiyuError {
 
 /// Allocates a new DID space via the SWIYU identifier registry and returns the
 /// registry-published DID-log URL plus the UUID extracted from it.
-pub fn allocate_did_url(
-    partner_id: String,
-    registry_url: String,
-) -> Result<Allocation, SwiyuError> {
+pub fn allocate_did_url(partner_id: &str, registry_url: &str) -> Result<Allocation, SwiyuError> {
     block_on(async move {
         let token = access_token(RegistryApi::Identifier).await?;
-        let client = IdentifierRegistryClient::new(registry_url)?;
-        Ok(client.allocate_did(&token, &partner_id).await?)
+        let client = IdentifierRegistryClient::new(registry_url.to_string())?;
+        Ok(client.allocate_did(&token, partner_id).await?)
     })
 }
 

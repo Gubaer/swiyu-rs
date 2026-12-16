@@ -89,8 +89,7 @@ mod tests {
         cmd_create(
             &store,
             CreateArgs {
-                url: Some("https://example.com/dids/2b8e9049".into()),
-                swiyu: false,
+                log_url: Some("https://example.com/dids/2b8e9049".into()),
                 partner_id: None,
                 registry_url: None,
                 entry_id: None,
