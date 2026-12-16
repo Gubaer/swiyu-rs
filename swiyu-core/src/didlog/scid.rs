@@ -1,110 +1,10 @@
-//! SCID (Self-Certifying Identifier) parsing and representation for the did:webvh DID method.
+//! Derivation of the SCID (Self-Certifying Identifier) and the entry hashes of a did:webvh DID log.
 //!
 //! A SCID is a base58btc-encoded multihash derived from the DID's inception log entry. It appears
 //! as the first component after the method in a `did:webvh` DID and binds the DID to its initial
 //! state.
 
-use multihash::Multihash;
 use serde_json::Value;
-use std::error::Error;
-use std::fmt;
-use std::str::FromStr;
-
-pub type SCIDResult<T> = Result<T, SCIDError>;
-
-#[derive(Debug, PartialEq)]
-pub enum SCIDError {
-    InvalidEncoding(String),
-    InvalidMultihash(String),
-}
-
-impl fmt::Display for SCIDError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            SCIDError::InvalidEncoding(msg) => write!(f, "invalid base58 encoding: {msg}"),
-            SCIDError::InvalidMultihash(msg) => write!(f, "invalid multihash: {msg}"),
-        }
-    }
-}
-
-impl Error for SCIDError {}
-
-/// A SCID (Self-Certifying Identifier) — a base58btc-encoded multihash derived from a DID's
-/// inception entry.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SCID {
-    /// Multihash codec code identifying the hash algorithm (e.g. 0x12 = SHA2-256).
-    code: u64,
-    /// Digest length in bytes as declared in the multihash header.
-    size: u8,
-    /// Raw digest bytes.
-    digest: Vec<u8>,
-}
-
-impl SCID {
-    /// The multihash codec code identifying the hash algorithm (e.g. 0x12 = SHA2-256).
-    /// The full list of codec codes is at <https://github.com/multiformats/multicodec/blob/master/table.csv>.
-    pub fn hash_algorithm(&self) -> u64 {
-        self.code
-    }
-
-    /// The length of the digest in bytes.
-    pub fn hash_length(&self) -> usize {
-        self.size as usize
-    }
-
-    /// The raw digest bytes.
-    pub fn raw_hash(&self) -> &[u8] {
-        &self.digest
-    }
-}
-
-impl fmt::Display for SCID {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // safe: digest was validated at construction time
-        let mh = Multihash::<64>::wrap(self.code, &self.digest)
-            .expect("digest was validated at construction");
-        write!(f, "{}", bs58::encode(mh.to_bytes()).into_string())
-    }
-}
-
-/// Parses a SCID from its base58btc-encoded multihash string representation.
-///
-/// Returns `SCIDError::InvalidEncoding` if the string is not valid base58btc, or
-/// `SCIDError::InvalidMultihash` if the decoded bytes are not a valid multihash.
-///
-/// # Example
-///
-/// ```
-/// use swiyu_core::didlog::scid::SCID;
-/// use multihash_codetable::{Code, MultihashDigest};
-///
-/// let mh = Code::Sha2_256.digest(b"inception entry data");
-/// let encoded = bs58::encode(mh.to_bytes()).into_string();
-///
-/// let scid: SCID = encoded.parse().unwrap();
-/// assert_eq!(scid.hash_algorithm(), 0x12); // SHA2-256
-/// assert_eq!(scid.hash_length(), 32);
-/// assert_eq!(scid.to_string(), encoded);
-/// ```
-impl FromStr for SCID {
-    type Err = SCIDError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let bytes = bs58::decode(s)
-            .into_vec()
-            .map_err(|e| SCIDError::InvalidEncoding(e.to_string()))?;
-
-        let mh = Multihash::<64>::from_bytes(&bytes)
-            .map_err(|e| SCIDError::InvalidMultihash(e.to_string()))?;
-
-        Ok(Self {
-            code: mh.code(),
-            size: mh.size(),
-            digest: mh.digest().to_vec(),
-        })
-    }
-}
 
 /// Derives the SCID from the preliminary genesis log entry, per the did:webvh 1.0 spec.
 ///
@@ -148,52 +48,6 @@ fn hash_log_entry(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use multihash_codetable::{Code, MultihashDigest};
-
-    fn sample_scid_string() -> String {
-        let mh = Code::Sha2_256.digest(b"inception entry data");
-        bs58::encode(mh.to_bytes()).into_string()
-    }
-
-    #[test]
-    fn parse_valid_scid() {
-        let s = sample_scid_string();
-        let scid = SCID::from_str(&s).unwrap();
-        assert_eq!(scid.hash_algorithm(), 0x12); // SHA2-256
-        assert_eq!(scid.hash_length(), 32);
-        assert_eq!(scid.raw_hash().len(), 32);
-    }
-
-    #[test]
-    fn to_string_roundtrip() {
-        let s = sample_scid_string();
-        let scid = SCID::from_str(&s).unwrap();
-        assert_eq!(scid.to_string(), s);
-    }
-
-    #[test]
-    fn parse_via_str_parse() {
-        let scid: SCID = sample_scid_string().parse().unwrap();
-        assert_eq!(scid.hash_length(), 32);
-    }
-
-    #[test]
-    fn invalid_base58() {
-        assert!(matches!(
-            SCID::from_str("not$valid$base58"),
-            Err(SCIDError::InvalidEncoding(_))
-        ));
-    }
-
-    #[test]
-    fn invalid_multihash() {
-        // Valid base58 but not a valid multihash.
-        let s = bs58::encode(b"not a multihash").into_string();
-        assert!(matches!(
-            SCID::from_str(s.as_str()),
-            Err(SCIDError::InvalidMultihash(_))
-        ));
-    }
 
     // Genesis entry generated by DID Toolbox 2.3.0 and accepted by the SWIYU
     // Sandbox (Public Beta). Used as a ground-truth vector for both the SCID

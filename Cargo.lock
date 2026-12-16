@@ -2132,7 +2132,6 @@ dependencies = [
  "bs58",
  "ed25519-dalek",
  "flate2",
- "multihash",
  "multihash-codetable",
  "p256",
  "serde",
