@@ -9,7 +9,7 @@ use bs58::decode;
 const BASE58BTC_PREFIX: char = 'z';
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum MultibaseError {
+pub enum MultibaseError {
     Empty,
     UnsupportedPrefix(char),
     InvalidBase58(decode::Error),
@@ -28,7 +28,14 @@ impl fmt::Display for MultibaseError {
     }
 }
 
-impl Error for MultibaseError {}
+impl Error for MultibaseError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::InvalidBase58(source) => Some(source),
+            Self::Empty | Self::UnsupportedPrefix(_) => None,
+        }
+    }
+}
 
 pub(crate) fn encode_base58btc(bytes: &[u8]) -> String {
     format!("{BASE58BTC_PREFIX}{}", bs58::encode(bytes).into_string())

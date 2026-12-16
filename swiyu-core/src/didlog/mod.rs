@@ -18,6 +18,16 @@ pub enum DIDLogError {
     InvalidFormat(String),
     MissingField(String),
     InvalidFieldType(String),
+    /// A line of the JSON Lines log is not JSON.
+    Json {
+        line: usize,
+        source: serde_json::Error,
+    },
+    /// A line of the log is JSON but not a valid log entry.
+    Entry {
+        line: usize,
+        source: Box<DIDLogError>,
+    },
 }
 
 impl fmt::Display for DIDLogError {
@@ -26,11 +36,21 @@ impl fmt::Display for DIDLogError {
             DIDLogError::InvalidFormat(msg) => write!(f, "invalid format: {msg}"),
             DIDLogError::MissingField(field) => write!(f, "missing required field: {field}"),
             DIDLogError::InvalidFieldType(msg) => write!(f, "invalid field type: {msg}"),
+            DIDLogError::Json { line, source } => write!(f, "line {line}: {source}"),
+            DIDLogError::Entry { line, source } => write!(f, "line {line}: {source}"),
         }
     }
 }
 
-impl Error for DIDLogError {}
+impl Error for DIDLogError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            DIDLogError::Json { source, .. } => Some(source),
+            DIDLogError::Entry { source, .. } => Some(source.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 /// The parameters field of a log entry, controlling DID generation and verification.
 #[derive(Debug, Clone)]
@@ -491,18 +511,14 @@ impl FromStr for DIDLog {
             if trimmed.is_empty() {
                 continue;
             }
-            let v: Value = serde_json::from_str(trimmed)
-                .map_err(|e| DIDLogError::InvalidFormat(format!("line {}: {}", i + 1, e)))?;
-            let entry = DIDLogEntry::try_from(&v).map_err(|e| match e {
-                DIDLogError::InvalidFormat(m) => {
-                    DIDLogError::InvalidFormat(format!("line {}: {}", i + 1, m))
-                }
-                DIDLogError::MissingField(f) => {
-                    DIDLogError::InvalidFormat(format!("line {}: missing field '{}'", i + 1, f))
-                }
-                DIDLogError::InvalidFieldType(m) => {
-                    DIDLogError::InvalidFormat(format!("line {}: {}", i + 1, m))
-                }
+            let line_number = i + 1;
+            let v: Value = serde_json::from_str(trimmed).map_err(|source| DIDLogError::Json {
+                line: line_number,
+                source,
+            })?;
+            let entry = DIDLogEntry::try_from(&v).map_err(|source| DIDLogError::Entry {
+                line: line_number,
+                source: Box::new(source),
             })?;
             entries.push(entry);
         }
@@ -882,20 +898,14 @@ mod tests {
         let line = serde_json::to_string(&entry_json()).unwrap();
         let text = format!("{line}\nthis is not json\n");
         let err = DIDLog::from_str(&text).unwrap_err();
-        match err {
-            DIDLogError::InvalidFormat(msg) => assert!(msg.contains("line 2")),
-            other => panic!("expected InvalidFormat, got {other:?}"),
-        }
+        assert!(matches!(err, DIDLogError::Json { line: 2, .. }), "{err:?}");
     }
 
     #[test]
     fn from_str_reports_line_number_on_invalid_entry() {
         let text = "[\"1-x\", \"2024-01-01T00:00:00Z\"]\n";
         let err = DIDLog::from_str(text).unwrap_err();
-        match err {
-            DIDLogError::InvalidFormat(msg) => assert!(msg.contains("line 1")),
-            other => panic!("expected InvalidFormat, got {other:?}"),
-        }
+        assert!(matches!(err, DIDLogError::Entry { line: 1, .. }), "{err:?}");
     }
 
     #[test]

@@ -89,9 +89,8 @@ impl FromStr for Disclosure {
     fn from_str(encoded: &str) -> Result<Self, Self::Err> {
         let bytes = URL_SAFE_NO_PAD
             .decode(encoded)
-            .map_err(|e| DisclosureError::Base64(e.to_string()))?;
-        let value: Value =
-            serde_json::from_slice(&bytes).map_err(|e| DisclosureError::Json(e.to_string()))?;
+            .map_err(DisclosureError::Base64)?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(DisclosureError::Json)?;
         let array = match value {
             Value::Array(array) => array,
             _ => return Err(DisclosureError::NotArray),
@@ -118,9 +117,9 @@ impl FromStr for Disclosure {
 #[derive(Debug)]
 pub enum DisclosureError {
     /// The disclosure segment is not valid base64url.
-    Base64(String),
+    Base64(base64::DecodeError),
     /// The decoded bytes are not valid JSON.
-    Json(String),
+    Json(serde_json::Error),
     /// The disclosure decoded as JSON but is not an array.
     NotArray,
     /// The array does not have the three elements of an object-property
@@ -135,8 +134,8 @@ pub enum DisclosureError {
 impl fmt::Display for DisclosureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Base64(reason) => write!(f, "disclosure is not base64url: {reason}"),
-            Self::Json(reason) => write!(f, "disclosure is not JSON: {reason}"),
+            Self::Base64(source) => write!(f, "disclosure is not base64url: {source}"),
+            Self::Json(source) => write!(f, "disclosure is not JSON: {source}"),
             Self::NotArray => write!(f, "disclosure is not a JSON array"),
             Self::WrongLength { got } => {
                 write!(f, "disclosure must have 3 elements, got {got}")
@@ -147,7 +146,15 @@ impl fmt::Display for DisclosureError {
     }
 }
 
-impl Error for DisclosureError {}
+impl Error for DisclosureError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Base64(source) => Some(source),
+            Self::Json(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

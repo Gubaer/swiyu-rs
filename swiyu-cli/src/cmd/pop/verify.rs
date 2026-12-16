@@ -9,7 +9,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
-use swiyu_core::jws::{CompactJws, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
+use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
@@ -34,6 +34,10 @@ pub enum VerifyPopError {
     NoJwt,
     #[error("JWT is malformed: {0}")]
     JwtMalformed(String),
+    #[error("JWT is malformed: {0}")]
+    Jws(#[source] CompactJwsError),
+    #[error("invalid public key: {0}")]
+    Key(#[source] JwsVerifyError),
     #[error("kid '{kid}' is malformed: {source}")]
     KidMalformed {
         kid: String,
@@ -101,6 +105,10 @@ impl From<JwsVerifyError> for VerifyPopError {
             },
             JwsVerifyError::MalformedJwk(msg) => VerifyPopError::JwtMalformed(msg),
             JwsVerifyError::MalformedMultikey(source) => VerifyPopError::Multikey(source),
+            JwsVerifyError::Jwk(_)
+            | JwsVerifyError::JwkCoordinate(_)
+            | JwsVerifyError::Ed25519Key(_)
+            | JwsVerifyError::P256Key(_) => VerifyPopError::Key(e),
             JwsVerifyError::InvalidSignatureLength { .. } | JwsVerifyError::SignatureMismatch => {
                 VerifyPopError::SignatureInvalid
             }
@@ -130,8 +138,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         payload,
         signing_input,
         signature: signature_bytes,
-    } = CompactJws::from_str(&jwt_text)
-        .map_err(|error| VerifyPopError::JwtMalformed(error.to_string()))?;
+    } = CompactJws::from_str(&jwt_text).map_err(VerifyPopError::Jws)?;
 
     let alg = header
         .get("alg")
@@ -772,7 +779,7 @@ mod tests {
     fn malformed_jwt_two_parts_rejected() {
         let (_dir, store, _entry) = make_store();
         let err = cmd_verify_pop(&store, args("only.two")).unwrap_err();
-        assert!(matches!(err, VerifyPopError::JwtMalformed(_)));
+        assert!(matches!(err, VerifyPopError::Jws(_)));
     }
 
     #[test]

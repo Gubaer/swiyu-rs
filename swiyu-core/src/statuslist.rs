@@ -17,7 +17,7 @@
 
 use std::error::Error;
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use flate2::Compression;
@@ -44,7 +44,7 @@ pub const SWIYU_STATUS_LIST_CAPACITY: u64 = 131_072;
 /// `application/statuslist+jwt`.
 pub const STATUSLIST_JWT_TYP: &str = "statuslist+jwt";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum StatusListError {
     /// A required field is missing from the payload.
     MissingField(&'static str),
@@ -55,7 +55,7 @@ pub enum StatusListError {
     /// `lst` is not valid base64url.
     InvalidBase64,
     /// zlib decompression of `lst` failed.
-    Decompress(String),
+    Decompress(io::Error),
     /// Slot index lies past the end of the bitstring.
     IdxOutOfRange { idx: u64, slots: u64 },
     /// `capacity * bits` is not a multiple of 8 (would leave a
@@ -77,7 +77,7 @@ impl fmt::Display for StatusListError {
                 write!(f, "unsupported 'bits' value {b} (expected 1 or 2)")
             }
             Self::InvalidBase64 => write!(f, "'lst' is not valid base64url"),
-            Self::Decompress(msg) => write!(f, "decompressing 'lst' failed: {msg}"),
+            Self::Decompress(source) => write!(f, "decompressing 'lst' failed: {source}"),
             Self::IdxOutOfRange { idx, slots } => {
                 write!(f, "idx {idx} exceeds bitstring length ({slots} slots)")
             }
@@ -94,7 +94,14 @@ impl fmt::Display for StatusListError {
     }
 }
 
-impl Error for StatusListError {}
+impl Error for StatusListError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Decompress(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// Pointer at `payload.status.status_list` of an SD-JWT VC, identifying the
 /// status list to consult and the slot within it.
@@ -428,7 +435,7 @@ impl TryFrom<&Value> for StatusList {
         let mut bytes = Vec::new();
         ZlibDecoder::new(&compressed[..])
             .read_to_end(&mut bytes)
-            .map_err(|e| StatusListError::Decompress(e.to_string()))?;
+            .map_err(StatusListError::Decompress)?;
         Ok(Self { bits, bytes })
     }
 }
@@ -709,36 +716,36 @@ mod tests {
     #[test]
     fn unsupported_bits_rejected() {
         let inner = inner_with(Some(4), &[0]);
-        assert_eq!(
+        assert!(matches!(
             StatusList::try_from(&inner).unwrap_err(),
             StatusListError::UnsupportedBits(4)
-        );
+        ));
     }
 
     #[test]
     fn try_from_rejects_non_object() {
-        assert_eq!(
+        assert!(matches!(
             StatusList::try_from(&json!("not an object")).unwrap_err(),
-            StatusListError::InvalidFieldType("status_list"),
-        );
+            StatusListError::InvalidFieldType("status_list")
+        ));
     }
 
     #[test]
     fn missing_lst() {
         let inner = json!({ "bits": 2 });
-        assert_eq!(
+        assert!(matches!(
             StatusList::try_from(&inner).unwrap_err(),
             StatusListError::MissingField("lst")
-        );
+        ));
     }
 
     #[test]
     fn invalid_base64_lst() {
         let inner = json!({ "bits": 2, "lst": "!!!not-base64!!!" });
-        assert_eq!(
+        assert!(matches!(
             StatusList::try_from(&inner).unwrap_err(),
             StatusListError::InvalidBase64
-        );
+        ));
     }
 
     #[test]
@@ -777,28 +784,28 @@ mod tests {
     #[test]
     fn pointer_type_wrong_type() {
         let v = json!({ "type": 1, "idx": 23u64, "uri": "y" });
-        assert_eq!(
+        assert!(matches!(
             StatusListPointer::try_from(&v).unwrap_err(),
             StatusListError::InvalidFieldType("type")
-        );
+        ));
     }
 
     #[test]
     fn pointer_missing_idx() {
         let v = json!({ "type": "x", "uri": "y" });
-        assert_eq!(
+        assert!(matches!(
             StatusListPointer::try_from(&v).unwrap_err(),
             StatusListError::MissingField("idx")
-        );
+        ));
     }
 
     #[test]
     fn pointer_idx_wrong_type() {
         let v = json!({ "type": "x", "idx": "643", "uri": "y" });
-        assert_eq!(
+        assert!(matches!(
             StatusListPointer::try_from(&v).unwrap_err(),
             StatusListError::InvalidFieldType("idx")
-        );
+        ));
     }
 
     #[test]
@@ -834,28 +841,28 @@ mod tests {
 
     #[test]
     fn new_rejects_unsupported_bits() {
-        assert_eq!(
+        assert!(matches!(
             StatusList::new(4, 32).unwrap_err(),
-            StatusListError::UnsupportedBits(4),
-        );
+            StatusListError::UnsupportedBits(4)
+        ));
     }
 
     #[test]
     fn new_rejects_misaligned_capacity() {
-        assert_eq!(
+        assert!(matches!(
             StatusList::new(1, 5).unwrap_err(),
             StatusListError::InvalidCapacity {
                 capacity: 5,
                 bits: 1,
-            },
-        );
-        assert_eq!(
+            }
+        ));
+        assert!(matches!(
             StatusList::new(2, 3).unwrap_err(),
             StatusListError::InvalidCapacity {
                 capacity: 3,
                 bits: 2,
-            },
-        );
+            }
+        ));
     }
 
     #[test]
@@ -913,28 +920,28 @@ mod tests {
     #[test]
     fn set_at_rejects_suspended_on_one_bit_list() {
         let mut list = StatusList::new(1, 8).unwrap();
-        assert_eq!(
+        assert!(matches!(
             list.set_at(0, StatusValue::Suspended).unwrap_err(),
-            StatusListError::ValueOutOfRange { raw: 2, bits: 1 },
-        );
+            StatusListError::ValueOutOfRange { raw: 2, bits: 1 }
+        ));
     }
 
     #[test]
     fn set_at_rejects_reserved_value_that_overflows_bits() {
         let mut list = StatusList::new(2, 8).unwrap();
-        assert_eq!(
+        assert!(matches!(
             list.set_at(0, StatusValue::Reserved(4)).unwrap_err(),
-            StatusListError::ValueOutOfRange { raw: 4, bits: 2 },
-        );
+            StatusListError::ValueOutOfRange { raw: 4, bits: 2 }
+        ));
     }
 
     #[test]
     fn set_at_idx_out_of_range() {
         let mut list = StatusList::new(2, 4).unwrap();
-        assert_eq!(
+        assert!(matches!(
             list.set_at(4, StatusValue::Revoked).unwrap_err(),
-            StatusListError::IdxOutOfRange { idx: 4, slots: 4 },
-        );
+            StatusListError::IdxOutOfRange { idx: 4, slots: 4 }
+        ));
     }
 
     #[test]
@@ -982,10 +989,10 @@ mod tests {
 
     #[test]
     fn from_raw_rejects_unsupported_bits() {
-        assert_eq!(
+        assert!(matches!(
             StatusList::from_raw(4, vec![0u8; 8]).unwrap_err(),
-            StatusListError::UnsupportedBits(4),
-        );
+            StatusListError::UnsupportedBits(4)
+        ));
     }
 
     #[test]
@@ -1057,18 +1064,18 @@ mod tests {
     #[test]
     fn header_missing_alg() {
         let v = json!({ "typ": "statuslist+jwt", "kid": "did#k" });
-        assert_eq!(
+        assert!(matches!(
             StatusListJwtHeader::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("alg"),
-        );
+            StatusListError::MissingField("alg")
+        ));
     }
 
     #[test]
     fn header_rejects_non_object() {
-        assert_eq!(
+        assert!(matches!(
             StatusListJwtHeader::try_from(&json!("nope")).unwrap_err(),
-            StatusListError::InvalidFieldType("header"),
-        );
+            StatusListError::InvalidFieldType("header")
+        ));
     }
 
     #[test]
@@ -1131,19 +1138,19 @@ mod tests {
             "iat": 1,
             "status_list": Value::from(&StatusList::new(2, 8).unwrap()),
         });
-        assert_eq!(
+        assert!(matches!(
             StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("iss"),
-        );
+            StatusListError::MissingField("iss")
+        ));
     }
 
     #[test]
     fn payload_missing_status_list() {
         let v = json!({ "iss": "iss", "sub": "sub", "iat": 1 });
-        assert_eq!(
+        assert!(matches!(
             StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("status_list"),
-        );
+            StatusListError::MissingField("status_list")
+        ));
     }
 
     #[test]
@@ -1154,10 +1161,10 @@ mod tests {
             "iat": "not-a-number",
             "status_list": Value::from(&StatusList::new(2, 8).unwrap()),
         });
-        assert_eq!(
+        assert!(matches!(
             StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::InvalidFieldType("iat"),
-        );
+            StatusListError::InvalidFieldType("iat")
+        ));
     }
 
     #[test]
@@ -1168,10 +1175,10 @@ mod tests {
             "iat": 1,
             "status_list": { "bits": 2 },
         });
-        assert_eq!(
+        assert!(matches!(
             StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("lst"),
-        );
+            StatusListError::MissingField("lst")
+        ));
     }
 
     #[test]

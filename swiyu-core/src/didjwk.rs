@@ -6,20 +6,22 @@ use std::str::FromStr;
 
 use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256};
 use crate::diddoc::{
-    DIDDoc, JSON_WEB_KEY_2020, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
+    DIDDoc, DIDDocError, JSON_WEB_KEY_2020, PublicKey, PublicKeyJWK, VerificationMethod,
+    VerificationMethodOrRef,
 };
 
 const PREFIX: &str = "did:jwk:";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum DIDJwkError {
     MissingPrefix,
     InvalidBase64,
-    InvalidJson(String),
+    InvalidJson(serde_json::Error),
     InvalidJwk(String),
+    Jwk(DIDDocError),
     UnsupportedAlgorithm(String),
     PrivateKeyMaterial,
-    Canonicalization(String),
+    Canonicalization(serde_json::Error),
 }
 
 impl fmt::Display for DIDJwkError {
@@ -29,22 +31,31 @@ impl fmt::Display for DIDJwkError {
             Self::InvalidBase64 => {
                 write!(f, "did:jwk suffix is not valid unpadded base64url")
             }
-            Self::InvalidJson(msg) => write!(f, "did:jwk payload is not valid JSON: {msg}"),
+            Self::InvalidJson(source) => write!(f, "did:jwk payload is not valid JSON: {source}"),
             Self::InvalidJwk(msg) => write!(f, "did:jwk payload is not a valid JWK: {msg}"),
+            Self::Jwk(source) => write!(f, "did:jwk payload is not a valid JWK: {source}"),
             Self::UnsupportedAlgorithm(s) => {
                 write!(f, "unsupported algorithm '{s}' in did:jwk payload")
             }
             Self::PrivateKeyMaterial => {
                 write!(f, "did:jwk payload contains private key material")
             }
-            Self::Canonicalization(msg) => {
-                write!(f, "could not canonicalise JWK to JSON: {msg}")
+            Self::Canonicalization(source) => {
+                write!(f, "could not canonicalise JWK to JSON: {source}")
             }
         }
     }
 }
 
-impl Error for DIDJwkError {}
+impl Error for DIDJwkError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::InvalidJson(source) | Self::Canonicalization(source) => Some(source),
+            Self::Jwk(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// A DID according to the [did:jwk][did-jwk-spec] DID method.
 ///
@@ -102,8 +113,7 @@ impl TryFrom<&PublicKeyJWK> for DIDJwk {
         validate_curve(jwk)?;
 
         let value = Value::from(jwk.clone());
-        let canonical = serde_jcs::to_string(&value)
-            .map_err(|e| DIDJwkError::Canonicalization(e.to_string()))?;
+        let canonical = serde_jcs::to_string(&value).map_err(DIDJwkError::Canonicalization)?;
         let encoded = URL_SAFE_NO_PAD.encode(canonical.as_bytes());
 
         Ok(Self {
@@ -189,8 +199,8 @@ impl FromStr for DIDJwk {
             .decode(suffix)
             .map_err(|_| DIDJwkError::InvalidBase64)?;
 
-        let value: serde_json::Value = serde_json::from_slice(&decoded)
-            .map_err(|e| DIDJwkError::InvalidJson(e.to_string()))?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&decoded).map_err(DIDJwkError::InvalidJson)?;
 
         let obj = value
             .as_object()
@@ -209,8 +219,7 @@ impl FromStr for DIDJwk {
             return Err(DIDJwkError::UnsupportedAlgorithm(kty.into()));
         }
 
-        let jwk =
-            PublicKeyJWK::try_from(&value).map_err(|e| DIDJwkError::InvalidJwk(e.to_string()))?;
+        let jwk = PublicKeyJWK::try_from(&value).map_err(DIDJwkError::Jwk)?;
 
         validate_curve(&jwk)?;
 
@@ -284,17 +293,20 @@ mod tests {
 
     #[test]
     fn missing_prefix_is_rejected() {
-        assert_eq!(
+        assert!(matches!(
             DIDJwk::from_str("did:webvh:somethingelse"),
             Err(DIDJwkError::MissingPrefix)
-        );
+        ));
     }
 
     #[test]
     fn padded_base64_is_rejected() {
         // valid OKP JWK encoded with padding -- the URL_SAFE_NO_PAD decoder must reject it.
         let padded = "did:jwk:eyJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6IjExcVlBWUt4Q3JmVlNfN1R5V1FIT2c3aGN2UGFwaU1scndJYWFQY0hVUm8ifQ==";
-        assert_eq!(DIDJwk::from_str(padded), Err(DIDJwkError::InvalidBase64));
+        assert!(matches!(
+            DIDJwk::from_str(padded),
+            Err(DIDJwkError::InvalidBase64)
+        ));
     }
 
     #[test]
@@ -308,7 +320,10 @@ mod tests {
         });
         let encoded = URL_SAFE_NO_PAD.encode(jwk.to_string().as_bytes());
         let did = format!("{PREFIX}{encoded}");
-        assert_eq!(DIDJwk::from_str(&did), Err(DIDJwkError::PrivateKeyMaterial));
+        assert!(matches!(
+            DIDJwk::from_str(&did),
+            Err(DIDJwkError::PrivateKeyMaterial)
+        ));
     }
 
     #[test]
@@ -328,7 +343,10 @@ mod tests {
         let encoded = URL_SAFE_NO_PAD.encode(jwk.to_string().as_bytes());
         let did = format!("{PREFIX}{encoded}");
         // Symmetric keys carry "k" which is private material; that check fires first.
-        assert_eq!(DIDJwk::from_str(&did), Err(DIDJwkError::PrivateKeyMaterial));
+        assert!(matches!(
+            DIDJwk::from_str(&did),
+            Err(DIDJwkError::PrivateKeyMaterial)
+        ));
     }
 
     #[test]

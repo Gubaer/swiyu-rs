@@ -5,7 +5,7 @@ pub mod didlog;
 pub mod jws;
 pub mod key_id;
 pub mod key_role;
-mod multibase;
+pub mod multibase;
 pub mod oid4vci;
 pub mod proof;
 pub mod sd_jwt;

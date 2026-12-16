@@ -20,12 +20,13 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
 
 use crate::did::{DID, SCID_PLACEHOLDER};
+use crate::diddoc::DIDDocError;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof_slot};
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry};
 use crate::key_id::KeyId;
-use crate::proof::DataIntegrityProof;
+use crate::proof::{DataIntegrityProof, ProofError};
 
 #[derive(Debug)]
 pub enum DIDLogVerifyError {
@@ -57,6 +58,14 @@ pub enum DIDLogVerifyError {
     MalformedProof {
         entry: usize,
         message: String,
+    },
+    InvalidProof {
+        entry: usize,
+        source: ProofError,
+    },
+    InvalidProofKey {
+        entry: usize,
+        source: DIDDocError,
     },
     ProofKeyNotAuthorized {
         entry: usize,
@@ -114,6 +123,10 @@ impl fmt::Display for DIDLogVerifyError {
             MalformedProof { entry, message } => {
                 write!(f, "entry {entry}: malformed proof: {message}")
             }
+            InvalidProof { entry, source } => write!(f, "entry {entry}: malformed proof: {source}"),
+            InvalidProofKey { entry, source } => {
+                write!(f, "entry {entry}: malformed proof key: {source}")
+            }
             ProofKeyNotAuthorized {
                 entry,
                 verification_method,
@@ -130,7 +143,15 @@ impl fmt::Display for DIDLogVerifyError {
     }
 }
 
-impl Error for DIDLogVerifyError {}
+impl Error for DIDLogVerifyError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            DIDLogVerifyError::InvalidProof { source, .. } => Some(source),
+            DIDLogVerifyError::InvalidProofKey { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl DIDLog {
     /// Verifies a did:webvh 1.0 log against the chain integrity rules of the
@@ -294,10 +315,8 @@ fn verify_proof(
     if proofs.is_empty() {
         return Err(MissingProof(i));
     }
-    let proof = DataIntegrityProof::try_from(&proofs[0]).map_err(|error| MalformedProof {
-        entry: i,
-        message: error.to_string(),
-    })?;
+    let proof = DataIntegrityProof::try_from(&proofs[0])
+        .map_err(|source| InvalidProof { entry: i, source })?;
 
     let verification_method = &proof.config.verification_method;
     let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(verification_method) else {
@@ -317,15 +336,11 @@ fn verify_proof(
 
     let verifying_key = PublicKeyMultibase::from_str(&multikey)
         .and_then(|multibase| VerifyingKey::try_from(&multibase))
-        .map_err(|e| MalformedProof {
-            entry: i,
-            message: e.to_string(),
-        })?;
+        .map_err(|source| InvalidProofKey { entry: i, source })?;
 
-    let signature_bytes = proof.decode_signature().map_err(|error| MalformedProof {
-        entry: i,
-        message: error.to_string(),
-    })?;
+    let signature_bytes = proof
+        .decode_signature()
+        .map_err(|source| InvalidProof { entry: i, source })?;
     let signature = Signature::from_slice(&signature_bytes).map_err(|_| MalformedProof {
         entry: i,
         message: format!(
@@ -409,7 +424,9 @@ mod tests {
         assert!(
             matches!(
                 err,
-                DIDLogVerifyError::SignatureInvalid(0) | DIDLogVerifyError::MalformedProof { .. }
+                DIDLogVerifyError::SignatureInvalid(0)
+                    | DIDLogVerifyError::MalformedProof { .. }
+                    | DIDLogVerifyError::InvalidProof { .. }
             ),
             "got {err:?}"
         );
@@ -424,6 +441,7 @@ mod tests {
                 err,
                 DIDLogVerifyError::SignatureInvalid(1)
                     | DIDLogVerifyError::MalformedProof { entry: 1, .. }
+                    | DIDLogVerifyError::InvalidProof { entry: 1, .. }
             ),
             "got {err:?}"
         );

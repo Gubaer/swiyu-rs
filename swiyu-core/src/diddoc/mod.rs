@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 use crate::did::DID;
 use crate::key_role::{ASSERTION_KEY_ID_STEM, AUTHENTICATION_KEY_ID_STEM};
+use crate::multibase::MultibaseError;
 
 pub type DIDDocResult<T> = Result<T, DIDDocError>;
 
@@ -23,6 +24,7 @@ pub enum DIDDocError {
     MissingField(String),
     InvalidFieldType(String),
     InvalidFormat(String),
+    Multibase(MultibaseError),
 }
 
 impl fmt::Display for DIDDocError {
@@ -31,11 +33,19 @@ impl fmt::Display for DIDDocError {
             DIDDocError::MissingField(field) => write!(f, "missing required field: {field}"),
             DIDDocError::InvalidFieldType(msg) => write!(f, "invalid field type: {msg}"),
             DIDDocError::InvalidFormat(msg) => write!(f, "invalid format: {msg}"),
+            DIDDocError::Multibase(source) => write!(f, "invalid multibase key: {source}"),
         }
     }
 }
 
-impl Error for DIDDocError {}
+impl Error for DIDDocError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            DIDDocError::Multibase(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// A cryptographic key or other mechanism used to authenticate or prove control of a DID subject.
 #[derive(Debug, Clone, PartialEq)]

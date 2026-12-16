@@ -5,7 +5,7 @@
 //! [`PublicKey`] enum, which is embedded in every [`super::VerificationMethod`].
 
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
-use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
+use p256::ecdsa::{Error as EcdsaError, VerifyingKey as EcdsaVerifyingKey};
 use serde_json::{Map, Value, json};
 use std::error::Error;
 use std::fmt;
@@ -51,17 +51,17 @@ impl fmt::Display for KeyUse {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum ECKeyError {
     /// The key's curve is not P-256.
     UnsupportedCurve(String),
     /// `x` or `y` is not valid base64url.
     InvalidCoordinate {
         component: &'static str,
-        reason: String,
+        source: base64::DecodeError,
     },
     /// SEC1 decoding rejected the public point (wrong length, point not on curve, etc.).
-    InvalidPublicKey(String),
+    InvalidPublicKey(EcdsaError),
 }
 
 impl fmt::Display for ECKeyError {
@@ -70,15 +70,23 @@ impl fmt::Display for ECKeyError {
             Self::UnsupportedCurve(crv) => {
                 write!(f, "unsupported curve '{crv}' (expected 'P-256')")
             }
-            Self::InvalidCoordinate { component, reason } => {
-                write!(f, "JWK '{component}' not base64url: {reason}")
+            Self::InvalidCoordinate { component, source } => {
+                write!(f, "JWK '{component}' not base64url: {source}")
             }
-            Self::InvalidPublicKey(reason) => write!(f, "invalid P-256 public key: {reason}"),
+            Self::InvalidPublicKey(source) => write!(f, "invalid P-256 public key: {source}"),
         }
     }
 }
 
-impl Error for ECKeyError {}
+impl Error for ECKeyError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::UnsupportedCurve(_) => None,
+            Self::InvalidCoordinate { source, .. } => Some(source),
+            Self::InvalidPublicKey(source) => Some(source),
+        }
+    }
+}
 
 /// Elliptic Curve public key (`kty = "EC"`). Curves: "P-256", "P-384", "P-521".
 #[derive(Debug, Clone, PartialEq)]
@@ -216,23 +224,22 @@ impl TryFrom<&ECKey> for EcdsaVerifyingKey {
         let x_bytes =
             URL_SAFE_NO_PAD
                 .decode(&key.x)
-                .map_err(|e| ECKeyError::InvalidCoordinate {
+                .map_err(|source| ECKeyError::InvalidCoordinate {
                     component: "x",
-                    reason: e.to_string(),
+                    source,
                 })?;
         let y_bytes =
             URL_SAFE_NO_PAD
                 .decode(&key.y)
-                .map_err(|e| ECKeyError::InvalidCoordinate {
+                .map_err(|source| ECKeyError::InvalidCoordinate {
                     component: "y",
-                    reason: e.to_string(),
+                    source,
                 })?;
         let mut sec1 = Vec::with_capacity(1 + x_bytes.len() + y_bytes.len());
         sec1.push(0x04); // uncompressed-point prefix
         sec1.extend_from_slice(&x_bytes);
         sec1.extend_from_slice(&y_bytes);
-        EcdsaVerifyingKey::from_sec1_bytes(&sec1)
-            .map_err(|e| ECKeyError::InvalidPublicKey(e.to_string()))
+        EcdsaVerifyingKey::from_sec1_bytes(&sec1).map_err(ECKeyError::InvalidPublicKey)
     }
 }
 
@@ -618,8 +625,7 @@ impl FromStr for PublicKeyMultibase {
     type Err = DIDDocError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let key =
-            decode_base58btc(s).map_err(|error| DIDDocError::InvalidFormat(error.to_string()))?;
+        let key = decode_base58btc(s).map_err(DIDDocError::Multibase)?;
         Ok(Self { key })
     }
 }
@@ -737,6 +743,7 @@ fn insert_jwk_optional_fields(
 mod tests {
     use super::super::DIDDocError;
     use super::*;
+    use crate::multibase::MultibaseError;
     use ed25519_dalek::SigningKey as Ed25519SigningKey;
     use serde_json::json;
 
@@ -833,7 +840,9 @@ mod tests {
     fn multibase_unsupported_prefix() {
         assert!(matches!(
             PublicKeyMultibase::from_str("mSomeBase64"),
-            Err(DIDDocError::InvalidFormat(_))
+            Err(DIDDocError::Multibase(MultibaseError::UnsupportedPrefix(
+                'm'
+            )))
         ));
     }
 

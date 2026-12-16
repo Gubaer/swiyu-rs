@@ -14,7 +14,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::multibase::{decode_base58btc, encode_base58btc};
+use crate::multibase::{MultibaseError, decode_base58btc, encode_base58btc};
 
 const PROOF_TYPE: &str = "DataIntegrityProof";
 
@@ -27,7 +27,7 @@ pub enum ProofError {
         field: &'static str,
         message: String,
     },
-    InvalidEncoding(String),
+    InvalidProofValue(MultibaseError),
 }
 
 impl fmt::Display for ProofError {
@@ -39,12 +39,19 @@ impl fmt::Display for ProofError {
             Self::InvalidField { field, message } => {
                 write!(f, "invalid field '{field}': {message}")
             }
-            Self::InvalidEncoding(s) => write!(f, "invalid encoding: {s}"),
+            Self::InvalidProofValue(source) => write!(f, "invalid proofValue: {source}"),
         }
     }
 }
 
-impl Error for ProofError {}
+impl Error for ProofError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::InvalidProofValue(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cryptosuite {
@@ -174,8 +181,7 @@ impl DataIntegrityProof {
     /// Decodes `proof_value` from multibase-z (the `z` prefix marks
     /// bs58btc) into the raw signature bytes.
     pub fn decode_signature(&self) -> Result<Vec<u8>, ProofError> {
-        decode_base58btc(&self.proof_value)
-            .map_err(|error| ProofError::InvalidEncoding(format!("proofValue: {error}")))
+        decode_base58btc(&self.proof_value).map_err(ProofError::InvalidProofValue)
     }
 }
 
@@ -407,7 +413,7 @@ mod tests {
         };
         assert!(matches!(
             proof.decode_signature(),
-            Err(ProofError::InvalidEncoding(_))
+            Err(ProofError::InvalidProofValue(_))
         ));
     }
 
