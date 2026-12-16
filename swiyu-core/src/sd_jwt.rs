@@ -1,6 +1,5 @@
 //! SD-JWT selective-disclosure primitive: the `[salt, name, value]` disclosure.
 
-use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -114,46 +113,27 @@ impl FromStr for Disclosure {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DisclosureError {
     /// The disclosure segment is not valid base64url.
-    Base64(base64::DecodeError),
+    #[error("disclosure is not base64url: {0}")]
+    Base64(#[source] base64::DecodeError),
     /// The decoded bytes are not valid JSON.
-    Json(serde_json::Error),
+    #[error("disclosure is not JSON: {0}")]
+    Json(#[source] serde_json::Error),
     /// The disclosure decoded as JSON but is not an array.
+    #[error("disclosure is not a JSON array")]
     NotArray,
     /// The array does not have the three elements of an object-property
     /// disclosure. A two-element array-element disclosure lands here too.
+    #[error("disclosure must have 3 elements, got {got}")]
     WrongLength { got: usize },
     /// The first array element (the salt) is not a string.
+    #[error("disclosure salt is not a string")]
     SaltNotString,
     /// The second array element (the claim name) is not a string.
+    #[error("disclosure claim name is not a string")]
     NameNotString,
-}
-
-impl fmt::Display for DisclosureError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Base64(source) => write!(f, "disclosure is not base64url: {source}"),
-            Self::Json(source) => write!(f, "disclosure is not JSON: {source}"),
-            Self::NotArray => write!(f, "disclosure is not a JSON array"),
-            Self::WrongLength { got } => {
-                write!(f, "disclosure must have 3 elements, got {got}")
-            }
-            Self::SaltNotString => write!(f, "disclosure salt is not a string"),
-            Self::NameNotString => write!(f, "disclosure claim name is not a string"),
-        }
-    }
-}
-
-impl Error for DisclosureError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Base64(source) => Some(source),
-            Self::Json(source) => Some(source),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]

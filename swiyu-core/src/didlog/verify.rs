@@ -12,8 +12,6 @@
 //! The entry hash is computed over the entry object without its proof; the
 //! proof signs the whole entry without its proof.
 
-use std::error::Error;
-use std::fmt;
 use std::str::FromStr;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -28,129 +26,66 @@ use crate::didlog::{DIDLog, DIDLogEntry};
 use crate::key_id::KeyId;
 use crate::proof::{DataIntegrityProof, ProofError};
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DIDLogVerifyError {
+    #[error("DID log is empty")]
     Empty,
-    DidWithoutScid {
-        did: String,
-    },
-    ScidMismatch {
-        derived: String,
-        claimed: String,
-    },
+    #[error("DID '{did}' has no SCID — cannot verify a did:webvh log against it")]
+    DidWithoutScid { did: String },
+    #[error("genesis SCID mismatch: derived '{derived}', DID claims '{claimed}'")]
+    ScidMismatch { derived: String, claimed: String },
+    #[error("entry {entry}: DID document id is '{actual}', expected '{expected}'")]
     DidIdentifierMismatch {
         entry: usize,
         expected: String,
         actual: String,
     },
+    #[error(
+        "entry {entry}: versionId '{actual}' does not have the expected '{expected_seq}-' sequence prefix"
+    )]
     VersionIdSequenceMismatch {
         entry: usize,
         expected_seq: u32,
         actual: String,
     },
+    #[error(
+        "entry {entry}: entryHash mismatch — versionId claims '{claimed}', recomputed '{derived}'"
+    )]
     EntryHashMismatch {
         entry: usize,
         claimed: String,
         derived: String,
     },
+    #[error("genesis entry must announce parameters.updateKeys")]
     MissingGenesisUpdateKeys,
+    #[error("entry {0}: no data integrity proof")]
     MissingProof(usize),
-    MalformedProof {
-        entry: usize,
-        message: String,
-    },
+    #[error("entry {entry}: malformed proof: {message}")]
+    MalformedProof { entry: usize, message: String },
+    #[error("entry {entry}: malformed proof: {source}")]
     InvalidProof {
         entry: usize,
+        #[source]
         source: ProofError,
     },
+    #[error("entry {entry}: malformed proof key: {source}")]
     InvalidProofKey {
         entry: usize,
+        #[source]
         source: DIDDocError,
     },
+    #[error(
+        "entry {entry}: proof verificationMethod '{verification_method}' references key '{multikey}', which is not in the authorized updateKeys"
+    )]
     ProofKeyNotAuthorized {
         entry: usize,
         verification_method: String,
         multikey: String,
     },
+    #[error("entry {0}: proof signature is invalid")]
     SignatureInvalid(usize),
-    MalformedEntry {
-        entry: usize,
-        message: String,
-    },
-}
-
-impl fmt::Display for DIDLogVerifyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use DIDLogVerifyError::*;
-        match self {
-            Empty => write!(f, "DID log is empty"),
-            DidWithoutScid { did } => write!(
-                f,
-                "DID '{did}' has no SCID — cannot verify a did:webvh log against it"
-            ),
-            ScidMismatch { derived, claimed } => write!(
-                f,
-                "genesis SCID mismatch: derived '{derived}', DID claims '{claimed}'"
-            ),
-            DidIdentifierMismatch {
-                entry,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "entry {entry}: DID document id is '{actual}', expected '{expected}'"
-            ),
-            VersionIdSequenceMismatch {
-                entry,
-                expected_seq,
-                actual,
-            } => write!(
-                f,
-                "entry {entry}: versionId '{actual}' does not have the expected '{expected_seq}-' sequence prefix"
-            ),
-            EntryHashMismatch {
-                entry,
-                claimed,
-                derived,
-            } => write!(
-                f,
-                "entry {entry}: entryHash mismatch — versionId claims '{claimed}', recomputed '{derived}'"
-            ),
-            MissingGenesisUpdateKeys => {
-                write!(f, "genesis entry must announce parameters.updateKeys")
-            }
-            MissingProof(i) => write!(f, "entry {i}: no data integrity proof"),
-            MalformedProof { entry, message } => {
-                write!(f, "entry {entry}: malformed proof: {message}")
-            }
-            InvalidProof { entry, source } => write!(f, "entry {entry}: malformed proof: {source}"),
-            InvalidProofKey { entry, source } => {
-                write!(f, "entry {entry}: malformed proof key: {source}")
-            }
-            ProofKeyNotAuthorized {
-                entry,
-                verification_method,
-                multikey,
-            } => write!(
-                f,
-                "entry {entry}: proof verificationMethod '{verification_method}' references key '{multikey}', which is not in the authorized updateKeys"
-            ),
-            SignatureInvalid(i) => write!(f, "entry {i}: proof signature is invalid"),
-            MalformedEntry { entry, message } => {
-                write!(f, "entry {entry}: malformed: {message}")
-            }
-        }
-    }
-}
-
-impl Error for DIDLogVerifyError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            DIDLogVerifyError::InvalidProof { source, .. } => Some(source),
-            DIDLogVerifyError::InvalidProofKey { source, .. } => Some(source),
-            _ => None,
-        }
-    }
+    #[error("entry {entry}: malformed: {message}")]
+    MalformedEntry { entry: usize, message: String },
 }
 
 impl DIDLog {

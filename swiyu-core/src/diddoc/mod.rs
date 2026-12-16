@@ -3,8 +3,6 @@ pub use public_keys::{KeyUse, PublicKey, PublicKeyJWK, PublicKeyMultibase};
 
 use public_keys::{ECKey, P256PublicKey};
 use serde_json::{Map, Value, json};
-use std::error::Error;
-use std::fmt;
 use std::str::FromStr;
 
 use crate::did::DID;
@@ -19,32 +17,16 @@ pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
 /// Verification method `type` of a key given as `publicKeyJwk`.
 pub const JSON_WEB_KEY_2020: &str = "JsonWebKey2020";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, thiserror::Error, PartialEq)]
 pub enum DIDDocError {
+    #[error("missing required field: {0}")]
     MissingField(String),
+    #[error("invalid field type: {0}")]
     InvalidFieldType(String),
+    #[error("invalid format: {0}")]
     InvalidFormat(String),
-    Multibase(MultibaseError),
-}
-
-impl fmt::Display for DIDDocError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DIDDocError::MissingField(field) => write!(f, "missing required field: {field}"),
-            DIDDocError::InvalidFieldType(msg) => write!(f, "invalid field type: {msg}"),
-            DIDDocError::InvalidFormat(msg) => write!(f, "invalid format: {msg}"),
-            DIDDocError::Multibase(source) => write!(f, "invalid multibase key: {source}"),
-        }
-    }
-}
-
-impl Error for DIDDocError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            DIDDocError::Multibase(source) => Some(source),
-            _ => None,
-        }
-    }
+    #[error("invalid multibase key: {0}")]
+    Multibase(#[source] MultibaseError),
 }
 
 /// A cryptographic key or other mechanism used to authenticate or prove control of a DID subject.

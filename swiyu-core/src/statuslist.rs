@@ -15,8 +15,6 @@
 //! signature live in the consuming application; this module only handles the
 //! wire-format decode and the slot-value semantics.
 
-use std::error::Error;
-use std::fmt;
 use std::io::{self, Read, Write};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -44,63 +42,34 @@ pub const SWIYU_STATUS_LIST_CAPACITY: u64 = 131_072;
 /// `application/statuslist+jwt`.
 pub const STATUSLIST_JWT_TYP: &str = "statuslist+jwt";
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum StatusListError {
     /// A required field is missing from the payload.
+    #[error("missing '{0}' in status_list")]
     MissingField(&'static str),
     /// A field has the wrong JSON type.
+    #[error("field '{0}' has the wrong type in status_list")]
     InvalidFieldType(&'static str),
     /// `bits` is something other than `1` or `2`.
+    #[error("unsupported 'bits' value {0} (expected 1 or 2)")]
     UnsupportedBits(u8),
     /// `lst` is not valid base64url.
+    #[error("'lst' is not valid base64url")]
     InvalidBase64,
     /// zlib decompression of `lst` failed.
-    Decompress(io::Error),
+    #[error("decompressing 'lst' failed: {0}")]
+    Decompress(#[source] io::Error),
     /// Slot index lies past the end of the bitstring.
+    #[error("idx {idx} exceeds bitstring length ({slots} slots)")]
     IdxOutOfRange { idx: u64, slots: u64 },
     /// `capacity * bits` is not a multiple of 8 (would leave a
     /// trailing partial byte).
+    #[error("capacity {capacity} at bits={bits} does not align to whole bytes")]
     InvalidCapacity { capacity: u64, bits: u8 },
     /// A `StatusValue` does not fit in the list's `bits` width
     /// (e.g. `Suspended` or `Reserved(2..)` written to a 1-bit list).
+    #[error("value {raw} does not fit in bits={bits}")]
     ValueOutOfRange { raw: u8, bits: u8 },
-}
-
-impl fmt::Display for StatusListError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingField(name) => write!(f, "missing '{name}' in status_list"),
-            Self::InvalidFieldType(name) => {
-                write!(f, "field '{name}' has the wrong type in status_list")
-            }
-            Self::UnsupportedBits(b) => {
-                write!(f, "unsupported 'bits' value {b} (expected 1 or 2)")
-            }
-            Self::InvalidBase64 => write!(f, "'lst' is not valid base64url"),
-            Self::Decompress(source) => write!(f, "decompressing 'lst' failed: {source}"),
-            Self::IdxOutOfRange { idx, slots } => {
-                write!(f, "idx {idx} exceeds bitstring length ({slots} slots)")
-            }
-            Self::InvalidCapacity { capacity, bits } => {
-                write!(
-                    f,
-                    "capacity {capacity} at bits={bits} does not align to whole bytes"
-                )
-            }
-            Self::ValueOutOfRange { raw, bits } => {
-                write!(f, "value {raw} does not fit in bits={bits}")
-            }
-        }
-    }
-}
-
-impl Error for StatusListError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Decompress(source) => Some(source),
-            _ => None,
-        }
-    }
 }
 
 /// Pointer at `payload.status.status_list` of an SD-JWT VC, identifying the

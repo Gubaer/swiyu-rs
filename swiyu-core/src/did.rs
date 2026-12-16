@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -26,41 +25,23 @@ pub struct DID {
     path: Option<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, thiserror::Error, PartialEq)]
 pub enum DIDError {
+    #[error("DID must start with 'did:webvh:'")]
     MissingPrefix,
+    #[error("DID is missing the SCID component")]
     MissingSCID,
+    #[error("DID is missing the domain component")]
     MissingDomain,
+    #[error("domain must be a '.'-separated sequence of non-empty segments")]
     InvalidDomain,
+    #[error("path must be a ':'-separated list of non-empty segments")]
     InvalidPath,
+    #[error("DID log URL must use https://: {0}")]
     LogUrlNotHttps(String),
+    #[error("DID log URL is missing a host: {0}")]
     LogUrlWithoutHost(String),
 }
-
-impl fmt::Display for DIDError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DIDError::MissingPrefix => {
-                write!(f, "DID must start with 'did:webvh:'")
-            }
-            DIDError::MissingSCID => write!(f, "DID is missing the SCID component"),
-            DIDError::MissingDomain => write!(f, "DID is missing the domain component"),
-            DIDError::InvalidDomain => {
-                write!(
-                    f,
-                    "domain must be a '.'-separated sequence of non-empty segments"
-                )
-            }
-            DIDError::InvalidPath => {
-                write!(f, "path must be a ':'-separated list of non-empty segments")
-            }
-            DIDError::LogUrlNotHttps(url) => write!(f, "DID log URL must use https://: {url}"),
-            DIDError::LogUrlWithoutHost(url) => write!(f, "DID log URL is missing a host: {url}"),
-        }
-    }
-}
-
-impl Error for DIDError {}
 
 pub type DIDResult<T> = Result<T, DIDError>;
 

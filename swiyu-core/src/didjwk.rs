@@ -1,6 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -12,49 +11,24 @@ use crate::diddoc::{
 
 const PREFIX: &str = "did:jwk:";
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DIDJwkError {
+    #[error("input does not start with 'did:jwk:'")]
     MissingPrefix,
+    #[error("did:jwk suffix is not valid unpadded base64url")]
     InvalidBase64,
-    InvalidJson(serde_json::Error),
+    #[error("did:jwk payload is not valid JSON: {0}")]
+    InvalidJson(#[source] serde_json::Error),
+    #[error("did:jwk payload is not a valid JWK: {0}")]
     InvalidJwk(String),
-    Jwk(DIDDocError),
+    #[error("did:jwk payload is not a valid JWK: {0}")]
+    Jwk(#[source] DIDDocError),
+    #[error("unsupported algorithm '{0}' in did:jwk payload")]
     UnsupportedAlgorithm(String),
+    #[error("did:jwk payload contains private key material")]
     PrivateKeyMaterial,
-    Canonicalization(serde_json::Error),
-}
-
-impl fmt::Display for DIDJwkError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingPrefix => write!(f, "input does not start with 'did:jwk:'"),
-            Self::InvalidBase64 => {
-                write!(f, "did:jwk suffix is not valid unpadded base64url")
-            }
-            Self::InvalidJson(source) => write!(f, "did:jwk payload is not valid JSON: {source}"),
-            Self::InvalidJwk(msg) => write!(f, "did:jwk payload is not a valid JWK: {msg}"),
-            Self::Jwk(source) => write!(f, "did:jwk payload is not a valid JWK: {source}"),
-            Self::UnsupportedAlgorithm(s) => {
-                write!(f, "unsupported algorithm '{s}' in did:jwk payload")
-            }
-            Self::PrivateKeyMaterial => {
-                write!(f, "did:jwk payload contains private key material")
-            }
-            Self::Canonicalization(source) => {
-                write!(f, "could not canonicalise JWK to JSON: {source}")
-            }
-        }
-    }
-}
-
-impl Error for DIDJwkError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::InvalidJson(source) | Self::Canonicalization(source) => Some(source),
-            Self::Jwk(source) => Some(source),
-            _ => None,
-        }
-    }
+    #[error("could not canonicalise JWK to JSON: {0}")]
+    Canonicalization(#[source] serde_json::Error),
 }
 
 /// A DID according to the [did:jwk][did-jwk-spec] DID method.

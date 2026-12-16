@@ -9,8 +9,6 @@
 //! registry and verifying signatures live in the consuming application.
 
 use std::collections::BTreeMap;
-use std::error::Error;
-use std::fmt;
 use std::str::FromStr;
 
 use serde_json::{Map, Value};
@@ -22,81 +20,56 @@ use crate::statuslist::{StatusListError, StatusListPointer};
 
 /// JWT header `typ` of an identity trust statement.
 pub const IDENTITY_TRUST_STATEMENT_TYP: &str = "swiyu-identity-trust-statement+jwt";
+// The `typ` of a Trust Protocol 1.0 statement, which is no longer supported.
+const TRUST_PROTOCOL_1_TYP: &str = "vc+sd-jwt";
 
 // Accepted `profile_version` prefix: any 1.x of the Swiss Profile Trust.
 const PROFILE_VERSION_PREFIX: &str = "swiss-profile-trust:1.";
 
 const LOCALIZED_ENTITY_NAME_PREFIX: &str = "entity_name#";
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum IdentityTrustStatementError {
     /// The text is not a well-formed compact JWS.
-    Jws(CompactJwsError),
+    #[error("{0}")]
+    Jws(#[source] CompactJwsError),
+    /// The header `typ` is the one of a Trust Protocol 1.0 statement.
+    #[error(
+        "typ '{TRUST_PROTOCOL_1_TYP}' is a Trust Protocol 1.0 statement, which is no longer supported"
+    )]
+    TrustProtocol1Statement,
     /// The header `typ` is not an identity trust statement's.
+    #[error("typ '{0}' is not '{IDENTITY_TRUST_STATEMENT_TYP}'")]
     UnexpectedTyp(String),
     /// The header `profile_version` is not a Swiss Profile Trust 1.x.
+    #[error("profile_version '{0}' is not supported (expected swiss-profile-trust:1.x)")]
     UnsupportedProfileVersion(String),
     /// The header `alg` is not ES256.
+    #[error("alg '{0}' is not supported (expected {expected})", expected = jws::ALG_ES256)]
     UnsupportedAlg(String),
     /// The header `kid` is not `<issuer DID>#<key id>`.
+    #[error("kid '{kid}' is invalid: {source}")]
     InvalidKid {
         kid: String,
+        #[source]
         source: KeyIdError,
     },
     /// The `sub` claim is not a `did:webvh` DID.
+    #[error("sub '{sub}' is invalid: {source}")]
     InvalidSubject {
         sub: String,
+        #[source]
         source: DIDError,
     },
+    #[error("missing '{0}' in header")]
     MissingHeaderField(&'static str),
+    #[error("missing claim '{0}'")]
     MissingClaim(String),
+    #[error("claim '{0}' has the wrong type")]
     WrongClaimType(String),
     /// `status.status_list` is malformed.
-    StatusListPointer(StatusListError),
-}
-
-impl fmt::Display for IdentityTrustStatementError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Jws(error) => write!(f, "{error}"),
-            Self::UnexpectedTyp(typ) if typ == "vc+sd-jwt" => write!(
-                f,
-                "typ 'vc+sd-jwt' is a Trust Protocol 1.0 statement, which is no longer supported"
-            ),
-            Self::UnexpectedTyp(typ) => {
-                write!(f, "typ '{typ}' is not '{IDENTITY_TRUST_STATEMENT_TYP}'")
-            }
-            Self::UnsupportedProfileVersion(version) => write!(
-                f,
-                "profile_version '{version}' is not supported (expected swiss-profile-trust:1.x)"
-            ),
-            Self::UnsupportedAlg(alg) => {
-                write!(
-                    f,
-                    "alg '{alg}' is not supported (expected {})",
-                    jws::ALG_ES256
-                )
-            }
-            Self::InvalidKid { kid, source } => write!(f, "kid '{kid}' is invalid: {source}"),
-            Self::InvalidSubject { sub, source } => write!(f, "sub '{sub}' is invalid: {source}"),
-            Self::MissingHeaderField(name) => write!(f, "missing '{name}' in header"),
-            Self::MissingClaim(name) => write!(f, "missing claim '{name}'"),
-            Self::WrongClaimType(name) => write!(f, "claim '{name}' has the wrong type"),
-            Self::StatusListPointer(error) => write!(f, "status: {error}"),
-        }
-    }
-}
-
-impl Error for IdentityTrustStatementError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Jws(error) => Some(error),
-            Self::StatusListPointer(error) => Some(error),
-            Self::InvalidKid { source, .. } => Some(source),
-            Self::InvalidSubject { source, .. } => Some(source),
-            _ => None,
-        }
-    }
+    #[error("status: {0}")]
+    StatusListPointer(#[source] StatusListError),
 }
 
 impl From<CompactJwsError> for IdentityTrustStatementError {
@@ -214,6 +187,9 @@ struct HeaderFields {
 
 fn check_header(header: &Map<String, Value>) -> Result<HeaderFields, IdentityTrustStatementError> {
     let typ = header_string(header, "typ")?;
+    if typ == TRUST_PROTOCOL_1_TYP {
+        return Err(IdentityTrustStatementError::TrustProtocol1Statement);
+    }
     if typ != IDENTITY_TRUST_STATEMENT_TYP {
         return Err(IdentityTrustStatementError::UnexpectedTyp(typ));
     }
@@ -505,7 +481,7 @@ mod tests {
         let error = parse(&header, &payload()).unwrap_err();
         assert!(matches!(
             error,
-            IdentityTrustStatementError::UnexpectedTyp(_)
+            IdentityTrustStatementError::TrustProtocol1Statement
         ));
         assert!(error.to_string().contains("Trust Protocol 1.0"));
     }

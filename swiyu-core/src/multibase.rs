@@ -1,40 +1,18 @@
 // Multibase strings in the base58btc encoding (prefix `z`), the only multibase
 // encoding used by multikeys and `eddsa-jcs-2022` proof values.
 
-use std::error::Error;
-use std::fmt;
-
 use bs58::decode;
 
 const BASE58BTC_PREFIX: char = 'z';
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, thiserror::Error, PartialEq)]
 pub enum MultibaseError {
+    #[error("empty multibase string")]
     Empty,
+    #[error("unsupported multibase prefix '{0}'; only 'z' (base58btc) is supported")]
     UnsupportedPrefix(char),
-    InvalidBase58(decode::Error),
-}
-
-impl fmt::Display for MultibaseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Empty => write!(f, "empty multibase string"),
-            Self::UnsupportedPrefix(prefix) => write!(
-                f,
-                "unsupported multibase prefix '{prefix}'; only 'z' (base58btc) is supported"
-            ),
-            Self::InvalidBase58(error) => write!(f, "invalid base58btc encoding: {error}"),
-        }
-    }
-}
-
-impl Error for MultibaseError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::InvalidBase58(source) => Some(source),
-            Self::Empty | Self::UnsupportedPrefix(_) => None,
-        }
-    }
+    #[error("invalid base58btc encoding: {0}")]
+    InvalidBase58(#[source] decode::Error),
 }
 
 pub(crate) fn encode_base58btc(bytes: &[u8]) -> String {

@@ -7,7 +7,6 @@
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::{Error as EcdsaError, VerifyingKey as EcdsaVerifyingKey};
 use serde_json::{Map, Value, json};
-use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -51,41 +50,21 @@ impl fmt::Display for KeyUse {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ECKeyError {
     /// The key's curve is not P-256.
+    #[error("unsupported curve '{0}' (expected 'P-256')")]
     UnsupportedCurve(String),
     /// `x` or `y` is not valid base64url.
+    #[error("JWK '{component}' not base64url: {source}")]
     InvalidCoordinate {
         component: &'static str,
+        #[source]
         source: base64::DecodeError,
     },
     /// SEC1 decoding rejected the public point (wrong length, point not on curve, etc.).
-    InvalidPublicKey(EcdsaError),
-}
-
-impl fmt::Display for ECKeyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnsupportedCurve(crv) => {
-                write!(f, "unsupported curve '{crv}' (expected 'P-256')")
-            }
-            Self::InvalidCoordinate { component, source } => {
-                write!(f, "JWK '{component}' not base64url: {source}")
-            }
-            Self::InvalidPublicKey(source) => write!(f, "invalid P-256 public key: {source}"),
-        }
-    }
-}
-
-impl Error for ECKeyError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::UnsupportedCurve(_) => None,
-            Self::InvalidCoordinate { source, .. } => Some(source),
-            Self::InvalidPublicKey(source) => Some(source),
-        }
-    }
+    #[error("invalid P-256 public key: {0}")]
+    InvalidPublicKey(#[source] EcdsaError),
 }
 
 /// Elliptic Curve public key (`kty = "EC"`). Curves: "P-256", "P-384", "P-521".

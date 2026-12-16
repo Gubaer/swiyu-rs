@@ -10,7 +10,6 @@
 use ed25519_dalek::{Signer, SigningKey};
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::{Map, Value, json};
-use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -18,39 +17,21 @@ use crate::multibase::{MultibaseError, decode_base58btc, encode_base58btc};
 
 const PROOF_TYPE: &str = "DataIntegrityProof";
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ProofError {
+    #[error("unknown cryptosuite: {0}")]
     UnknownCryptosuite(String),
+    #[error("unknown proof purpose: {0}")]
     UnknownProofPurpose(String),
+    #[error("missing field: {0}")]
     MissingField(&'static str),
+    #[error("invalid field '{field}': {message}")]
     InvalidField {
         field: &'static str,
         message: String,
     },
-    InvalidProofValue(MultibaseError),
-}
-
-impl fmt::Display for ProofError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownCryptosuite(s) => write!(f, "unknown cryptosuite: {s}"),
-            Self::UnknownProofPurpose(s) => write!(f, "unknown proof purpose: {s}"),
-            Self::MissingField(field) => write!(f, "missing field: {field}"),
-            Self::InvalidField { field, message } => {
-                write!(f, "invalid field '{field}': {message}")
-            }
-            Self::InvalidProofValue(source) => write!(f, "invalid proofValue: {source}"),
-        }
-    }
-}
-
-impl Error for ProofError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::InvalidProofValue(source) => Some(source),
-            _ => None,
-        }
-    }
+    #[error("invalid proofValue: {0}")]
+    InvalidProofValue(#[source] MultibaseError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

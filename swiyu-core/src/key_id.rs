@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -26,32 +25,14 @@ pub struct VerificationMethodId {
     pub fragment: String,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, thiserror::Error, PartialEq)]
 pub enum KeyIdError {
+    #[error("key id has no '#' fragment")]
     MissingFragment,
+    #[error("did:key key id must have the form did:key:<mk>#<mk>")]
     DidKeyFragmentMismatch,
-    Did(DIDError),
-}
-
-impl fmt::Display for KeyIdError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingFragment => write!(f, "key id has no '#' fragment"),
-            Self::DidKeyFragmentMismatch => {
-                write!(f, "did:key key id must have the form did:key:<mk>#<mk>")
-            }
-            Self::Did(source) => write!(f, "key id does not start with a valid DID: {source}"),
-        }
-    }
-}
-
-impl Error for KeyIdError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Did(source) => Some(source),
-            _ => None,
-        }
-    }
+    #[error("key id does not start with a valid DID: {0}")]
+    Did(#[source] DIDError),
 }
 
 impl FromStr for KeyId {

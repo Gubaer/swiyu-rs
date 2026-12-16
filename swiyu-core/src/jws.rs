@@ -30,8 +30,6 @@
 //! verify_with_embedded_jwk(&header, signing_input, &signature_bytes)?;
 //! ```
 
-use std::error::Error;
-use std::fmt;
 use std::str::FromStr;
 
 use base64::Engine;
@@ -56,71 +54,43 @@ pub const ALG_ES256: &str = "ES256";
 /// The JWS algorithms this module verifies.
 pub const SUPPORTED_ALGS: [&str; 2] = [ALG_EDDSA, ALG_ES256];
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum JwsVerifyError {
     /// Header `alg` is not one of the algorithms this module
     /// supports (`EdDSA` or `ES256`).
+    #[error("unsupported alg {0:?}; expected \"EdDSA\" or \"ES256\"")]
     UnsupportedAlg(String),
     /// Header `alg` is supported, but the embedded `jwk` describes
     /// a key for a different algorithm.
+    #[error("alg {alg:?} does not match the jwk type (jwk implies alg={jwk_alg:?})")]
     AlgKeyMismatch { alg: String, jwk_alg: &'static str },
     /// `jwk` field is missing, has the wrong shape, or the encoded
     /// key material is invalid.
+    #[error("malformed jwk: {0}")]
     MalformedJwk(String),
     /// The `jwk` is not a valid JWK.
-    Jwk(DIDDocError),
+    #[error("malformed jwk: {0}")]
+    Jwk(#[source] DIDDocError),
     /// The `x` coordinate of an Ed25519 JWK is not base64url.
-    JwkCoordinate(base64::DecodeError),
+    #[error("malformed jwk: `x` not base64url: {0}")]
+    JwkCoordinate(#[source] base64::DecodeError),
     /// The bytes of an Ed25519 JWK are not a valid public key.
-    Ed25519Key(SignatureError),
+    #[error("invalid Ed25519 public key: {0}")]
+    Ed25519Key(#[source] SignatureError),
     /// A P-256 JWK is not a valid public key.
-    P256Key(ECKeyError),
+    #[error("malformed jwk: {0}")]
+    P256Key(#[source] ECKeyError),
     /// A multibase-encoded key is not a valid Ed25519 multikey.
-    MalformedMultikey(DIDDocError),
+    #[error("malformed multikey: {0}")]
+    MalformedMultikey(#[source] DIDDocError),
     /// Signature is the wrong number of bytes for the algorithm.
     /// EdDSA and ES256 (in JWS form, raw `R || S`) are both 64
     /// bytes.
+    #[error("invalid signature length: expected {expected} bytes, got {actual}")]
     InvalidSignatureLength { expected: usize, actual: usize },
     /// Signature is well-formed but did not verify against the key.
+    #[error("signature did not verify")]
     SignatureMismatch,
-}
-
-impl fmt::Display for JwsVerifyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnsupportedAlg(alg) => write!(
-                f,
-                "unsupported alg {alg:?}; expected \"EdDSA\" or \"ES256\""
-            ),
-            Self::AlgKeyMismatch { alg, jwk_alg } => write!(
-                f,
-                "alg {alg:?} does not match the jwk type (jwk implies alg={jwk_alg:?})"
-            ),
-            Self::MalformedJwk(msg) => write!(f, "malformed jwk: {msg}"),
-            Self::Jwk(source) => write!(f, "malformed jwk: {source}"),
-            Self::JwkCoordinate(source) => write!(f, "malformed jwk: `x` not base64url: {source}"),
-            Self::Ed25519Key(source) => write!(f, "invalid Ed25519 public key: {source}"),
-            Self::P256Key(source) => write!(f, "malformed jwk: {source}"),
-            Self::MalformedMultikey(source) => write!(f, "malformed multikey: {source}"),
-            Self::InvalidSignatureLength { expected, actual } => write!(
-                f,
-                "invalid signature length: expected {expected} bytes, got {actual}"
-            ),
-            Self::SignatureMismatch => write!(f, "signature did not verify"),
-        }
-    }
-}
-
-impl Error for JwsVerifyError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::MalformedMultikey(source) | Self::Jwk(source) => Some(source),
-            Self::JwkCoordinate(source) => Some(source),
-            Self::Ed25519Key(source) => Some(source),
-            Self::P256Key(source) => Some(source),
-            _ => None,
-        }
-    }
 }
 
 /// A verifying key parsed from a `jwk`. Two variants because that's
@@ -270,40 +240,25 @@ pub fn verify_with_embedded_jwk(
     key.verify(signing_input, signature)
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum CompactJwsError {
     /// The text does not have three dot-separated segments.
+    #[error("expected 3 dot-separated parts, got {got}")]
     Shape { got: usize },
     /// A segment is not base64url without padding.
+    #[error("{segment} not base64url: {source}")]
     Base64 {
         segment: &'static str,
+        #[source]
         source: base64::DecodeError,
     },
     /// The header or the payload is not a JSON object.
+    #[error("{segment} not a JSON object: {source}")]
     Json {
         segment: &'static str,
+        #[source]
         source: serde_json::Error,
     },
-}
-
-impl fmt::Display for CompactJwsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Shape { got } => write!(f, "expected 3 dot-separated parts, got {got}"),
-            Self::Base64 { segment, source } => write!(f, "{segment} not base64url: {source}"),
-            Self::Json { segment, source } => write!(f, "{segment} not a JSON object: {source}"),
-        }
-    }
-}
-
-impl Error for CompactJwsError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Shape { .. } => None,
-            Self::Base64 { source, .. } => Some(source),
-            Self::Json { source, .. } => Some(source),
-        }
-    }
 }
 
 /// A JWS in compact serialisation (`header.payload.signature`), split and

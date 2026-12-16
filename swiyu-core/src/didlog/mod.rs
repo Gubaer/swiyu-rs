@@ -3,8 +3,6 @@ pub mod scid;
 pub mod verify;
 
 use serde_json::{Map, Value, json};
-use std::error::Error;
-use std::fmt;
 use std::str::FromStr;
 
 use crate::did::{DID, DIDError, METHOD_VERSION, SCID_PLACEHOLDER};
@@ -13,43 +11,28 @@ use crate::diddoc::{DIDDoc, DIDDocError};
 
 pub type DIDLogResult<T> = Result<T, DIDLogError>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DIDLogError {
+    #[error("invalid format: {0}")]
     InvalidFormat(String),
+    #[error("missing required field: {0}")]
     MissingField(String),
+    #[error("invalid field type: {0}")]
     InvalidFieldType(String),
     /// A line of the JSON Lines log is not JSON.
+    #[error("line {line}: {source}")]
     Json {
         line: usize,
+        #[source]
         source: serde_json::Error,
     },
     /// A line of the log is JSON but not a valid log entry.
+    #[error("line {line}: {source}")]
     Entry {
         line: usize,
+        #[source]
         source: Box<DIDLogError>,
     },
-}
-
-impl fmt::Display for DIDLogError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DIDLogError::InvalidFormat(msg) => write!(f, "invalid format: {msg}"),
-            DIDLogError::MissingField(field) => write!(f, "missing required field: {field}"),
-            DIDLogError::InvalidFieldType(msg) => write!(f, "invalid field type: {msg}"),
-            DIDLogError::Json { line, source } => write!(f, "line {line}: {source}"),
-            DIDLogError::Entry { line, source } => write!(f, "line {line}: {source}"),
-        }
-    }
-}
-
-impl Error for DIDLogError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            DIDLogError::Json { source, .. } => Some(source),
-            DIDLogError::Entry { source, .. } => Some(source.as_ref()),
-            _ => None,
-        }
-    }
 }
 
 /// The parameters field of a log entry, controlling DID generation and verification.
