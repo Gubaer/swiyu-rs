@@ -27,6 +27,7 @@ use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
 use zeroize::ZeroizeOnDrop;
 
+use crate::atomic_file;
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, write_private_key_ecdsa,
     write_private_key_eddsa, write_public_key_ecdsa, write_public_key_eddsa,
@@ -233,7 +234,7 @@ impl KeyStoreEntry {
             return Err(KeyStoreError::NotFound(self.hash.clone()));
         }
         let pem = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
-        crate::crypto::write_private_key_file(dest, pem.as_bytes())?;
+        atomic_file::write(dest, pem.as_bytes())?;
         Ok(())
     }
 

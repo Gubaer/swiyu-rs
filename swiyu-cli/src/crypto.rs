@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::Path;
 
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
@@ -8,6 +7,8 @@ use pkcs8::spki::{DecodePublicKey, EncodePublicKey};
 use pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
 use rand::rngs::OsRng;
 use thiserror::Error;
+
+use crate::atomic_file;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -45,7 +46,8 @@ pub fn write_private_key_ecdsa(key: &EcdsaSigningKey, path: &Path) -> CryptoResu
     let pem = key
         .to_pkcs8_pem(LineEnding::LF)
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
-    write_private_key_file(path, pem.as_bytes())
+    atomic_file::write(path, pem.as_bytes())?;
+    Ok(())
 }
 
 /// Reads an ECDSA private key from a PKCS#8 PEM file.
@@ -79,7 +81,8 @@ pub fn write_private_key_eddsa(key: &Ed25519SigningKey, path: &Path) -> CryptoRe
     let pem = key
         .to_pkcs8_pem(LineEnding::LF)
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
-    write_private_key_file(path, pem.as_bytes())
+    atomic_file::write(path, pem.as_bytes())?;
+    Ok(())
 }
 
 /// Reads an EdDSA private key from a PKCS#8 PEM file.
@@ -107,21 +110,6 @@ pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
     let pem = std::fs::read_to_string(path)?;
     Ed25519VerifyingKey::from_public_key_pem(&pem)
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))
-}
-
-// NamedTempFile creates the file with mode 0600 on Unix, so the key is never
-// readable by others, and persist() renames it into place atomically. On
-// Windows the file gets default permissions; the user profile directory is not
-// readable by other local accounts by default.
-pub(crate) fn write_private_key_file(path: &Path, contents: &[u8]) -> CryptoResult<()> {
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    file.write_all(contents)?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
 }
 
 #[cfg(test)]

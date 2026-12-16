@@ -7,5 +7,6 @@
 //! this crate with `default-features = false` to avoid pulling in the CLI and
 //! HTTP dependency closure.
 
+pub mod atomic_file;
 pub mod crypto;
 pub mod keystore;

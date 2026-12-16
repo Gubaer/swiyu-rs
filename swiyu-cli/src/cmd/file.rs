@@ -1,6 +1,7 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use swiyu_cli::atomic_file;
 
 const MAX_PENDING_INDEX: u32 = 9999;
 
@@ -46,9 +47,11 @@ pub(crate) fn write_log(
     }
 
     if let Some(source) = source_path {
-        write_atomic(source, content).map_err(|source_err| WriteLogError::WriteOutput {
-            path: source.to_path_buf(),
-            source: source_err,
+        atomic_file::write(source, content.as_bytes()).map_err(|source_err| {
+            WriteLogError::WriteOutput {
+                path: source.to_path_buf(),
+                source: source_err,
+            }
         })?;
         return Ok(Some(source.to_path_buf()));
     }
@@ -75,15 +78,4 @@ pub(crate) fn write_pending_log(content: &str) -> Result<PathBuf, WriteLogError>
     Err(WriteLogError::PendingExhausted {
         max: MAX_PENDING_INDEX,
     })
-}
-
-fn write_atomic(target: &Path, content: &str) -> std::io::Result<()> {
-    let directory = match target.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    file.write_all(content.as_bytes())?;
-    file.persist(target).map_err(|error| error.error)?;
-    Ok(())
 }

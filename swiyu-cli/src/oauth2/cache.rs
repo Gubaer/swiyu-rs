@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use swiyu_cli::atomic_file;
 
 use super::OAuth2Error;
 use super::credentials::EXPIRY_MARGIN_SECS;
@@ -105,25 +106,10 @@ pub(super) fn save(path: &Path, cache: &TokenCache) -> Result<(), OAuth2Error> {
     // The cache is a map with string keys holding plain strings and integers,
     // which serde_json always serialises. So expect() is fine.
     let json = serde_json::to_string_pretty(cache).expect("token cache serialises to JSON");
-    write_private_file(path, json.as_bytes()).map_err(|source| OAuth2Error::CacheWrite {
+    atomic_file::write(path, json.as_bytes()).map_err(|source| OAuth2Error::CacheWrite {
         path: path.to_path_buf(),
         source,
     })
-}
-
-// NamedTempFile creates the file with mode 0600 on Unix, so the tokens are
-// never readable by others. On Windows the file gets default permissions; the
-// user profile directory is not readable by other local accounts by default.
-fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    std::fs::create_dir_all(directory)?;
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    file.write_all(contents)?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
 }
 
 #[cfg(test)]
