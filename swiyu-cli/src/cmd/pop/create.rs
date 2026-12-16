@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +16,7 @@ use swiyu_core::diddoc::{
 use swiyu_core::didlog::DIDLog;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::file::{self, OutputError};
 use crate::cmd::{ResolveError, resolve_entry};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 
@@ -39,16 +39,8 @@ pub enum CreatePopError {
     InvalidTtl,
     #[error("--force is only meaningful with --out")]
     ForceWithoutOut,
-    #[error("file '{}' already exists; pass --force to overwrite", path.display())]
-    FileExists { path: PathBuf },
-    #[error("cannot write '{}': {source}", path.display())]
-    WriteOutput {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("cannot write to stdout: {0}")]
-    WriteStdout(std::io::Error),
+    #[error(transparent)]
+    Output(#[from] OutputError),
     #[error(
         "the {role} key{} is not referenced from the {relationship} of the latest DID document of {did}; \
          is the DID log current?",
@@ -101,7 +93,7 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
         args.ttl,
     )?;
 
-    write_output(&jwt, args.out.as_deref(), args.force)?;
+    file::write_output(&jwt, args.out.as_deref(), args.force)?;
     Ok(())
 }
 
@@ -279,25 +271,6 @@ fn generate_nonce() -> String {
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
-}
-
-fn write_output(jwt: &str, out: Option<&Path>, force: bool) -> Result<(), CreatePopError> {
-    match out {
-        Some(path) => {
-            if path.exists() && !force {
-                return Err(CreatePopError::FileExists {
-                    path: path.to_path_buf(),
-                });
-            }
-            std::fs::write(path, jwt.as_bytes()).map_err(|source| CreatePopError::WriteOutput {
-                path: path.to_path_buf(),
-                source,
-            })
-        }
-        None => std::io::stdout()
-            .write_all(jwt.as_bytes())
-            .map_err(CreatePopError::WriteStdout),
-    }
 }
 
 #[cfg(test)]
@@ -546,7 +519,10 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(matches!(err, CreatePopError::FileExists { .. }));
+        assert!(matches!(
+            err,
+            CreatePopError::Output(OutputError::FileExists { .. })
+        ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "preexisting");
     }
 

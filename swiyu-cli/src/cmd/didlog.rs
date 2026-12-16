@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use serde_json::Value;
@@ -10,6 +10,7 @@ use swiyu_core::did::DID;
 use swiyu_core::didlog::verify::DIDLogVerifyError;
 use swiyu_core::didlog::{DIDLog, DIDLogError};
 
+use crate::cmd::file::{self, OutputError};
 use crate::cmd::http::{self, FetchError, FetchOutcome};
 use crate::cmd::{ResolveError, resolve_did};
 use crate::keystore::{KeyStore, KeyStoreError};
@@ -24,20 +25,14 @@ pub enum LogError {
     AmbiguousFormat,
     #[error("--force is only meaningful with --out")]
     ForceWithoutOut,
-    #[error("file '{}' already exists; pass --force to overwrite", path.display())]
-    FileExists { path: PathBuf },
     #[error("cannot read '{}': {source}", path.display())]
     ReadInput {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("cannot write '{}': {source}", path.display())]
-    WriteOutput {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    #[error(transparent)]
+    Output(#[from] OutputError),
     #[error("write to stdout failed: {0}")]
     WriteStdout(#[source] std::io::Error),
     #[error(transparent)]
@@ -95,7 +90,8 @@ pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     let body = loaded.render(format);
-    write_body(&body, args.out.as_deref(), args.force)
+    file::write_output(&body, args.out.as_deref(), args.force)?;
+    Ok(())
 }
 
 pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
@@ -110,7 +106,8 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
     let idx = resolve_selector(selector, &loaded.log)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     let body = loaded.render_entry(idx, format);
-    write_body(&body, args.out.as_deref(), args.force)
+    file::write_output(&body, args.out.as_deref(), args.force)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -385,28 +382,6 @@ impl PersistedDIDLog {
                     .expect("log entry serialises to JSON");
                 format!("# entry {} — {}\n{json}\n", index + 1, entry.version_id())
             }
-        }
-    }
-}
-
-fn write_body(body: &str, out: Option<&Path>, force: bool) -> Result<(), LogError> {
-    match out {
-        Some(path) => {
-            if path.exists() && !force {
-                return Err(LogError::FileExists {
-                    path: path.to_path_buf(),
-                });
-            }
-            fs::write(path, body).map_err(|source| LogError::WriteOutput {
-                path: path.to_path_buf(),
-                source,
-            })
-        }
-        None => {
-            let mut stdout = io::stdout().lock();
-            stdout
-                .write_all(body.as_bytes())
-                .map_err(LogError::WriteStdout)
         }
     }
 }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use swiyu_cli::atomic_file;
@@ -6,9 +7,49 @@ use swiyu_cli::atomic_file;
 const MAX_PENDING_INDEX: u32 = 9999;
 
 #[derive(Debug, thiserror::Error)]
-pub enum WriteLogError {
+pub enum OutputError {
     #[error("file '{}' already exists; pass --force to overwrite", path.display())]
     FileExists { path: PathBuf },
+    #[error("cannot write '{}': {source}", path.display())]
+    WriteFile {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("cannot write to stdout: {0}")]
+    WriteStdout(#[source] std::io::Error),
+}
+
+/// Writes `content` to `out`, refusing to overwrite an existing file unless
+/// `force`, or to stdout when `out` is `None`.
+pub(crate) fn write_output(
+    content: &str,
+    out: Option<&Path>,
+    force: bool,
+) -> Result<(), OutputError> {
+    match out {
+        Some(path) => {
+            if path.exists() && !force {
+                return Err(OutputError::FileExists {
+                    path: path.to_path_buf(),
+                });
+            }
+            fs::write(path, content).map_err(|source| OutputError::WriteFile {
+                path: path.to_path_buf(),
+                source,
+            })
+        }
+        None => std::io::stdout()
+            .lock()
+            .write_all(content.as_bytes())
+            .map_err(OutputError::WriteStdout),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteLogError {
+    #[error(transparent)]
+    Output(#[from] OutputError),
     #[error("cannot write '{}': {source}", path.display())]
     WriteOutput {
         path: PathBuf,
@@ -34,15 +75,7 @@ pub(crate) fn write_log(
     force: bool,
 ) -> Result<Option<PathBuf>, WriteLogError> {
     if let Some(path) = out {
-        if path.exists() && !force {
-            return Err(WriteLogError::FileExists {
-                path: path.to_path_buf(),
-            });
-        }
-        fs::write(path, content).map_err(|source| WriteLogError::WriteOutput {
-            path: path.to_path_buf(),
-            source,
-        })?;
+        write_output(content, Some(path), force)?;
         return Ok(Some(path.to_path_buf()));
     }
 
