@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
-use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
+use swiyu_core::diddoc::{DIDDoc, DIDDocError, VerificationRelationship};
 use swiyu_core::didlog::DIDLogEntry;
+use swiyu_core::key_id::{KeyIdError, VerificationMethodId};
 
 use super::{LogUpdate, LogUpdateArgs, LogUpdateError, new_ecdsa_key, new_eddsa_key, version_time};
 use crate::crypto::CryptoError;
@@ -33,8 +34,12 @@ pub enum RotateError {
     NoChange,
     #[error("--role {role} and --{role}-key are mutually exclusive")]
     ConflictingRotation { role: KeyRole },
-    #[error("cannot determine the key ids of the previous DID document: {0}")]
-    PreviousKeyIds(String),
+    #[error("the previous DID document is malformed: {0}")]
+    PreviousDocument(#[source] DIDDocError),
+    #[error("the previous DID document has no {0} key")]
+    PreviousKeyMissing(&'static str),
+    #[error("invalid verification method id in the previous DID document: {0}")]
+    PreviousKeyId(#[source] KeyIdError),
     #[error("--{role}-key: {source}")]
     KeyImport {
         role: KeyRole,
@@ -67,7 +72,9 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     debug!("authorized rotated: {}", authorized_rotated);
 
     // --- new DID document, with the rotated roles' key ids counted up ---
-    let key_ids = rotated_key_ids(last.did_doc(), &plan)?;
+    let previous_document =
+        DIDDoc::try_from(last.did_doc()).map_err(RotateError::PreviousDocument)?;
+    let key_ids = rotated_key_ids(&previous_document, &plan)?;
     let new_did_doc = DIDDoc::new_with_key_ids(
         update.did(),
         &staged.authentication_key_coords(),
@@ -120,13 +127,11 @@ struct KeyIds {
 /// A rotated role gets its previous key id with the number counted up
 /// (`assert-key-01` → `assert-key-02`), so a `kid` never names two different
 /// keys over the DID's history; a role that is kept keeps its id.
-fn rotated_key_ids(previous_document: &Value, plan: &Plan) -> Result<KeyIds, RotateError> {
-    let previous_document = DIDDoc::try_from(previous_document)
-        .map_err(|error| RotateError::PreviousKeyIds(error.to_string()))?;
-    let previous_authentication = first_key_id(previous_document.authentication())
-        .ok_or_else(|| RotateError::PreviousKeyIds("no authentication key".into()))?;
-    let previous_assertion = first_key_id(previous_document.assertion_method())
-        .ok_or_else(|| RotateError::PreviousKeyIds("no assertionMethod key".into()))?;
+fn rotated_key_ids(previous_document: &DIDDoc, plan: &Plan) -> Result<KeyIds, RotateError> {
+    let previous_authentication =
+        first_key_id(previous_document, VerificationRelationship::Authentication)?;
+    let previous_assertion =
+        first_key_id(previous_document, VerificationRelationship::AssertionMethod)?;
 
     let authentication = match plan.authentication {
         Action::Keep => previous_authentication,
@@ -142,14 +147,17 @@ fn rotated_key_ids(previous_document: &Value, plan: &Plan) -> Result<KeyIds, Rot
     })
 }
 
-/// The fragment (after `#`) of the first verification method in `methods`.
-fn first_key_id(methods: &[VerificationMethodOrRef]) -> Option<String> {
-    let id = match methods.first()? {
-        VerificationMethodOrRef::Reference(id) => id.as_str(),
-        VerificationMethodOrRef::Embedded(method) => method.id(),
+// The fragment of the first verification method in `relationship`.
+fn first_key_id(
+    document: &DIDDoc,
+    relationship: VerificationRelationship,
+) -> Result<String, RotateError> {
+    let methods = document.methods_for(relationship);
+    let Some(method) = methods.first() else {
+        return Err(RotateError::PreviousKeyMissing(relationship.name()));
     };
-    let (_, fragment) = id.split_once('#')?;
-    Some(fragment.to_string())
+    let id = VerificationMethodId::from_str(method.id()).map_err(RotateError::PreviousKeyId)?;
+    Ok(id.fragment)
 }
 
 /// Counts up the number at the end of a key id, keeping its zero padding:
