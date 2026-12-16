@@ -1,8 +1,11 @@
+use std::cmp::Ordering;
+use std::fs;
+use std::io;
 use std::path::PathBuf;
 
 use tracing::debug;
 
-use swiyu_core::did::DID;
+use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_genesis_entry;
@@ -81,11 +84,11 @@ pub enum CreateError {
         path: PathBuf,
     },
     #[error("cannot write '{0}': {1}")]
-    WriteLog(PathBuf, std::io::Error),
+    WriteLog(PathBuf, io::Error),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
-    Did(#[from] swiyu_core::did::DIDError),
+    Did(#[from] DIDError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
@@ -160,7 +163,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 
     // --- write DID log ---
     let line = serde_json::to_string(&entry_value)? + "\n";
-    std::fs::write(&args.out, &line).map_err(|e| CreateError::WriteLog(args.out.clone(), e))?;
+    fs::write(&args.out, &line).map_err(|e| CreateError::WriteLog(args.out.clone(), e))?;
     debug!("wrote DID log to {}", args.out.display());
 
     // --- commit keys to key store ---
@@ -254,9 +257,9 @@ fn choose_identifier_entry(
             // without a timestamp go last.
             not_initialized.sort_by(|left, right| match (&left.created_at, &right.created_at) {
                 (Some(left), Some(right)) => left.cmp(right),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
             });
             match not_initialized.into_iter().next() {
                 Some(entry) => entry,
@@ -411,7 +414,7 @@ mod tests {
         )
         .unwrap();
 
-        let text = std::fs::read_to_string(&log_path).unwrap();
+        let text = fs::read_to_string(&log_path).unwrap();
         let entry: Value = serde_json::from_str(text.trim()).unwrap();
         assert!(entry["state"].get("value").is_none());
         assert!(entry["state"].get("@context").is_none());

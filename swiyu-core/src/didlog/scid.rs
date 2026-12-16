@@ -6,6 +6,7 @@
 
 use multihash::Multihash;
 use serde_json::Value;
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -26,7 +27,7 @@ impl fmt::Display for SCIDError {
     }
 }
 
-impl std::error::Error for SCIDError {}
+impl Error for SCIDError {}
 
 /// A SCID (Self-Certifying Identifier) — a base58btc-encoded multihash derived from a DID's
 /// inception entry.

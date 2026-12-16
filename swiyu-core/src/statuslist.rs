@@ -15,6 +15,7 @@
 //! signature live in the consuming application; this module only handles the
 //! wire-format decode and the slot-value semantics.
 
+use std::error::Error;
 use std::fmt;
 use std::io::{Read, Write};
 
@@ -93,7 +94,7 @@ impl fmt::Display for StatusListError {
     }
 }
 
-impl std::error::Error for StatusListError {}
+impl Error for StatusListError {}
 
 /// Pointer at `payload.status.status_list` of an SD-JWT VC, identifying the
 /// status list to consult and the slot within it.

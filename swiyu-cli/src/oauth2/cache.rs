@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::env;
+use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +38,7 @@ pub(super) struct CacheEntry {
 impl TokenCache {
     /// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
     pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
-        if let Ok(path) = std::env::var(CACHE_PATH_VARIABLE)
+        if let Ok(path) = env::var(CACHE_PATH_VARIABLE)
             && !path.trim().is_empty()
         {
             return Ok(PathBuf::from(path));
@@ -46,7 +48,7 @@ impl TokenCache {
     }
 
     pub(super) fn load(path: &Path) -> Result<Self, OAuth2Error> {
-        let contents = match std::fs::read_to_string(path) {
+        let contents = match fs::read_to_string(path) {
             Ok(contents) => contents,
             // No cache yet, e.g. on the first run.
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
@@ -168,7 +170,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("tokens.json");
         TokenCache::default().save(&path).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
@@ -176,7 +178,7 @@ mod tests {
     fn corrupt_file_is_an_error() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("tokens.json");
-        std::fs::write(&path, "not json").unwrap();
+        fs::write(&path, "not json").unwrap();
         assert!(matches!(
             TokenCache::load(&path),
             Err(OAuth2Error::CacheParse { .. })

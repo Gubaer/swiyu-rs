@@ -4,7 +4,10 @@
 //! which are the two key representations used in W3C DID documents. Both are wrapped by the
 //! [`PublicKey`] enum, which is embedded in every [`super::VerificationMethod`].
 
+use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
+use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
 use serde_json::{Map, Value, json};
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -70,7 +73,7 @@ impl fmt::Display for ECKeyError {
     }
 }
 
-impl std::error::Error for ECKeyError {}
+impl Error for ECKeyError {}
 
 /// Elliptic Curve public key (`kty = "EC"`). Curves: "P-256", "P-384", "P-521".
 #[derive(Debug, Clone, PartialEq)]
@@ -196,7 +199,7 @@ impl From<ECKey> for Value {
 /// [`ECKeyError::InvalidCoordinate`] if `x` or `y` is not valid base64url,
 /// and [`ECKeyError::InvalidPublicKey`] if the SEC1 uncompressed point is
 /// rejected by the `p256` crate (wrong length, point not on curve, etc.).
-impl TryFrom<&ECKey> for p256::ecdsa::VerifyingKey {
+impl TryFrom<&ECKey> for EcdsaVerifyingKey {
     type Error = ECKeyError;
 
     fn try_from(key: &ECKey) -> Result<Self, Self::Error> {
@@ -223,7 +226,7 @@ impl TryFrom<&ECKey> for p256::ecdsa::VerifyingKey {
         sec1.push(0x04); // uncompressed-point prefix
         sec1.extend_from_slice(&x_bytes);
         sec1.extend_from_slice(&y_bytes);
-        p256::ecdsa::VerifyingKey::from_sec1_bytes(&sec1)
+        EcdsaVerifyingKey::from_sec1_bytes(&sec1)
             .map_err(|e| ECKeyError::InvalidPublicKey(e.to_string()))
     }
 }
@@ -624,7 +627,7 @@ impl fmt::Display for PublicKeyMultibase {
 
 /// Decodes an Ed25519 multikey: the Ed25519 multicodec identifier (`0xed 0x01`)
 /// followed by the 32-byte raw public key.
-impl TryFrom<&PublicKeyMultibase> for ed25519_dalek::VerifyingKey {
+impl TryFrom<&PublicKeyMultibase> for Ed25519VerifyingKey {
     type Error = DIDDocError;
 
     fn try_from(multibase: &PublicKeyMultibase) -> Result<Self, Self::Error> {
@@ -639,7 +642,7 @@ impl TryFrom<&PublicKeyMultibase> for ed25519_dalek::VerifyingKey {
                 key_bytes.len()
             ))
         })?;
-        ed25519_dalek::VerifyingKey::from_bytes(&key_bytes).map_err(|error| {
+        Ed25519VerifyingKey::from_bytes(&key_bytes).map_err(|error| {
             DIDDocError::InvalidFormat(format!("invalid Ed25519 verifying key: {error}"))
         })
     }
@@ -729,6 +732,7 @@ fn insert_jwk_optional_fields(
 mod tests {
     use super::super::DIDDocError;
     use super::*;
+    use ed25519_dalek::SigningKey as Ed25519SigningKey;
     use serde_json::json;
 
     #[test]
@@ -745,11 +749,11 @@ mod tests {
 
     #[test]
     fn ed25519_multikey_decodes_to_the_encoded_key() {
-        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        let key = Ed25519SigningKey::from_bytes(&[7u8; 32]).verifying_key();
         let multikey = ed25519_verifying_key_to_multikey(key.as_bytes());
 
         let multibase = PublicKeyMultibase::from_str(&multikey).unwrap();
-        let decoded = ed25519_dalek::VerifyingKey::try_from(&multibase).unwrap();
+        let decoded = Ed25519VerifyingKey::try_from(&multibase).unwrap();
         assert_eq!(decoded, key);
     }
 
@@ -758,7 +762,7 @@ mod tests {
         let mut bytes = vec![0x80, 0x24];
         bytes.extend_from_slice(&[0x42u8; 32]);
         let multibase = PublicKeyMultibase::new(bytes);
-        assert!(ed25519_dalek::VerifyingKey::try_from(&multibase).is_err());
+        assert!(Ed25519VerifyingKey::try_from(&multibase).is_err());
     }
 
     #[test]
@@ -766,7 +770,7 @@ mod tests {
         let mut bytes = MULTICODEC_ED25519.to_vec();
         bytes.extend_from_slice(&[0x42u8; 31]);
         let multibase = PublicKeyMultibase::new(bytes);
-        assert!(ed25519_dalek::VerifyingKey::try_from(&multibase).is_err());
+        assert!(Ed25519VerifyingKey::try_from(&multibase).is_err());
     }
 
     #[test]
@@ -806,14 +810,14 @@ mod tests {
     #[test]
     fn p256_verifying_key_try_from_ec_key_rejects_wrong_curve() {
         let key = ECKey::new("P-384".into(), "x".into(), "y".into());
-        let err = p256::ecdsa::VerifyingKey::try_from(&key).unwrap_err();
+        let err = EcdsaVerifyingKey::try_from(&key).unwrap_err();
         assert!(matches!(err, ECKeyError::UnsupportedCurve(c) if c == "P-384"));
     }
 
     #[test]
     fn p256_verifying_key_try_from_ec_key_rejects_invalid_base64() {
         let key = ECKey::new("P-256".into(), "!!!not-base64".into(), "y".into());
-        let err = p256::ecdsa::VerifyingKey::try_from(&key).unwrap_err();
+        let err = EcdsaVerifyingKey::try_from(&key).unwrap_err();
         assert!(matches!(
             err,
             ECKeyError::InvalidCoordinate { component: "x", .. }

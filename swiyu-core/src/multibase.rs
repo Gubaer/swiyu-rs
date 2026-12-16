@@ -1,6 +1,7 @@
 // Multibase strings in the base58btc encoding (prefix `z`), the only multibase
 // encoding used by multikeys and `eddsa-jcs-2022` proof values.
 
+use std::error::Error;
 use std::fmt;
 
 const BASE58BTC_PREFIX: char = 'z';
@@ -25,7 +26,7 @@ impl fmt::Display for MultibaseError {
     }
 }
 
-impl std::error::Error for MultibaseError {}
+impl Error for MultibaseError {}
 
 pub(crate) fn encode_base58btc(bytes: &[u8]) -> String {
     format!("{BASE58BTC_PREFIX}{}", bs58::encode(bytes).into_string())

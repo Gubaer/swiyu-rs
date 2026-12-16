@@ -1,5 +1,6 @@
 //! SD-JWT selective-disclosure primitive: the `[salt, name, value]` disclosure.
 
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -146,7 +147,7 @@ impl fmt::Display for DisclosureError {
     }
 }
 
-impl std::error::Error for DisclosureError {}
+impl Error for DisclosureError {}
 
 #[cfg(test)]
 mod tests {

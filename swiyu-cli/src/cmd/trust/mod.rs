@@ -2,6 +2,8 @@ pub mod lookup;
 pub mod onboard;
 pub mod verify;
 
+use std::cmp::Reverse;
+
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::statuslist::StatusListError;
@@ -74,7 +76,7 @@ pub(crate) fn parse_statements(jwts: &[String]) -> Result<Vec<IdentityTrustState
         })?;
         statements.push(statement);
     }
-    statements.sort_by_key(|statement| std::cmp::Reverse(statement.iat));
+    statements.sort_by_key(|statement| Reverse(statement.iat));
     Ok(statements)
 }
 

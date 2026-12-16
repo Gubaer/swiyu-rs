@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use tracing::Instrument;
+use tracing::field;
 
 use crate::common::{AccessToken, ListPage, RegistryError, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
@@ -66,7 +67,7 @@ impl IdentifierRegistryClient {
         let span = tracing::debug_span!(
             "list_identifier_entries",
             partner_id = partner_id,
-            status = tracing::field::Empty,
+            status = field::Empty,
         );
         async move {
             let mut entries = Vec::new();

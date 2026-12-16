@@ -12,6 +12,7 @@
 //! The entry hash is computed over the entry object without its proof; the
 //! proof signs the whole entry without its proof.
 
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -127,7 +128,7 @@ impl fmt::Display for DIDLogVerifyError {
     }
 }
 
-impl std::error::Error for DIDLogVerifyError {}
+impl Error for DIDLogVerifyError {}
 
 impl DIDLog {
     /// Verifies a did:webvh 1.0 log against the chain integrity rules of the

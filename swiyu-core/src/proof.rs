@@ -9,6 +9,7 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Map, Value, json};
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -43,7 +44,7 @@ impl fmt::Display for ProofError {
     }
 }
 
-impl std::error::Error for ProofError {}
+impl Error for ProofError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cryptosuite {

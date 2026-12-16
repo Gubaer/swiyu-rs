@@ -441,6 +441,8 @@ mod tests {
     use super::*;
     use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
+    use std::fs;
+    use std::path::Path;
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
         RotateArgs {
@@ -518,7 +520,7 @@ mod tests {
         assert_eq!(next_key_id("signing"), "signing-02");
     }
 
-    fn create_did(store: &KeyStore, log_path: &std::path::Path) {
+    fn create_did(store: &KeyStore, log_path: &Path) {
         cmd_create(
             store,
             CreateArgs {
@@ -541,14 +543,14 @@ mod tests {
         .unwrap();
     }
 
-    fn rotate_local(store: &KeyStore, log_path: &std::path::Path, roles: Vec<RotateRole>) {
+    fn rotate_local(store: &KeyStore, log_path: &Path, roles: Vec<RotateRole>) {
         let mut args = args_with_rotate(roles);
         args.input = Some(log_path.to_path_buf());
         cmd_rotate(store, args).unwrap();
     }
 
-    fn entry_lines(log_path: &std::path::Path) -> (String, Vec<Value>) {
-        let text = std::fs::read_to_string(log_path).unwrap();
+    fn entry_lines(log_path: &Path) -> (String, Vec<Value>) {
+        let text = fs::read_to_string(log_path).unwrap();
         let entries = text
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -630,7 +632,7 @@ mod tests {
                 RegistryArgsError::PartnerIdMissing(_)
             ))
         ));
-        assert_eq!(std::fs::read_to_string(&log_path).unwrap(), before);
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
         let entry = store.lookup(&did).unwrap().unwrap();
         assert_eq!(entry.latest_version().unwrap(), 1);
     }

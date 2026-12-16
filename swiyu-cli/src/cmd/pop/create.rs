@@ -4,6 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::Signer as _;
+use ed25519_dalek::SigningKey as Ed25519SigningKey;
+use p256::ecdsa::{
+    Signature as EcdsaSignature, SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey,
+};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde_json::json;
@@ -136,8 +140,8 @@ pub(crate) fn create_pop_jwt(
 }
 
 enum Signer {
-    Eddsa(ed25519_dalek::SigningKey),
-    Ecdsa(p256::ecdsa::SigningKey),
+    Eddsa(Ed25519SigningKey),
+    Ecdsa(EcdsaSigningKey),
 }
 
 impl Signer {
@@ -152,7 +156,7 @@ impl Signer {
         match self {
             Self::Eddsa(k) => k.sign(msg).to_bytes().to_vec(),
             Self::Ecdsa(k) => {
-                let sig: p256::ecdsa::Signature = k.sign(msg);
+                let sig: EcdsaSignature = k.sign(msg);
                 sig.to_bytes().to_vec()
             }
         }
@@ -231,7 +235,7 @@ fn latest_did_document(log: &DIDLog) -> Result<DIDDoc, CreatePopError> {
 fn find_key_id(
     document: &DIDDoc,
     relationship: Relationship,
-    key: &p256::ecdsa::VerifyingKey,
+    key: &EcdsaVerifyingKey,
 ) -> Option<String> {
     let references = match relationship {
         Relationship::Authentication => document.authentication(),
@@ -254,14 +258,14 @@ fn find_key_id(
     None
 }
 
-fn holds_p256_key(method: &VerificationMethod, key: &p256::ecdsa::VerifyingKey) -> bool {
+fn holds_p256_key(method: &VerificationMethod, key: &EcdsaVerifyingKey) -> bool {
     let PublicKey::Jwk(jwk) = method.public_key() else {
         return false;
     };
     let PublicKeyJWK::EC(ec_key) = jwk.as_ref() else {
         return false;
     };
-    match p256::ecdsa::VerifyingKey::try_from(ec_key) {
+    match EcdsaVerifyingKey::try_from(ec_key) {
         Ok(method_key) => &method_key == key,
         Err(_) => false,
     }
@@ -278,7 +282,9 @@ mod tests {
     use super::*;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
+    use ed25519_dalek::Signature as Ed25519Signature;
     use ed25519_dalek::Verifier as _;
+    use std::fs;
 
     fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -330,7 +336,7 @@ mod tests {
             },
         )
         .unwrap();
-        let jwt = std::fs::read_to_string(&path).unwrap();
+        let jwt = fs::read_to_string(&path).unwrap();
         (outdir, path, jwt)
     }
 
@@ -371,7 +377,7 @@ mod tests {
         let signing_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
         let verifying_key = signing_key.verifying_key();
         let sig_bytes: [u8; 64] = signature.try_into().expect("ed25519 sig is 64 bytes");
-        let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
+        let sig = Ed25519Signature::from_bytes(&sig_bytes);
         verifying_key
             .verify(signing_input.as_bytes(), &sig)
             .expect("signature verifies");
@@ -399,7 +405,7 @@ mod tests {
         let signing_input = jwt.rsplit_once('.').unwrap().0;
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
         let verifying_key = *signing_key.verifying_key();
-        let sig = p256::ecdsa::Signature::from_slice(&signature).unwrap();
+        let sig = EcdsaSignature::from_slice(&signature).unwrap();
         verifying_key
             .verify(signing_input.as_bytes(), &sig)
             .expect("signature verifies");
@@ -503,7 +509,7 @@ mod tests {
         let (_dir, store, entry, log_path) = make_store();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
-        std::fs::write(&path, "preexisting").unwrap();
+        fs::write(&path, "preexisting").unwrap();
 
         let err = cmd_create_pop(
             &store,
@@ -523,7 +529,7 @@ mod tests {
             err,
             CreatePopError::Output(OutputError::FileExists { .. })
         ));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "preexisting");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preexisting");
     }
 
     #[test]
@@ -531,7 +537,7 @@ mod tests {
         let (_dir, store, entry, log_path) = make_store();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
-        std::fs::write(&path, "preexisting").unwrap();
+        fs::write(&path, "preexisting").unwrap();
 
         cmd_create_pop(
             &store,
@@ -548,7 +554,7 @@ mod tests {
         )
         .unwrap();
 
-        let written = std::fs::read_to_string(&path).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
         assert_ne!(written, "preexisting");
         assert_eq!(written.split('.').count(), 3);
     }

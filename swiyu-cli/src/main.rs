@@ -2,6 +2,7 @@ mod cmd;
 mod oauth2;
 mod swiyu;
 
+use std::error::Error;
 use std::path::PathBuf;
 use std::process;
 
@@ -387,7 +388,7 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let store = open_store(cli.keystore)?;
     match cli.command {
         Command::Did { command } => match command {
@@ -633,7 +634,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-fn open_store(path: Option<PathBuf>) -> Result<KeyStore, Box<dyn std::error::Error>> {
+fn open_store(path: Option<PathBuf>) -> Result<KeyStore, Box<dyn Error>> {
     let store = match path {
         Some(p) => KeyStore::open_or_create(&p)?,
         None => KeyStore::open_default()?,

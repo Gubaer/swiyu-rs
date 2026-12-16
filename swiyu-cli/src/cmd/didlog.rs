@@ -29,12 +29,12 @@ pub enum LogError {
     ReadInput {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error(transparent)]
     Output(#[from] OutputError),
     #[error("write to stdout failed: {0}")]
-    WriteStdout(#[source] std::io::Error),
+    WriteStdout(#[source] io::Error),
     #[error(transparent)]
     Fetch(#[from] FetchError),
     #[error(transparent)]

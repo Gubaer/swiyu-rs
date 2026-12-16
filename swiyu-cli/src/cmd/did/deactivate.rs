@@ -195,9 +195,11 @@ mod tests {
     use super::*;
     use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
+    use std::fs;
+    use std::path::Path;
     use swiyu_core::didlog::DIDLog;
 
-    fn create_did(store: &KeyStore, log_path: &std::path::Path) {
+    fn create_did(store: &KeyStore, log_path: &Path) {
         cmd_create(
             store,
             CreateArgs {
@@ -220,7 +222,7 @@ mod tests {
         .unwrap();
     }
 
-    fn deactivate_args(log_path: &std::path::Path) -> DeactivateArgs {
+    fn deactivate_args(log_path: &Path) -> DeactivateArgs {
         DeactivateArgs {
             did: None,
             input: Some(log_path.to_path_buf()),
@@ -241,7 +243,7 @@ mod tests {
 
         cmd_deactivate(&store, deactivate_args(&log_path)).unwrap();
 
-        let text = std::fs::read_to_string(&log_path).unwrap();
+        let text = fs::read_to_string(&log_path).unwrap();
         let entries: Vec<Value> = text
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -276,7 +278,7 @@ mod tests {
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
         let log_path = directory.path().join("did.jsonl");
         create_did(&store, &log_path);
-        let before = std::fs::read_to_string(&log_path).unwrap();
+        let before = fs::read_to_string(&log_path).unwrap();
 
         let mut args = deactivate_args(&log_path);
         args.no_publish = false;
@@ -288,6 +290,6 @@ mod tests {
                 RegistryArgsError::PartnerIdMissing(_)
             ))
         ));
-        assert_eq!(std::fs::read_to_string(&log_path).unwrap(), before);
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
     }
 }

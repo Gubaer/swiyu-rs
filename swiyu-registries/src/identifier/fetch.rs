@@ -1,4 +1,5 @@
 use tracing::Instrument;
+use tracing::field;
 
 use swiyu_core::did::DID;
 
@@ -33,7 +34,7 @@ impl IdentifierRegistryClient {
     }
 
     async fn fetch_log_at_url(&self, url: &str) -> Result<String, RegistryError> {
-        let span = tracing::debug_span!("fetch_log", url = url, status = tracing::field::Empty,);
+        let span = tracing::debug_span!("fetch_log", url = url, status = field::Empty,);
         async move {
             let response = self
                 .http

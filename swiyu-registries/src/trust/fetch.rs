@@ -1,4 +1,5 @@
 use tracing::Instrument;
+use tracing::field;
 
 use swiyu_core::did::DID;
 
@@ -42,7 +43,7 @@ impl TrustRegistryClient {
         let span = tracing::debug_span!(
             "fetch_identity_trust_statements",
             subject = subject,
-            status = tracing::field::Empty,
+            status = field::Empty,
         );
         async move {
             let mut statements = Vec::new();

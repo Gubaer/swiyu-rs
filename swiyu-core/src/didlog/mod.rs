@@ -4,6 +4,7 @@ pub mod verify;
 
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::{Map, Value, json};
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -29,7 +30,7 @@ impl fmt::Display for DIDLogError {
     }
 }
 
-impl std::error::Error for DIDLogError {}
+impl Error for DIDLogError {}
 
 /// The parameters field of a log entry, controlling DID generation and verification.
 #[derive(Debug, Clone)]

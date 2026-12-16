@@ -1,3 +1,6 @@
+use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
+use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -73,7 +76,7 @@ pub enum VerifyPopError {
     ReadJwt {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error(transparent)]
     Did(#[from] DIDError),
@@ -108,7 +111,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
 
     let jwt_text = match (&args.jwt, &args.jwt_file) {
         (Some(s), _) => s.trim().to_string(),
-        (_, Some(p)) => std::fs::read_to_string(p)
+        (_, Some(p)) => fs::read_to_string(p)
             .map_err(|source| VerifyPopError::ReadJwt {
                 path: p.clone(),
                 source,
@@ -340,7 +343,7 @@ fn decode_multikey(s: &str) -> Result<VerifyingKey, VerifyPopError> {
                 )));
             }
             let key_bytes: [u8; 32] = bytes[2..].try_into().expect("checked length above");
-            let vk = ed25519_dalek::VerifyingKey::from_bytes(&key_bytes)
+            let vk = Ed25519VerifyingKey::from_bytes(&key_bytes)
                 .map_err(|e| VerifyPopError::Multikey(format!("invalid Ed25519 key: {e}")))?;
             Ok(VerifyingKey::Ed25519(vk))
         }
@@ -420,9 +423,9 @@ fn human_duration(secs: u64) -> String {
 }
 
 fn print_summary(s: &Summary<'_>) {
-    let _ = (|| -> std::io::Result<()> {
+    let _ = (|| -> io::Result<()> {
         use std::io::Write;
-        let mut out = std::io::stdout().lock();
+        let mut out = io::stdout().lock();
         writeln!(out, "PoP is valid")?;
         writeln!(out, "  alg:              {}", s.alg)?;
         writeln!(out, "  kid:              {}", s.kid)?;
@@ -455,7 +458,12 @@ mod tests {
     use crate::keystore::KeyStoreEntry;
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::Signer as _;
+    use ed25519_dalek::SigningKey as Ed25519SigningKey;
+    use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
+    use rand::rngs::OsRng;
     use serde_json::json;
+    use std::path::Path;
+    use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 
     fn test_did() -> DID {
         DID::from_str("did:webvh:abc123:example.com").unwrap()
@@ -501,7 +509,7 @@ mod tests {
     fn produce_jwt(
         store: &KeyStore,
         entry: &KeyStoreEntry,
-        log_path: Option<&std::path::Path>,
+        log_path: Option<&Path>,
         role: KeyRole,
         nonce: &str,
         ttl: u64,
@@ -512,7 +520,7 @@ mod tests {
             store,
             CreatePopArgs {
                 did: entry.hash().to_string(),
-                input: log_path.map(std::path::Path::to_path_buf),
+                input: log_path.map(Path::to_path_buf),
                 role,
                 nonce: Some(nonce.into()),
                 ttl,
@@ -522,7 +530,7 @@ mod tests {
             },
         )
         .unwrap();
-        std::fs::read_to_string(&path).unwrap()
+        fs::read_to_string(&path).unwrap()
     }
 
     fn args(jwt: &str) -> VerifyPopArgs {
@@ -536,24 +544,16 @@ mod tests {
         }
     }
 
-    fn forge_jwt_ecdsa(
-        signing_key: &p256::ecdsa::SigningKey,
-        kid: &str,
-        payload: &Value,
-    ) -> String {
+    fn forge_jwt_ecdsa(signing_key: &EcdsaSigningKey, kid: &str, payload: &Value) -> String {
         let header = json!({ "alg": "ES256", "kid": kid });
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
         let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap());
         let signing_input = format!("{header_b64}.{payload_b64}");
-        let sig: p256::ecdsa::Signature = signing_key.sign(signing_input.as_bytes());
+        let sig: EcdsaSignature = signing_key.sign(signing_input.as_bytes());
         format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
     }
 
-    fn forge_jwt_eddsa(
-        signing_key: &ed25519_dalek::SigningKey,
-        kid: &str,
-        payload: &Value,
-    ) -> String {
+    fn forge_jwt_eddsa(signing_key: &Ed25519SigningKey, kid: &str, payload: &Value) -> String {
         let header = json!({ "alg": "EdDSA", "kid": kid });
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
         let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap());
@@ -587,8 +587,7 @@ mod tests {
         let (_dir, store, log_path, entry) = make_real_did();
         let signing_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
         let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey =
-            swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey(&pub_bytes);
+        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
         let kid = format!("did:key:{multikey}#{multikey}");
         let now = current_unix_seconds();
         let payload = json!({
@@ -612,14 +611,13 @@ mod tests {
 
         // Generate an unrelated keypair, sign manually, present a kid built from
         // the unrelated multikey.
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = OsRng;
         use rand::RngCore;
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
-        let other_key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let other_key = Ed25519SigningKey::from_bytes(&seed);
         let pub_bytes = other_key.verifying_key().to_bytes();
-        let multikey =
-            swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey(&pub_bytes);
+        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
         let kid = format!("did:key:{multikey}#{multikey}");
 
         // We need a separate keystore for the verifier: it must not see the
@@ -861,7 +859,7 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pop.jwt");
-        std::fs::write(&path, &jwt).unwrap();
+        fs::write(&path, &jwt).unwrap();
         cmd_verify_pop(
             &store,
             VerifyPopArgs {
@@ -892,7 +890,7 @@ mod tests {
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
         let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
         let signing_input = format!("{header_b64}.{payload_b64}");
-        let sig: p256::ecdsa::Signature = signing_key.sign(signing_input.as_bytes());
+        let sig: EcdsaSignature = signing_key.sign(signing_input.as_bytes());
         let forged = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()));
         let err = cmd_verify_pop(&store, args(&forged)).unwrap_err();
         assert!(matches!(err, VerifyPopError::AlgKeyMismatch { .. }));

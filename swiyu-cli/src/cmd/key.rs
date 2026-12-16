@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::path::PathBuf;
 
 use tracing::debug;
@@ -5,7 +6,7 @@ use tracing::debug;
 use crate::cmd::resolve_entry;
 use crate::keystore::{KeyRole, KeyStore, key_role_file_stem};
 
-pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn std::error::Error>> {
+pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn Error>> {
     let entries = store.list()?;
     debug!("found {} entries in key store", entries.len());
     for entry in entries {
@@ -14,7 +15,7 @@ pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub fn cmd_versions(store: &KeyStore, target: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub fn cmd_versions(store: &KeyStore, target: &str) -> Result<(), Box<dyn Error>> {
     let entry = resolve_entry(store, target)?;
     let versions = entry.all_versions()?;
     debug!(
@@ -61,7 +62,7 @@ pub fn cmd_show(
     target: &str,
     role: Option<KeyRole>,
     version: Option<u32>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn Error>> {
     let entry = resolve_entry(store, target)?;
     match role {
         Some(key_role) => {
@@ -100,7 +101,7 @@ pub fn cmd_export(
     out: PathBuf,
     private: bool,
     version: Option<u32>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn Error>> {
     let entry = resolve_entry(store, target)?;
     let visibility = if private { "private" } else { "public" };
     debug!(

@@ -1,3 +1,5 @@
+use std::fs;
+use std::io;
 use std::path::Path;
 
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
@@ -13,7 +15,7 @@ use crate::atomic_file;
 #[derive(Debug, Error)]
 pub enum CryptoError {
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
     #[error("invalid key: {0}")]
     InvalidKey(String),
 }
@@ -52,7 +54,7 @@ pub fn write_private_key_ecdsa(key: &EcdsaSigningKey, path: &Path) -> CryptoResu
 
 /// Reads an ECDSA private key from a PKCS#8 PEM file.
 pub fn read_private_key_ecdsa(path: &Path) -> CryptoResult<EcdsaSigningKey> {
-    let pem = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
+    let pem = zeroize::Zeroizing::new(fs::read_to_string(path)?);
     parse_private_key_ecdsa(&pem)
 }
 
@@ -66,13 +68,13 @@ pub fn write_public_key_ecdsa(key: &EcdsaVerifyingKey, path: &Path) -> CryptoRes
     let pem = key
         .to_public_key_pem(LineEnding::LF)
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
-    std::fs::write(path, pem.as_bytes())?;
+    fs::write(path, pem.as_bytes())?;
     Ok(())
 }
 
 /// Reads an ECDSA public key from a SPKI PEM file.
 pub fn read_public_key_ecdsa(path: &Path) -> CryptoResult<EcdsaVerifyingKey> {
-    let pem = std::fs::read_to_string(path)?;
+    let pem = fs::read_to_string(path)?;
     EcdsaVerifyingKey::from_public_key_pem(&pem).map_err(|e| CryptoError::InvalidKey(e.to_string()))
 }
 
@@ -87,7 +89,7 @@ pub fn write_private_key_eddsa(key: &Ed25519SigningKey, path: &Path) -> CryptoRe
 
 /// Reads an EdDSA private key from a PKCS#8 PEM file.
 pub fn read_private_key_eddsa(path: &Path) -> CryptoResult<Ed25519SigningKey> {
-    let pem = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
+    let pem = zeroize::Zeroizing::new(fs::read_to_string(path)?);
     parse_private_key_eddsa(&pem)
 }
 
@@ -101,13 +103,13 @@ pub fn write_public_key_eddsa(key: &Ed25519VerifyingKey, path: &Path) -> CryptoR
     let pem = key
         .to_public_key_pem(LineEnding::LF)
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
-    std::fs::write(path, pem.as_bytes())?;
+    fs::write(path, pem.as_bytes())?;
     Ok(())
 }
 
 /// Reads an EdDSA public key from a SPKI PEM file.
 pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
-    let pem = std::fs::read_to_string(path)?;
+    let pem = fs::read_to_string(path)?;
     Ed25519VerifyingKey::from_public_key_pem(&pem)
         .map_err(|e| CryptoError::InvalidKey(e.to_string()))
 }
@@ -115,6 +117,7 @@ pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     #[test]
     fn ecdsa_key_pair_signs_and_verifies() {
@@ -149,65 +152,65 @@ mod tests {
 
     #[test]
     fn ecdsa_private_key_roundtrip() {
-        let path = std::env::temp_dir().join("swiyu_test_ecdsa_private.pem");
+        let path = env::temp_dir().join("swiyu_test_ecdsa_private.pem");
         let (key, _) = generate_ecdsa_key_pair();
         write_private_key_ecdsa(&key, &path).unwrap();
         let read_back = read_private_key_ecdsa(&path).unwrap();
         assert_eq!(key.verifying_key(), read_back.verifying_key());
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn ecdsa_public_key_roundtrip() {
-        let path = std::env::temp_dir().join("swiyu_test_ecdsa_public.pem");
+        let path = env::temp_dir().join("swiyu_test_ecdsa_public.pem");
         let (_, key) = generate_ecdsa_key_pair();
         write_public_key_ecdsa(&key, &path).unwrap();
         let read_back = read_public_key_ecdsa(&path).unwrap();
         assert_eq!(key, read_back);
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn eddsa_private_key_roundtrip() {
-        let path = std::env::temp_dir().join("swiyu_test_eddsa_private.pem");
+        let path = env::temp_dir().join("swiyu_test_eddsa_private.pem");
         let (key, _) = generate_eddsa_key_pair();
         write_private_key_eddsa(&key, &path).unwrap();
         let read_back = read_private_key_eddsa(&path).unwrap();
         assert_eq!(key.verifying_key(), read_back.verifying_key());
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn eddsa_public_key_roundtrip() {
-        let path = std::env::temp_dir().join("swiyu_test_eddsa_public.pem");
+        let path = env::temp_dir().join("swiyu_test_eddsa_public.pem");
         let (_, key) = generate_eddsa_key_pair();
         write_public_key_eddsa(&key, &path).unwrap();
         let read_back = read_public_key_eddsa(&path).unwrap();
         assert_eq!(key, read_back);
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
     #[cfg(unix)]
     fn ecdsa_private_key_has_restricted_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join("swiyu_test_ecdsa_private_perms.pem");
+        let path = env::temp_dir().join("swiyu_test_ecdsa_private_perms.pem");
         let (key, _) = generate_ecdsa_key_pair();
         write_private_key_ecdsa(&key, &path).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
     #[cfg(unix)]
     fn eddsa_private_key_has_restricted_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join("swiyu_test_eddsa_private_perms.pem");
+        let path = env::temp_dir().join("swiyu_test_eddsa_private_perms.pem");
         let (key, _) = generate_eddsa_key_pair();
         write_private_key_eddsa(&key, &path).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
     }
 }

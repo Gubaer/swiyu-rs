@@ -9,6 +9,7 @@
 //! registry and verifying signatures live in the consuming application.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -73,8 +74,8 @@ impl fmt::Display for IdentityTrustStatementError {
     }
 }
 
-impl std::error::Error for IdentityTrustStatementError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl Error for IdentityTrustStatementError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Jws(error) => Some(error),
             Self::StatusListPointer(error) => Some(error),

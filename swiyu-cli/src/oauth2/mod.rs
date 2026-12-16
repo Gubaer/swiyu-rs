@@ -10,6 +10,8 @@ mod cache;
 mod credentials;
 mod grant;
 
+use std::env;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -58,7 +60,7 @@ pub enum OAuth2Error {
     CacheRead {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error(
         "cannot parse token cache {} ({source}); delete the file to start over",
@@ -73,7 +75,7 @@ pub enum OAuth2Error {
     CacheWrite {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error("cannot resolve home directory for the token cache")]
     HomeDirNotFound,
@@ -160,7 +162,7 @@ async fn access_token_via_cache(
 }
 
 fn environment_variable(name: &str) -> Option<String> {
-    match std::env::var(name) {
+    match env::var(name) {
         Ok(value) if !value.trim().is_empty() => Some(value),
         _ => None,
     }

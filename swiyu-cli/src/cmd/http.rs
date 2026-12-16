@@ -3,7 +3,9 @@
 //! here; per-command wrappers translate `FetchError` into their own error
 //! types via `#[from]`.
 
-use std::io::Read;
+use std::io::{self, Read};
+
+use reqwest::blocking::Client;
 
 /// Hard cap on HTTPS response body size, in bytes (1 MiB). Generous compared to
 /// realistic response sizes (DID logs in the hundreds of KB; trust statements
@@ -46,7 +48,7 @@ pub enum FetchError {
     Io {
         url: String,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
 }
 
@@ -56,7 +58,7 @@ pub enum FetchError {
 /// statuses, network failures, oversize responses, and UTF-8 issues come back
 /// as [`FetchError`] variants.
 pub(crate) fn fetch_text(url: &str) -> Result<FetchOutcome, FetchError> {
-    let client = reqwest::blocking::Client::new();
+    let client = Client::new();
     let response = client.get(url).send().map_err(|e| FetchError::Http {
         url: url.to_string(),
         source: e,

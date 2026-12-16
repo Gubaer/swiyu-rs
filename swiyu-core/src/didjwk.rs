@@ -1,5 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -40,7 +41,7 @@ impl fmt::Display for DIDJwkError {
     }
 }
 
-impl std::error::Error for DIDJwkError {}
+impl Error for DIDJwkError {}
 
 /// A DID according to the [did:jwk][did-jwk-spec] DID method.
 ///

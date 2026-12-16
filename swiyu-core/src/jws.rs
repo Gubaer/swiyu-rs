@@ -30,12 +30,15 @@
 //! verify_with_embedded_jwk(&header, signing_input, &signature_bytes)?;
 //! ```
 
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::Verifier as _;
+use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey as Ed25519VerifyingKey};
+use p256::ecdsa::{Signature as EcdsaSignature, VerifyingKey as EcdsaVerifyingKey};
 use serde_json::{Map, Value};
 
 use crate::diddoc::PublicKeyJWK;
@@ -80,15 +83,15 @@ impl fmt::Display for JwsVerifyError {
     }
 }
 
-impl std::error::Error for JwsVerifyError {}
+impl Error for JwsVerifyError {}
 
 /// A verifying key parsed from a `jwk`. Two variants because that's
 /// the closed set this codebase uses for JWS verification; extend
 /// here when a new algorithm lands.
 #[derive(Debug, Clone)]
 pub enum VerifyingKey {
-    Ed25519(ed25519_dalek::VerifyingKey),
-    EcdsaP256(p256::ecdsa::VerifyingKey),
+    Ed25519(Ed25519VerifyingKey),
+    EcdsaP256(EcdsaVerifyingKey),
 }
 
 impl VerifyingKey {
@@ -117,13 +120,13 @@ impl VerifyingKey {
                 let bytes: [u8; 64] = signature
                     .try_into()
                     .expect("length checked above; conversion is infallible");
-                let sig = ed25519_dalek::Signature::from_bytes(&bytes);
+                let sig = Ed25519Signature::from_bytes(&bytes);
                 pk.verify(signing_input, &sig)
                     .map_err(|_| JwsVerifyError::SignatureMismatch)
             }
             Self::EcdsaP256(pk) => {
                 use p256::ecdsa::signature::Verifier;
-                let sig = p256::ecdsa::Signature::from_slice(signature)
+                let sig = EcdsaSignature::from_slice(signature)
                     .map_err(|_| JwsVerifyError::SignatureMismatch)?;
                 pk.verify(signing_input, &sig)
                     .map_err(|_| JwsVerifyError::SignatureMismatch)
@@ -153,13 +156,13 @@ impl TryFrom<&PublicKeyJWK> for VerifyingKey {
                         v.len()
                     ))
                 })?;
-                let vk = ed25519_dalek::VerifyingKey::from_bytes(&arr).map_err(|e| {
+                let vk = Ed25519VerifyingKey::from_bytes(&arr).map_err(|e| {
                     JwsVerifyError::MalformedJwk(format!("invalid Ed25519 public key: {e}"))
                 })?;
                 Ok(VerifyingKey::Ed25519(vk))
             }
             PublicKeyJWK::EC(k) if k.crv() == "P-256" => {
-                let vk = p256::ecdsa::VerifyingKey::try_from(k)
+                let vk = EcdsaVerifyingKey::try_from(k)
                     .map_err(|e| JwsVerifyError::MalformedJwk(e.to_string()))?;
                 Ok(VerifyingKey::EcdsaP256(vk))
             }
@@ -234,7 +237,7 @@ impl fmt::Display for CompactJwsError {
     }
 }
 
-impl std::error::Error for CompactJwsError {}
+impl Error for CompactJwsError {}
 
 /// A JWS in compact serialisation (`header.payload.signature`), split and
 /// decoded but not verified.
@@ -329,12 +332,12 @@ mod tests {
         EcdsaSigningKey::from_slice(&ECDSA_SCALAR).expect("constant scalar is valid")
     }
 
-    fn ed25519_jwk_value(pk: &ed25519_dalek::VerifyingKey) -> Value {
+    fn ed25519_jwk_value(pk: &Ed25519VerifyingKey) -> Value {
         let x_b64 = URL_SAFE_NO_PAD.encode(pk.to_bytes());
         json!({ "kty": "OKP", "crv": "Ed25519", "x": x_b64 })
     }
 
-    fn ecdsa_jwk_value(pk: &p256::ecdsa::VerifyingKey) -> Value {
+    fn ecdsa_jwk_value(pk: &EcdsaVerifyingKey) -> Value {
         let encoded = pk.to_encoded_point(false);
         let bytes = encoded.as_bytes();
         let x_b64 = URL_SAFE_NO_PAD.encode(&bytes[1..33]);
@@ -366,7 +369,7 @@ mod tests {
         assert_eq!(key.alg(), "ES256");
 
         let signing_input = b"hello.world";
-        let sig: p256::ecdsa::Signature = signer.sign(signing_input);
+        let sig: EcdsaSignature = signer.sign(signing_input);
         key.verify(signing_input, &sig.to_bytes()).unwrap();
     }
 
@@ -440,7 +443,7 @@ mod tests {
             "jwk": ecdsa_jwk_value(signer.verifying_key()),
         });
         let signing_input = b"a.b";
-        let sig: p256::ecdsa::Signature = signer.sign(signing_input);
+        let sig: EcdsaSignature = signer.sign(signing_input);
         verify_with_embedded_jwk(&header, signing_input, &sig.to_bytes()).unwrap();
     }
 

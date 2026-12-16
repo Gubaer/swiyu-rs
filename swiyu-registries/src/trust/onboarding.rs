@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use tracing::Instrument;
+use tracing::field;
 
 use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::trust::TrustRegistryClient;
@@ -62,10 +63,7 @@ impl TrustRegistryClient {
         &self,
         token: &AccessToken,
     ) -> Result<Vec<ProofOfPossessionChallenge>, RegistryError> {
-        let span = tracing::debug_span!(
-            "fetch_onboarding_challenges",
-            status = tracing::field::Empty
-        );
+        let span = tracing::debug_span!("fetch_onboarding_challenges", status = field::Empty);
         async move {
             let response = self
                 .http
@@ -107,7 +105,7 @@ impl TrustRegistryClient {
         let span = tracing::debug_span!(
             "submit_proofs_of_possession",
             count = proofs_of_possession.len(),
-            status = tracing::field::Empty,
+            status = field::Empty,
         );
         async move {
             let body = serde_json::json!({ "proofOfPossessions": proofs_of_possession });

@@ -3,6 +3,7 @@ pub use public_keys::{KeyUse, PublicKey, PublicKeyJWK, PublicKeyMultibase};
 
 use public_keys::{ECKey, P256PublicKey};
 use serde_json::{Map, Value, json};
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -31,7 +32,7 @@ impl fmt::Display for DIDDocError {
     }
 }
 
-impl std::error::Error for DIDDocError {}
+impl Error for DIDDocError {}
 
 /// A cryptographic key or other mechanism used to authenticate or prove control of a DID subject.
 #[derive(Debug, Clone, PartialEq)]

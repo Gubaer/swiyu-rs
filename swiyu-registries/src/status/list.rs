@@ -1,4 +1,5 @@
 use tracing::Instrument;
+use tracing::field;
 
 use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::status::StatusRegistryClient;
@@ -93,7 +94,7 @@ impl StatusRegistryClient {
             partner_id = partner_id,
             page = params.page,
             size = params.size,
-            status = tracing::field::Empty,
+            status = field::Empty,
         );
         async move {
             let endpoint = format!(

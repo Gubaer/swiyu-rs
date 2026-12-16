@@ -1,4 +1,5 @@
 use tracing::Instrument;
+use tracing::field;
 
 use crate::common::{AccessToken, RegistryError, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
@@ -39,7 +40,7 @@ impl IdentifierRegistryClient {
             "publish_log_entry",
             partner_id = partner_id,
             identifier = identifier,
-            status = tracing::field::Empty,
+            status = field::Empty,
         );
         async move {
             let endpoint = format!(

@@ -9,6 +9,7 @@ pub mod trust;
 use std::str::FromStr;
 
 use chrono::{DateTime, SecondsFormat};
+use tokio::runtime::Builder;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
@@ -22,8 +23,8 @@ use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError};
 /// Building a current-thread runtime only fails on OS resource exhaustion,
 /// which is an environment failure this command cannot act on; there is no
 /// useful recovery, so we treat it as unreachable.
-pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
-    tokio::runtime::Builder::new_current_thread()
+pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
+    Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("building a current-thread tokio runtime")

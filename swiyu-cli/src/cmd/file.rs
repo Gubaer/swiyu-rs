@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use swiyu_cli::atomic_file;
@@ -14,10 +14,10 @@ pub enum OutputError {
     WriteFile {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error("cannot write to stdout: {0}")]
-    WriteStdout(#[source] std::io::Error),
+    WriteStdout(#[source] io::Error),
 }
 
 /// Writes `content` to `out`, refusing to overwrite an existing file unless
@@ -39,7 +39,7 @@ pub(crate) fn write_output(
                 source,
             })
         }
-        None => std::io::stdout()
+        None => io::stdout()
             .lock()
             .write_all(content.as_bytes())
             .map_err(OutputError::WriteStdout),
@@ -54,7 +54,7 @@ pub enum WriteLogError {
     WriteOutput {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error(
         "could not allocate a fallback file: did-pending-1.jsonl through did-pending-{max}.jsonl all exist; remove old pending files and retry"

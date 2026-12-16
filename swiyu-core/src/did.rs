@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
@@ -48,7 +49,7 @@ impl fmt::Display for DIDError {
     }
 }
 
-impl std::error::Error for DIDError {}
+impl Error for DIDError {}
 
 pub type DIDResult<T> = Result<T, DIDError>;
 
