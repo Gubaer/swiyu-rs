@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use clap::ValueEnum;
 use tracing::debug;
 
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
@@ -12,11 +13,16 @@ use super::{LogUpdate, LogUpdateArgs, LogUpdateError, new_ecdsa_key, new_eddsa_k
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// The doc comments are the help texts of `did rotate --role`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum RotateRole {
+    /// EdDSA signing key for log-entry signatures.
     Authorized,
+    /// P-256 key for DID authentication.
     Authentication,
+    /// P-256 key for verifiable-credential signatures.
     Assertion,
+    /// Shortcut for all three roles.
     All,
 }
 

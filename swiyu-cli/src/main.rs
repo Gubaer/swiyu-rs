@@ -95,7 +95,7 @@ enum DidCommand {
         source: DidOrInputArgs,
         /// Generate fresh keys for the named role(s). Repeatable. Values: authorized, authentication, assertion, all.
         #[arg(long, value_enum)]
-        role: Vec<RotateRole>,
+        role: Vec<cmd::did::RotateRole>,
         /// Existing Ed25519 private key to install as the new authorized key (PEM).
         #[arg(long)]
         authorized_key: Option<PathBuf>,
@@ -205,29 +205,6 @@ struct DidOrInputArgs {
 }
 
 /// Role names for `swiyu-cli did rotate --role`.
-#[derive(Clone, ValueEnum)]
-enum RotateRole {
-    /// EdDSA signing key for log-entry signatures.
-    Authorized,
-    /// P-256 key for DID authentication.
-    Authentication,
-    /// P-256 key for verifiable-credential signatures.
-    Assertion,
-    /// Shortcut for all three roles.
-    All,
-}
-
-impl From<RotateRole> for cmd::did::RotateRole {
-    fn from(r: RotateRole) -> cmd::did::RotateRole {
-        match r {
-            RotateRole::Authorized => cmd::did::RotateRole::Authorized,
-            RotateRole::Authentication => cmd::did::RotateRole::Authentication,
-            RotateRole::Assertion => cmd::did::RotateRole::Assertion,
-            RotateRole::All => cmd::did::RotateRole::All,
-        }
-    }
-}
-
 #[derive(Subcommand)]
 enum DidlogCommand {
     /// List every entry in the DID log, one row per entry.
@@ -392,7 +369,10 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
-    let store = open_store(cli.keystore)?;
+    let store = match cli.keystore {
+        Some(path) => KeyStore::open_or_create(&path)?,
+        None => KeyStore::open_default()?,
+    };
     match cli.command {
         Command::Did { command } => match command {
             DidCommand::Create {
@@ -450,7 +430,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                         partner_id,
                         registry_url,
                     },
-                    rotate: role.into_iter().map(Into::into).collect(),
+                    rotate: role,
                     authorized_key,
                     authentication_key,
                     assertion_key,
@@ -636,14 +616,6 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             .map_err(|e| e.into()),
         },
     }
-}
-
-fn open_store(path: Option<PathBuf>) -> Result<KeyStore, Box<dyn Error>> {
-    let store = match path {
-        Some(p) => KeyStore::open_or_create(&p)?,
-        None => KeyStore::open_default()?,
-    };
-    Ok(store)
 }
 
 fn parse_partner_id(s: &str) -> Result<String, String> {

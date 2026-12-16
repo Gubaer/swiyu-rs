@@ -88,23 +88,6 @@ impl LogParameters {
         }
     }
 
-    /// Convenience constructor for the common genesis-entry shape: `method`,
-    /// `scid`, and `update_keys` are explicit; every other parameter is `None`.
-    pub fn new_minimal(method: String, scid: String, update_keys: Vec<String>) -> Self {
-        Self::new(
-            Some(method),
-            Some(scid),
-            Some(update_keys),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-
     /// Parameters with every field unset.
     fn empty() -> Self {
         Self::new(None, None, None, None, None, None, None, None, None, None)
@@ -202,11 +185,12 @@ impl DIDLogEntry {
         assertion: &P256PublicKey,
         now: &str,
     ) -> Self {
-        let parameters = LogParameters::new_minimal(
-            METHOD_VERSION.into(),
-            SCID_PLACEHOLDER.into(),
-            vec![authorized_multikey.into()],
-        );
+        let parameters = LogParameters {
+            method: Some(METHOD_VERSION.into()),
+            scid: Some(SCID_PLACEHOLDER.into()),
+            update_keys: Some(vec![authorized_multikey.into()]),
+            ..LogParameters::empty()
+        };
         let genesis_doc = DIDDoc::new_genesis(did_placeholder, authentication, assertion);
         Self::new(
             SCID_PLACEHOLDER.into(),
