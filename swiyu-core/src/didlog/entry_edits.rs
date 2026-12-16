@@ -139,7 +139,7 @@ mod tests {
     use super::*;
     use crate::did::DID;
     use crate::diddoc::public_keys::P256PublicKey;
-    use crate::didlog::eddsa_jcs_2022_hash;
+    use crate::proof::eddsa_jcs_2022_hash;
     use ed25519_dalek::Verifier;
     use std::str::FromStr;
 
