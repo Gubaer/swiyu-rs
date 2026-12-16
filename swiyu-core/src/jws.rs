@@ -36,10 +36,15 @@ use std::str::FromStr;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ed25519_dalek::Verifier as _;
-use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey as Ed25519VerifyingKey};
-use p256::ecdsa::{Signature as EcdsaSignature, VerifyingKey as EcdsaVerifyingKey};
-use serde_json::{Map, Value};
+use ed25519_dalek::{
+    Signature as Ed25519Signature, SigningKey as Ed25519SigningKey,
+    VerifyingKey as Ed25519VerifyingKey,
+};
+use ed25519_dalek::{Signer as _, Verifier as _};
+use p256::ecdsa::{
+    Signature as EcdsaSignature, SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey,
+};
+use serde_json::{Map, Value, json};
 
 use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256};
 use crate::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, PublicKeyMultibase, VerificationMethod};
@@ -348,11 +353,48 @@ fn decode_json_object(
     })
 }
 
+/// A private key that signs a JWS: Ed25519 (`EdDSA`) or P-256 (`ES256`).
+pub enum SigningKey {
+    Ed25519(Ed25519SigningKey),
+    EcdsaP256(EcdsaSigningKey),
+}
+
+impl SigningKey {
+    /// The JWS `alg` of signatures made with this key.
+    pub fn alg(&self) -> &'static str {
+        match self {
+            Self::Ed25519(_) => ALG_EDDSA,
+            Self::EcdsaP256(_) => ALG_ES256,
+        }
+    }
+
+    /// Signs `payload` as a compact JWS `<header>.<payload>.<signature>`
+    /// whose header is `{"alg": <alg>, "kid": <kid>}`.
+    pub fn sign_compact(&self, kid: &str, payload: &Value) -> String {
+        let header = json!({ "alg": self.alg(), "kid": kid });
+        // Serializing a serde_json::Value to bytes cannot fail.
+        let header_bytes = serde_json::to_vec(&header).expect("a JSON value serializes");
+        let payload_bytes = serde_json::to_vec(payload).expect("a JSON value serializes");
+        let signing_input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header_bytes),
+            URL_SAFE_NO_PAD.encode(payload_bytes)
+        );
+        let signature = match self {
+            Self::Ed25519(key) => key.sign(signing_input.as_bytes()).to_bytes().to_vec(),
+            Self::EcdsaP256(key) => {
+                let signature: EcdsaSignature = key.sign(signing_input.as_bytes());
+                signature.to_bytes().to_vec()
+            }
+        };
+        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use ed25519_dalek::Signer as _;
     use ed25519_dalek::SigningKey as Ed25519SigningKey;
     use p256::ecdsa::SigningKey as EcdsaSigningKey;
     use serde_json::json;
@@ -618,5 +660,27 @@ mod tests {
             VerifyingKey::try_from(&multibase),
             Err(JwsVerifyError::MalformedMultikey(_))
         ));
+    }
+
+    #[test]
+    fn sign_compact_produces_a_jws_the_key_verifies() {
+        let keys = [
+            SigningKey::Ed25519(Ed25519SigningKey::from_bytes(&[7; 32])),
+            SigningKey::EcdsaP256(EcdsaSigningKey::from_slice(&[7; 32]).unwrap()),
+        ];
+        for key in keys {
+            let jwt = key.sign_compact("did:example:issuer#key-1", &json!({ "nonce": "n" }));
+            let jws = CompactJws::from_str(&jwt).unwrap();
+            assert_eq!(jws.header["alg"], key.alg());
+            assert_eq!(jws.header["kid"], "did:example:issuer#key-1");
+            assert_eq!(jws.payload["nonce"], "n");
+            let verifying_key = match &key {
+                SigningKey::Ed25519(signing) => VerifyingKey::Ed25519(signing.verifying_key()),
+                SigningKey::EcdsaP256(signing) => VerifyingKey::EcdsaP256(*signing.verifying_key()),
+            };
+            verifying_key
+                .verify(jws.signing_input.as_bytes(), &jws.signature)
+                .unwrap();
+        }
     }
 }

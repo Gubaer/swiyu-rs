@@ -1,9 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use ed25519_dalek::Signer as _;
-use ed25519_dalek::SigningKey as Ed25519SigningKey;
-use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde_json::json;
@@ -12,7 +9,7 @@ use swiyu_core::key_id::KeyId;
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::jws::{ALG_EDDSA, ALG_ES256, VerifyingKey};
+use swiyu_core::jws::{SigningKey, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
@@ -111,47 +108,13 @@ pub(crate) fn create_pop_jwt(
     let (kid, signer) = resolve_role(entry, role, version, input)?;
 
     let now = unix_time::now();
-    let header = json!({ "alg": signer.alg(), "kid": kid });
     let payload = json!({
         "iss": entry.did().to_string(),
         "iat": now,
         "exp": now + ttl,
         "nonce": nonce,
     });
-
-    let header_bytes = serde_json::to_vec(&header).expect("header is serialisable");
-    let payload_bytes = serde_json::to_vec(&payload).expect("payload is serialisable");
-    let header_b64 = URL_SAFE_NO_PAD.encode(&header_bytes);
-    let payload_b64 = URL_SAFE_NO_PAD.encode(&payload_bytes);
-    let signing_input = format!("{header_b64}.{payload_b64}");
-
-    let signature = signer.sign(signing_input.as_bytes());
-    let signature_b64 = URL_SAFE_NO_PAD.encode(&signature);
-    Ok(format!("{signing_input}.{signature_b64}"))
-}
-
-enum Signer {
-    Eddsa(Ed25519SigningKey),
-    Ecdsa(EcdsaSigningKey),
-}
-
-impl Signer {
-    fn alg(&self) -> &'static str {
-        match self {
-            Self::Eddsa(_) => ALG_EDDSA,
-            Self::Ecdsa(_) => ALG_ES256,
-        }
-    }
-
-    fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        match self {
-            Self::Eddsa(k) => k.sign(msg).to_bytes().to_vec(),
-            Self::Ecdsa(k) => {
-                let sig: EcdsaSignature = k.sign(msg);
-                sig.to_bytes().to_vec()
-            }
-        }
-    }
+    Ok(signer.sign_compact(&kid, &payload))
 }
 
 /// The `kid` of the authorized key is its `did:key`. The P-256 keys are named
@@ -163,14 +126,14 @@ fn resolve_role(
     role: KeyRole,
     version: Option<u32>,
     input: Option<&Path>,
-) -> Result<(String, Signer), CreatePopError> {
+) -> Result<(String, SigningKey), CreatePopError> {
     let Some(relationship) = role.relationship() else {
         let signing_key = entry.load_eddsa(role, version)?;
         let pub_bytes = signing_key.verifying_key().to_bytes();
         let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
         return Ok((
             KeyId::DidKey(multikey).to_string(),
-            Signer::Eddsa(signing_key),
+            SigningKey::Ed25519(signing_key),
         ));
     };
     let signing_key = entry.load_ecdsa(role, version)?;
@@ -194,7 +157,7 @@ fn resolve_role(
         .into_iter()
         .find(|method| VerifyingKey::try_from(*method).is_ok_and(|method_key| method_key == key));
     match method {
-        Some(method) => Ok((method.id().to_string(), Signer::Ecdsa(signing_key))),
+        Some(method) => Ok((method.id().to_string(), SigningKey::EcdsaP256(signing_key))),
         None => Err(CreatePopError::KeyNotInDidDocument {
             role,
             relationship: relationship.name(),
@@ -218,6 +181,7 @@ mod tests {
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
     use ed25519_dalek::Signature as Ed25519Signature;
     use ed25519_dalek::Verifier as _;
+    use p256::ecdsa::Signature as EcdsaSignature;
     use std::fs;
 
     fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
