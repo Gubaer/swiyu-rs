@@ -229,6 +229,7 @@ fn generate_nonce() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::did::LogUpdateArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
     use ed25519_dalek::Signature as Ed25519Signature;
@@ -526,17 +527,19 @@ mod tests {
         cmd_rotate(
             store,
             RotateArgs {
-                did: None,
-                input: Some(log_path.to_path_buf()),
+                log: LogUpdateArgs {
+                    did: None,
+                    input: Some(log_path.to_path_buf()),
+                    out: None,
+                    force: false,
+                    no_publish: true,
+                    partner_id: None,
+                    registry_url: None,
+                },
                 rotate: vec![RotateRole::Assertion],
                 authorized_key: None,
                 authentication_key: None,
                 assertion_key: None,
-                out: None,
-                force: false,
-                no_publish: true,
-                partner_id: None,
-                registry_url: None,
             },
         )
         .unwrap();

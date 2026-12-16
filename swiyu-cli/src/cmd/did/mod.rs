@@ -3,12 +3,242 @@ pub mod deactivate;
 pub mod rotate;
 
 pub use create::{CreateArgs, cmd_create};
-pub use deactivate::{DeactivateArgs, cmd_deactivate};
+pub use deactivate::cmd_deactivate;
 pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use std::path::PathBuf;
 
-use crate::cmd::didlog::PersistedDIDLog;
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use ed25519_dalek::SigningKey as Ed25519SigningKey;
+use tracing::debug;
+
+use swiyu_core::did::{DID, DIDError};
+use swiyu_core::didlog::DIDLogEntry;
+use swiyu_core::didlog::entry_edits::finish_update_entry;
+
+use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::file::{self, WriteLogError};
+use crate::cmd::{RegistryArgsError, require_registry_credentials};
+use crate::keystore::{KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::swiyu::{self, SwiyuError};
+
+// Where `did rotate` and `did deactivate` read the DID log from, and where the
+// log with the new entry goes.
+pub struct LogUpdateArgs {
+    pub did: Option<String>,
+    pub input: Option<PathBuf>,
+    pub out: Option<PathBuf>,
+    pub force: bool,
+    pub no_publish: bool,
+    pub partner_id: Option<String>,
+    pub registry_url: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LogUpdateError {
+    #[error(
+        "--did used without --out and --no-publish set: the new log entry would have nowhere to go (use --out to save it locally, or drop --no-publish to publish to the registry)"
+    )]
+    NoTarget,
+    #[error(transparent)]
+    RegistryArgs(#[from] RegistryArgsError),
+    #[error(transparent)]
+    Load(#[from] LogError),
+    #[error("DID log is empty — nothing to update")]
+    EmptyLog,
+    #[error("could not extract a DID from the log (the latest DID document has no id)")]
+    DidNotInLog,
+    #[error("the DID log's DID is invalid: {0}")]
+    Did(#[from] DIDError),
+    #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
+    IdentifierExtraction(DID),
+    #[error("no key store entry for DID '{0}' — cannot sign the new log entry")]
+    KeyStoreMiss(DID),
+    #[error(transparent)]
+    KeyStore(#[from] KeyStoreError),
+    #[error(transparent)]
+    WriteLog(#[from] WriteLogError),
+    #[error(
+        "DID log saved locally, but registry upload failed: {source} — retry manually with the file at {}", path.display()
+    )]
+    PublishFailed {
+        #[source]
+        source: SwiyuError,
+        path: PathBuf,
+    },
+    #[error(
+        "registry upload of the new log entry failed: {source} — saved to fallback file {}; retry manually with this file", path.display()
+    )]
+    PublishFailedPending {
+        #[source]
+        source: SwiyuError,
+        path: PathBuf,
+    },
+}
+
+struct PublishTarget {
+    partner_id: String,
+    registry_url: String,
+    identifier: String,
+}
+
+// An existing DID log that `did rotate` or `did deactivate` appends one entry
+// to, with the key store entry that signs it and the registry it is published to.
+pub(super) struct LogUpdate {
+    loaded: PersistedDIDLog,
+    did: DID,
+    key_store_entry: KeyStoreEntry,
+    publish_target: Option<PublishTarget>,
+    out: Option<PathBuf>,
+    force: bool,
+}
+
+pub(super) struct AppendedEntry {
+    pub version_id: String,
+    pub written_to: Option<PathBuf>,
+    updated_log: String,
+}
+
+impl LogUpdate {
+    // Checks the arguments and registry settings before anything is signed or
+    // written, so a missing partner ID can't leave a local log the registry
+    // never saw.
+    pub(super) fn prepare(store: &KeyStore, args: LogUpdateArgs) -> Result<Self, LogUpdateError> {
+        // With --did, the log is fetched over HTTPS and there is no local file
+        // to append to. Combined with --no-publish and no --out, the new entry
+        // would be discarded.
+        if args.did.is_some() && args.out.is_none() && args.no_publish {
+            return Err(LogUpdateError::NoTarget);
+        }
+        let registry_credentials = if args.no_publish {
+            None
+        } else {
+            Some(require_registry_credentials(
+                args.partner_id,
+                args.registry_url,
+                " (or use --no-publish)",
+            )?)
+        };
+
+        let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
+        if loaded.log.entries().is_empty() {
+            return Err(LogUpdateError::EmptyLog);
+        }
+        let did = loaded.log.did()?.ok_or(LogUpdateError::DidNotInLog)?;
+        let publish_target = match registry_credentials {
+            Some((partner_id, registry_url)) => {
+                let identifier = did
+                    .registry_identifier()
+                    .ok_or_else(|| LogUpdateError::IdentifierExtraction(did.clone()))?
+                    .to_string();
+                Some(PublishTarget {
+                    partner_id,
+                    registry_url,
+                    identifier,
+                })
+            }
+            None => None,
+        };
+        let key_store_entry = store
+            .lookup(&did)?
+            .ok_or_else(|| LogUpdateError::KeyStoreMiss(did.clone()))?;
+        debug!("key store entry hash {}", key_store_entry.hash());
+
+        Ok(Self {
+            loaded,
+            did,
+            key_store_entry,
+            publish_target,
+            out: args.out,
+            force: args.force,
+        })
+    }
+
+    pub(super) fn did(&self) -> &DID {
+        &self.did
+    }
+
+    pub(super) fn key_store_entry(&self) -> &KeyStoreEntry {
+        &self.key_store_entry
+    }
+
+    pub(super) fn last_entry(&self) -> &DIDLogEntry {
+        // prepare() rejects an empty log, so there is a last entry.
+        self.loaded
+            .log
+            .entries()
+            .last()
+            .expect("the log is not empty")
+    }
+
+    // Signs `entry` as the next entry of the log and writes the extended log
+    // (back to the input file, to --out, or nowhere for --did without --out).
+    pub(super) fn append(
+        &self,
+        entry: DIDLogEntry,
+        signing_key: &Ed25519SigningKey,
+    ) -> Result<AppendedEntry, LogUpdateError> {
+        let sequence_number = self.loaded.log.entries().len() as u32 + 1;
+        let (entry_value, version_id) = finish_update_entry(entry, sequence_number, signing_key);
+        debug!("new versionId: {}", version_id);
+
+        let mut updated_log = String::new();
+        for line in &self.loaded.raw_lines {
+            updated_log.push_str(line);
+            updated_log.push('\n');
+        }
+        updated_log.push_str(&entry_value.to_string());
+        updated_log.push('\n');
+
+        let written_to = file::write_log(
+            &updated_log,
+            self.loaded.source_path.as_deref(),
+            self.out.as_deref(),
+            self.force,
+        )?;
+        match &written_to {
+            Some(path) => debug!("wrote updated DID log to {}", path.display()),
+            None => debug!("no local log file written; persistence relies on registry publish"),
+        }
+        Ok(AppendedEntry {
+            version_id,
+            written_to,
+            updated_log,
+        })
+    }
+
+    // Publishes the extended log unless --no-publish was given; returns the
+    // URL it is served at. If the upload fails and the log exists nowhere
+    // else, it is saved to a fallback file for a manual retry.
+    pub(super) fn publish(
+        &self,
+        appended: &AppendedEntry,
+    ) -> Result<Option<String>, LogUpdateError> {
+        let Some(target) = &self.publish_target else {
+            return Ok(None);
+        };
+        debug!("publishing updated DID log to registry");
+        let result = swiyu::publish_entry(
+            &target.registry_url,
+            &target.partner_id,
+            &target.identifier,
+            appended.updated_log.trim_end(),
+        );
+        if let Err(source) = result {
+            return Err(match &appended.written_to {
+                Some(path) => LogUpdateError::PublishFailed {
+                    source,
+                    path: path.clone(),
+                },
+                None => LogUpdateError::PublishFailedPending {
+                    source,
+                    path: file::write_pending_log(&appended.updated_log)?,
+                },
+            });
+        }
+        Ok(Some(self.did.log_url()))
+    }
+}
 
 // versionTime for a new log entry. Backdated by 5 s so a small client/server
 // clock skew doesn't push it past the registry's "now" (the SWIYU registry
@@ -27,19 +257,6 @@ fn version_time(previous: Option<&str>) -> String {
         None => now,
     };
     candidate.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-fn build_updated_log(loaded: &PersistedDIDLog, new_line: &str) -> String {
-    let mut updated = String::new();
-    for line in &loaded.raw_lines {
-        updated.push_str(line);
-        updated.push('\n');
-    }
-    updated.push_str(new_line);
-    if !new_line.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated
 }
 
 #[cfg(test)]

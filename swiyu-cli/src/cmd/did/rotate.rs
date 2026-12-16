@@ -3,22 +3,16 @@ use std::path::PathBuf;
 use serde_json::Value;
 use tracing::debug;
 
-use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
 use swiyu_core::didlog::DIDLogEntry;
-use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use super::{build_updated_log, version_time};
-use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
-use crate::cmd::file::{self, WriteLogError};
-use crate::cmd::{RegistryArgsError, require_registry_credentials};
+use super::{LogUpdate, LogUpdateArgs, LogUpdateError, version_time};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
 };
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
-use crate::swiyu::{self, SwiyuError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RotateRole {
@@ -29,17 +23,11 @@ pub enum RotateRole {
 }
 
 pub struct RotateArgs {
-    pub did: Option<String>,
-    pub input: Option<PathBuf>,
+    pub log: LogUpdateArgs,
     pub rotate: Vec<RotateRole>,
     pub authorized_key: Option<PathBuf>,
     pub authentication_key: Option<PathBuf>,
     pub assertion_key: Option<PathBuf>,
-    pub out: Option<PathBuf>,
-    pub force: bool,
-    pub no_publish: bool,
-    pub partner_id: Option<String>,
-    pub registry_url: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -48,18 +36,8 @@ pub enum RotateError {
     NoChange,
     #[error("--role {role} and --{role}-key are mutually exclusive")]
     ConflictingRotation { role: &'static str },
-    #[error(transparent)]
-    WriteLog(#[from] WriteLogError),
-    #[error("DID log is empty — nothing to update against")]
-    EmptyLog,
-    #[error("could not extract a DID from the log (the latest DID document has no id)")]
-    DidNotInLog,
     #[error("cannot determine the key ids of the previous DID document: {0}")]
     PreviousKeyIds(String),
-    #[error("the DID log's DID is invalid: {0}")]
-    Did(#[from] DIDError),
-    #[error("no key store entry for DID '{0}' — cannot sign update")]
-    KeyStoreMiss(DID),
     #[error("--{role}-key: {source}")]
     KeyImport {
         role: &'static str,
@@ -67,117 +45,36 @@ pub enum RotateError {
         source: CryptoError,
     },
     #[error(transparent)]
-    RegistryArgs(#[from] RegistryArgsError),
-    #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
-    IdentifierExtraction(DID),
-    #[error(
-        "DID log updated and saved locally, but registry upload failed: {source} — retry manually with the file at {}", path.display()
-    )]
-    PublishFailed {
-        #[source]
-        source: SwiyuError,
-        path: PathBuf,
-    },
-    #[error(
-        "registry upload of new DID log failed: {source} — new entry saved to fallback file {}; retry manually with this file", path.display()
-    )]
-    PublishFailedPending {
-        #[source]
-        source: SwiyuError,
-        path: PathBuf,
-    },
-    #[error(
-        "--did used without --out and --no-publish set: the new log entry would have nowhere to go (use --out to save it locally, or drop --no-publish to publish to the registry)"
-    )]
-    NoTarget,
+    Update(#[from] LogUpdateError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
-    #[error(transparent)]
-    Load(#[from] LogError),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
 }
 
 pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError> {
     let plan = plan_rotation(&args)?;
-
-    // With --did, the log is fetched over HTTPS and there is no local file to
-    // append to. Combined with --no-publish and no --out, the new entry would
-    // be discarded — reject early.
-    if args.did.is_some() && args.out.is_none() && args.no_publish {
-        return Err(RotateError::NoTarget);
-    }
-
-    // Check the registry settings before anything is signed or written, so a
-    // missing partner ID can't leave a local log the registry never saw.
-    let registry_credentials = if args.no_publish {
-        None
-    } else {
-        Some(require_registry_credentials(
-            args.partner_id,
-            args.registry_url,
-            " (or use --no-publish)",
-        )?)
-    };
-
-    // --- load existing log ---
-    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
-        store,
-        args.did.clone(),
-        args.input.clone(),
-    )?)?;
-    if loaded.log.entries().is_empty() {
-        return Err(RotateError::EmptyLog);
-    }
-    let last = loaded.log.entries().last().unwrap();
-    let prev_version_id = last.version_id().to_string();
-    let prev_version_time = last.version_time().to_string();
-
-    // --- resolve DID + previous key store entry ---
-    let did = loaded.log.did()?.ok_or(RotateError::DidNotInLog)?;
-    let publish_target = match registry_credentials {
-        Some((partner_id, registry_url)) => {
-            let identifier = did
-                .registry_identifier()
-                .ok_or_else(|| RotateError::IdentifierExtraction(did.clone()))?
-                .to_string();
-            Some((partner_id, registry_url, identifier))
-        }
-        None => None,
-    };
-    let entry = store
-        .lookup(&did)?
-        .ok_or_else(|| RotateError::KeyStoreMiss(did.clone()))?;
-    let prev_version = entry.latest_version()?;
-    debug!(
-        "key store entry hash {} at version {}",
-        entry.hash(),
-        prev_version
-    );
+    let update = LogUpdate::prepare(store, args.log)?;
+    let last = update.last_entry();
+    let key_store_entry = update.key_store_entry();
+    let prev_version = key_store_entry.latest_version()?;
+    debug!("key store version {}", prev_version);
 
     // --- previous authorized key (used to sign the new entry) ---
-    let prev_authorized = entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
+    let prev_authorized = key_store_entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
     let prev_authorized_multikey =
         ed25519_verifying_key_to_multikey(prev_authorized.verifying_key().as_bytes());
 
     // --- stage new key set ---
-    let staged = stage_keys(&entry, prev_version, &plan)?;
+    let staged = stage_keys(key_store_entry, prev_version, &plan)?;
     let new_authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
     let authorized_rotated = prev_authorized_multikey != new_authorized_multikey;
     debug!("authorized rotated: {}", authorized_rotated);
 
-    // --- versionTime: max(now − 5s, prev + 1s), ISO-8601 UTC ---
-    let new_version_time = version_time(Some(&prev_version_time));
-    debug!("new versionTime: {}", new_version_time);
-
     // --- new DID document, with the rotated roles' key ids counted up ---
-    let authentication = staged.authentication_key_coords();
-    let assertion = staged.assertion_key_coords();
     let key_ids = rotated_key_ids(last.did_doc(), &plan)?;
     let new_did_doc = DIDDoc::new_with_key_ids(
-        &did,
-        &authentication,
-        &assertion,
+        update.did(),
+        &staged.authentication_key_coords(),
+        &staged.assertion_key_coords(),
         &key_ids.authentication,
         &key_ids.assertion,
     );
@@ -185,66 +82,25 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     // --- entry: signed by the previous authorized key ---
     let new_update_key = authorized_rotated.then_some(new_authorized_multikey.as_str());
     let rotation_entry = DIDLogEntry::new_rotation(
-        &prev_version_id,
+        last.version_id(),
         new_did_doc,
         new_update_key,
-        &new_version_time,
+        &version_time(Some(last.version_time())),
     );
-    let next_seq = loaded.log.entries().len() as u32 + 1;
-    let (entry_value, new_version_id) =
-        finish_update_entry(rotation_entry, next_seq, &prev_authorized);
-    debug!("new versionId: {}", new_version_id);
+    let appended = update.append(rotation_entry, &prev_authorized)?;
 
-    // --- write log (atomic-rename, --out, or skip for --did without --out) ---
-    let new_line = serde_json::to_string(&entry_value)?;
-    let updated_log = build_updated_log(&loaded, &new_line);
-    let written_to = file::write_log(
-        &updated_log,
-        loaded.source_path.as_deref(),
-        args.out.as_deref(),
-        args.force,
-    )?;
-    if let Some(path) = &written_to {
-        debug!("wrote updated DID log to {}", path.display());
-    } else {
-        debug!("no local log file written; persistence relies on registry publish");
-    }
-
-    // --- commit new keys to key store ---
-    let new_version = entry.add_version(staged)?;
+    // The keys are committed after the log is written and before it is
+    // published, so a failed upload leaves log and key store in step.
+    let new_version = key_store_entry.add_version(staged)?;
     debug!("committed key store version {}", new_version);
+    let published_url = update.publish(&appended)?;
 
-    // --- publish to registry (unless --no-publish) ---
-    let mut published_url: Option<String> = None;
-    if let Some((partner_id, registry_url, identifier)) = &publish_target {
-        debug!("publishing updated DID log to registry");
-        if let Err(source) =
-            swiyu::publish_entry(registry_url, partner_id, identifier, updated_log.trim_end())
-        {
-            return Err(match &written_to {
-                Some(path) => RotateError::PublishFailed {
-                    source,
-                    path: path.clone(),
-                },
-                None => {
-                    let pending = file::write_pending_log(&updated_log)?;
-                    RotateError::PublishFailedPending {
-                        source,
-                        path: pending,
-                    }
-                }
-            });
-        }
-        published_url = Some(did.log_url());
-        debug!("published to {}", published_url.as_deref().unwrap_or(""));
-    }
-
-    println!("Updated DID: {did}");
-    println!("New versionId: {new_version_id}");
-    if let Some(path) = &written_to {
+    println!("Updated DID: {}", update.did());
+    println!("New versionId: {}", appended.version_id);
+    if let Some(path) = &appended.written_to {
         println!("Saved DID log: {}", path.display());
     }
-    println!("Keystore hash: {}", entry.hash());
+    println!("Keystore hash: {}", key_store_entry.hash());
     println!("Keystore version: {new_version}");
     if let Some(url) = published_url {
         println!("Published to registry: {url}");
@@ -437,25 +293,29 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::RegistryArgsError;
     use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
     use std::str::FromStr;
+    use swiyu_core::did::DID;
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
         RotateArgs {
-            did: None,
-            input: None,
+            log: LogUpdateArgs {
+                did: None,
+                input: None,
+                out: None,
+                force: false,
+                no_publish: true,
+                partner_id: None,
+                registry_url: None,
+            },
             rotate: roles,
             authorized_key: None,
             authentication_key: None,
             assertion_key: None,
-            out: None,
-            force: false,
-            no_publish: true,
-            partner_id: None,
-            registry_url: None,
         }
     }
 
@@ -544,7 +404,7 @@ mod tests {
 
     fn rotate_local(store: &KeyStore, log_path: &Path, roles: Vec<RotateRole>) {
         let mut args = args_with_rotate(roles);
-        args.input = Some(log_path.to_path_buf());
+        args.log.input = Some(log_path.to_path_buf());
         cmd_rotate(store, args).unwrap();
     }
 
@@ -621,15 +481,15 @@ mod tests {
         let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
 
         let mut args = args_with_rotate(vec![RotateRole::All]);
-        args.input = Some(log_path.to_path_buf());
-        args.no_publish = false;
-        args.registry_url = Some("https://identifier-reg.example".into());
+        args.log.input = Some(log_path.to_path_buf());
+        args.log.no_publish = false;
+        args.log.registry_url = Some("https://identifier-reg.example".into());
 
         assert!(matches!(
             cmd_rotate(&store, args),
-            Err(RotateError::RegistryArgs(
+            Err(RotateError::Update(LogUpdateError::RegistryArgs(
                 RegistryArgsError::PartnerIdMissing(_)
-            ))
+            )))
         ));
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
         let entry = store.lookup(&did).unwrap().unwrap();

@@ -1,184 +1,41 @@
-use std::path::PathBuf;
-
-use tracing::debug;
-
-use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::DIDLogEntry;
-use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use super::{build_updated_log, version_time};
-use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
-use crate::cmd::file::{self, WriteLogError};
-use crate::cmd::{RegistryArgsError, require_registry_credentials};
+use super::{LogUpdate, LogUpdateArgs, LogUpdateError, version_time};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
-use crate::swiyu::{self, SwiyuError};
-
-pub struct DeactivateArgs {
-    pub did: Option<String>,
-    pub input: Option<PathBuf>,
-    pub out: Option<PathBuf>,
-    pub force: bool,
-    pub no_publish: bool,
-    pub partner_id: Option<String>,
-    pub registry_url: Option<String>,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeactivateError {
     #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
     AlreadyDeactivated,
-    #[error("DID log is empty — nothing to deactivate")]
-    EmptyLog,
-    #[error("could not extract a DID from the log (the latest DID document has no id)")]
-    DidNotInLog,
-    #[error("the DID log's DID is invalid: {0}")]
-    Did(#[from] DIDError),
-    #[error("no key store entry for DID '{0}' — cannot sign deactivate entry")]
-    KeyStoreMiss(DID),
     #[error(transparent)]
-    WriteLog(#[from] WriteLogError),
-    #[error(transparent)]
-    RegistryArgs(#[from] RegistryArgsError),
-    #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
-    IdentifierExtraction(DID),
-    #[error(
-        "DID log deactivated and saved locally, but registry upload failed: {source} — retry manually with the file at {}", path.display()
-    )]
-    PublishFailed {
-        #[source]
-        source: SwiyuError,
-        path: PathBuf,
-    },
-    #[error(
-        "registry upload of deactivation entry failed: {source} — entry saved to fallback file {}; retry manually with this file", path.display()
-    )]
-    PublishFailedPending {
-        #[source]
-        source: SwiyuError,
-        path: PathBuf,
-    },
-    #[error(
-        "--did used without --out and --no-publish set: the deactivation entry would have nowhere to go (use --out to save it locally, or drop --no-publish to publish to the registry)"
-    )]
-    NoTarget,
+    Update(#[from] LogUpdateError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
-    #[error(transparent)]
-    Load(#[from] LogError),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
 }
 
-pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), DeactivateError> {
-    // With --did, the log is fetched over HTTPS and there is no local file to
-    // append to. Combined with --no-publish and no --out, the deactivation
-    // entry would be discarded — reject early.
-    if args.did.is_some() && args.out.is_none() && args.no_publish {
-        return Err(DeactivateError::NoTarget);
-    }
-
-    // Check the registry settings before anything is signed or written, so a
-    // missing partner ID can't leave a local log the registry never saw.
-    let registry_credentials = if args.no_publish {
-        None
-    } else {
-        Some(require_registry_credentials(
-            args.partner_id,
-            args.registry_url,
-            " (or use --no-publish)",
-        )?)
-    };
-
-    // --- load existing log ---
-    let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
-        store,
-        args.did.clone(),
-        args.input.clone(),
-    )?)?;
-    if loaded.log.entries().is_empty() {
-        return Err(DeactivateError::EmptyLog);
-    }
-    let last = loaded.log.entries().last().unwrap();
+pub fn cmd_deactivate(store: &KeyStore, args: LogUpdateArgs) -> Result<(), DeactivateError> {
+    let update = LogUpdate::prepare(store, args)?;
+    let last = update.last_entry();
     if last.parameters().deactivated() == Some(true) {
         return Err(DeactivateError::AlreadyDeactivated);
     }
-    let prev_version_id = last.version_id().to_string();
-    let prev_version_time = last.version_time().to_string();
 
-    // --- previous DID document (used unchanged in the deactivation entry) ---
-    let prev_doc = last.did_doc().clone();
+    // The deactivation entry keeps the previous DID document and is signed by
+    // the current authorized key.
+    let key_store_entry = update.key_store_entry();
+    let authorized =
+        key_store_entry.load_eddsa(KeyRole::Authorized, Some(key_store_entry.latest_version()?))?;
+    let deactivation_entry = DIDLogEntry::new_deactivation(
+        last.version_id(),
+        last.did_doc().clone(),
+        &version_time(Some(last.version_time())),
+    );
+    let appended = update.append(deactivation_entry, &authorized)?;
+    let published_url = update.publish(&appended)?;
 
-    // --- resolve DID + previous key store entry ---
-    let did = loaded.log.did()?.ok_or(DeactivateError::DidNotInLog)?;
-    let publish_target = match registry_credentials {
-        Some((partner_id, registry_url)) => {
-            let identifier = did
-                .registry_identifier()
-                .ok_or_else(|| DeactivateError::IdentifierExtraction(did.clone()))?
-                .to_string();
-            Some((partner_id, registry_url, identifier))
-        }
-        None => None,
-    };
-    let entry = store
-        .lookup(&did)?
-        .ok_or_else(|| DeactivateError::KeyStoreMiss(did.clone()))?;
-    let prev_version = entry.latest_version()?;
-    let prev_authorized = entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
-
-    // --- new versionTime ---
-    let new_version_time = version_time(Some(&prev_version_time));
-
-    // --- entry: signed by the current authorized key ---
-    let deactivation_entry =
-        DIDLogEntry::new_deactivation(&prev_version_id, prev_doc, &new_version_time);
-    let next_seq = loaded.log.entries().len() as u32 + 1;
-    let (entry_value, new_version_id) =
-        finish_update_entry(deactivation_entry, next_seq, &prev_authorized);
-    debug!("new versionId: {}", new_version_id);
-
-    // --- write log (atomic-rename, --out, or skip for --did without --out) ---
-    let new_line = serde_json::to_string(&entry_value)?;
-    let updated_log = build_updated_log(&loaded, &new_line);
-    let written_to = file::write_log(
-        &updated_log,
-        loaded.source_path.as_deref(),
-        args.out.as_deref(),
-        args.force,
-    )?;
-    if let Some(path) = &written_to {
-        debug!("wrote deactivation log to {}", path.display());
-    } else {
-        debug!("no local log file written; persistence relies on registry publish");
-    }
-
-    // --- publish (unless --no-publish) ---
-    let mut published_url: Option<String> = None;
-    if let Some((partner_id, registry_url, identifier)) = &publish_target {
-        debug!("publishing deactivation to registry");
-        if let Err(source) =
-            swiyu::publish_entry(registry_url, partner_id, identifier, updated_log.trim_end())
-        {
-            return Err(match &written_to {
-                Some(path) => DeactivateError::PublishFailed {
-                    source,
-                    path: path.clone(),
-                },
-                None => {
-                    let pending = file::write_pending_log(&updated_log)?;
-                    DeactivateError::PublishFailedPending {
-                        source,
-                        path: pending,
-                    }
-                }
-            });
-        }
-        published_url = Some(did.log_url());
-    }
-
-    println!("Deactivated DID: {did}");
-    println!("New versionId: {new_version_id}");
-    if let Some(path) = &written_to {
+    println!("Deactivated DID: {}", update.did());
+    println!("New versionId: {}", appended.version_id);
+    if let Some(path) = &appended.written_to {
         println!("Saved DID log: {}", path.display());
     }
     if let Some(url) = published_url {
@@ -191,11 +48,13 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::RegistryArgsError;
     use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
     use std::str::FromStr;
+    use swiyu_core::did::DID;
     use swiyu_core::didlog::DIDLog;
 
     fn create_did(store: &KeyStore, log_path: &Path) {
@@ -221,8 +80,8 @@ mod tests {
         .unwrap();
     }
 
-    fn deactivate_args(log_path: &Path) -> DeactivateArgs {
-        DeactivateArgs {
+    fn deactivate_args(log_path: &Path) -> LogUpdateArgs {
+        LogUpdateArgs {
             did: None,
             input: Some(log_path.to_path_buf()),
             out: None,
@@ -285,9 +144,9 @@ mod tests {
 
         assert!(matches!(
             cmd_deactivate(&store, args),
-            Err(DeactivateError::RegistryArgs(
+            Err(DeactivateError::Update(LogUpdateError::RegistryArgs(
                 RegistryArgsError::PartnerIdMissing(_)
-            ))
+            )))
         ));
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
     }

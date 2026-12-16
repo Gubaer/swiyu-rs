@@ -439,17 +439,19 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             } => cmd::did::cmd_rotate(
                 &store,
                 cmd::did::RotateArgs {
-                    did,
-                    input,
+                    log: cmd::did::LogUpdateArgs {
+                        did,
+                        input,
+                        out,
+                        force,
+                        no_publish,
+                        partner_id,
+                        registry_url,
+                    },
                     rotate: role.into_iter().map(Into::into).collect(),
                     authorized_key,
                     authentication_key,
                     assertion_key,
-                    out,
-                    force,
-                    no_publish,
-                    partner_id,
-                    registry_url,
                 },
             )
             .map_err(|e| e.into()),
@@ -465,7 +467,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     },
             } => cmd::did::cmd_deactivate(
                 &store,
-                cmd::did::DeactivateArgs {
+                cmd::did::LogUpdateArgs {
                     did,
                     input,
                     out,
