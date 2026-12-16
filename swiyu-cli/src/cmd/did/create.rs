@@ -36,8 +36,6 @@ pub struct CreateArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
-    #[error("{0}")]
-    Url(String),
     #[error("--authorized-key: {0}")]
     AuthorizedKey(CryptoError),
     #[error("--authentication-key: {0}")]
@@ -127,16 +125,13 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
         (Some(u), false) => (u.clone(), None),
     };
 
-    let (domain, path) = url_to_did_components(&url)?;
-    debug!("parsed URL: domain='{}', path={:?}", domain, path);
-
     // --- assemble key pairs ---
     let staged = prepare_keys(&args)?;
     let authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
     debug!("authorized multikey: {}", authorized_multikey);
 
     // --- placeholder DID (scid = None → displays as {SCID}) ---
-    let did_placeholder = DID::try_new(None, domain.clone(), path.clone())?;
+    let did_placeholder = DID::from_log_url(&url)?;
     debug!("DID placeholder: {did_placeholder}");
 
     // --- genesis log entry (with {SCID} placeholders, no proof slot yet) ---
@@ -153,7 +148,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     let (entry_value, scid) = finish_genesis_entry(entry_template, staged.authorized_signing());
     debug!("derived SCID: {}", scid);
 
-    let real_did = DID::try_new(Some(scid), domain, path)?;
+    let real_did = did_placeholder.clone().with_scid(scid);
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 
@@ -264,43 +259,6 @@ fn choose_identifier_entry(
         }
     };
     Ok(Allocation::from(chosen))
-}
-
-fn url_to_did_components(url: &str) -> Result<(String, Option<String>), CreateError> {
-    let rest = url
-        .strip_prefix("https://")
-        .ok_or_else(|| CreateError::Url(format!("URL must use https:// scheme: {url}")))?;
-
-    let (host, path_str) = match rest.find('/') {
-        Some(pos) => (&rest[..pos], &rest[pos + 1..]),
-        None => (rest, ""),
-    };
-
-    if host.is_empty() {
-        return Err(CreateError::Url("URL is missing a host".into()));
-    }
-
-    // Percent-encode port separator so it survives the DID colon-separator syntax.
-    let did_host = match host.find(':') {
-        Some(pos) => format!("{}%3A{}", &host[..pos], &host[pos + 1..]),
-        None => host.to_string(),
-    };
-
-    let mut segments: Vec<&str> = path_str.split('/').filter(|s| !s.is_empty()).collect();
-
-    // did.jsonl is the filename, not a path segment in the DID.
-    if segments.last() == Some(&"did.jsonl") {
-        segments.pop();
-    }
-
-    // /.well-known/ is the implicit root path — no path component in the DID.
-    let did_path = if segments.is_empty() || segments == [".well-known"] {
-        None
-    } else {
-        Some(segments.join(":"))
-    };
-
-    Ok((did_host, did_path))
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {

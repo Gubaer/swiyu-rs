@@ -35,6 +35,8 @@ pub enum DIDError {
     MissingDomain,
     InvalidDomain,
     InvalidPath,
+    LogUrlNotHttps(String),
+    LogUrlWithoutHost(String),
 }
 
 impl fmt::Display for DIDError {
@@ -54,6 +56,8 @@ impl fmt::Display for DIDError {
             DIDError::InvalidPath => {
                 write!(f, "path must be a ':'-separated list of non-empty segments")
             }
+            DIDError::LogUrlNotHttps(url) => write!(f, "DID log URL must use https://: {url}"),
+            DIDError::LogUrlWithoutHost(url) => write!(f, "DID log URL is missing a host: {url}"),
         }
     }
 }
@@ -103,6 +107,46 @@ impl DID {
         match path.rsplit_once(':') {
             Some((_, last)) => Some(last),
             None => Some(path),
+        }
+    }
+
+    /// The DID, still without SCID, whose log is served at `url`: the inverse
+    /// of [`DID::log_url`]. A trailing `did.jsonl` and the `/.well-known`
+    /// root are not part of the DID; a port is percent-encoded.
+    pub fn from_log_url(url: &str) -> DIDResult<Self> {
+        let rest = url
+            .strip_prefix("https://")
+            .ok_or_else(|| DIDError::LogUrlNotHttps(url.to_string()))?;
+        let (host, path) = match rest.split_once('/') {
+            Some((host, path)) => (host, path),
+            None => (rest, ""),
+        };
+        if host.is_empty() {
+            return Err(DIDError::LogUrlWithoutHost(url.to_string()));
+        }
+        // The port separator must not be read as the DID's `:` separator.
+        let domain = host.replacen(':', "%3A", 1);
+
+        let mut segments: Vec<&str> = path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        if segments.last() == Some(&"did.jsonl") {
+            segments.pop();
+        }
+        let path = if segments.is_empty() || segments == [".well-known"] {
+            None
+        } else {
+            Some(segments.join(":"))
+        };
+        DID::try_new(None, domain, path)
+    }
+
+    /// This DID with `scid` as its SCID.
+    pub fn with_scid(self, scid: String) -> Self {
+        DID {
+            scid: Some(scid),
+            ..self
         }
     }
 
@@ -347,5 +391,37 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(did.log_url(), "https://example.com:8443/api/v1/did.jsonl");
+    }
+
+    #[test]
+    fn from_log_url_inverts_log_url() {
+        for text in [
+            "did:webvh:QmScid:example.com:dids",
+            "did:webvh:QmScid:example.com",
+            "did:webvh:QmScid:example.com%3A8443:api:v1:did:67851597",
+        ] {
+            let did = DID::from_str(text).unwrap();
+            let from_url = DID::from_log_url(&did.log_url()).unwrap();
+            assert_eq!(from_url.with_scid("QmScid".into()), did);
+        }
+    }
+
+    #[test]
+    fn from_log_url_accepts_a_url_without_did_jsonl() {
+        let did = DID::from_log_url("https://example.com/api/v1/did/abc/").unwrap();
+        assert_eq!(did.path(), Some("api:v1:did:abc"));
+        assert_eq!(did.scid(), None);
+    }
+
+    #[test]
+    fn from_log_url_rejects_other_schemes_and_missing_hosts() {
+        assert!(matches!(
+            DID::from_log_url("http://example.com/did.jsonl"),
+            Err(DIDError::LogUrlNotHttps(_))
+        ));
+        assert!(matches!(
+            DID::from_log_url("https:///did.jsonl"),
+            Err(DIDError::LogUrlWithoutHost(_))
+        ));
     }
 }
