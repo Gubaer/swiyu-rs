@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use swiyu_core::did::DID;
 use tracing::Instrument;
 use tracing::field;
 
@@ -9,6 +10,7 @@ const PROOF_OF_POSSESSIONS_PATH: &str =
     "/api/v1/trust/trust-onboarding-submission/proof-of-possessions";
 
 const STATUS_VALID: &str = "VALID";
+const STATUS_UNSUBMITTED: &str = "UNSUBMITTED";
 
 /// One DID of an open trust onboarding submission, with the nonce its proof
 /// of possession must carry. The DIDs are the ones selected in the SWIYU
@@ -16,7 +18,7 @@ const STATUS_VALID: &str = "VALID";
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProofOfPossessionChallenge {
-    pub did: String,
+    pub did: DID,
     pub nonce: String,
     /// `NOT_SUPPLIED` until a proof is accepted, then `VALID`. Kept as a
     /// string so an unknown status does not break the call.
@@ -44,6 +46,21 @@ pub struct TrustOnboardingSubmission {
     pub status: String,
     pub submitted_at: Option<String>,
     pub proof_of_possessions: Vec<ProofOfPossessionChallenge>,
+}
+
+impl TrustOnboardingSubmission {
+    /// Whether the application still waits to be submitted in the Service
+    /// Portal.
+    pub fn is_unsubmitted(&self) -> bool {
+        self.status == STATUS_UNSUBMITTED
+    }
+
+    /// Whether the registry accepted a proof of possession for `did`.
+    pub fn accepted_proof_for(&self, did: &DID) -> bool {
+        self.proof_of_possessions
+            .iter()
+            .any(|result| result.did == *did && result.is_valid())
+    }
 }
 
 impl TrustRegistryClient {
@@ -248,5 +265,49 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, RegistryError::Json { .. }));
+    }
+
+    fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
+        ProofOfPossessionChallenge {
+            did: did.parse().unwrap(),
+            nonce: "nonce".into(),
+            status: status.into(),
+            verified_at: None,
+        }
+    }
+
+    #[test]
+    fn only_a_valid_result_accepts_the_proof() {
+        let submission = TrustOnboardingSubmission {
+            id: "submission".into(),
+            status: "UNSUBMITTED".into(),
+            submitted_at: None,
+            proof_of_possessions: vec![
+                challenge("did:webvh:Qm1:example.com", "VALID"),
+                challenge("did:webvh:Qm2:example.com", "NOT_SUPPLIED"),
+            ],
+        };
+        assert!(submission.is_unsubmitted());
+        assert!(submission.accepted_proof_for(&"did:webvh:Qm1:example.com".parse().unwrap()));
+        assert!(!submission.accepted_proof_for(&"did:webvh:Qm2:example.com".parse().unwrap()));
+        assert!(!submission.accepted_proof_for(&"did:webvh:Qm3:example.com".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_challenge_with_an_invalid_did_is_a_json_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PROOF_OF_POSSESSIONS_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                { "did": "not-a-did", "nonce": "n", "status": "NOT_SUPPLIED" }
+            ])))
+            .mount(&server)
+            .await;
+
+        let error = client(&server)
+            .fetch_onboarding_challenges(&token())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, RegistryError::Json { .. }), "{error:?}");
     }
 }

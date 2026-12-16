@@ -1,13 +1,9 @@
-use std::str::FromStr;
-
-use swiyu_core::did::{DID, DIDError};
+use swiyu_core::did::DID;
 use swiyu_registries::trust::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
 
 use crate::cmd::pop::create::{CreatePopError, create_pop_jwt};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
-
-const STATUS_UNSUBMITTED: &str = "UNSUBMITTED";
 
 pub struct OnboardArgs {
     pub trust_registry_api_url: Option<String>,
@@ -29,15 +25,9 @@ pub enum OnboardError {
         "no key store entry for {0}; the proofs of possession must be submitted together, so none were sent"
     )]
     KeysMissing(String),
-    #[error("invalid DID '{did}' in the onboarding challenges: {source}")]
-    Did {
-        did: String,
-        #[source]
-        source: DIDError,
-    },
     #[error("cannot create the proof of possession for {did}: {source}")]
     Pop {
-        did: String,
+        did: Box<DID>,
         #[source]
         source: Box<CreatePopError>,
     },
@@ -86,7 +76,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
             args.ttl,
         )
         .map_err(|source| OnboardError::Pop {
-            did: challenge.did.clone(),
+            did: Box::new(challenge.did.clone()),
             source: Box::new(source),
         })?;
         proofs_of_possession.push(jwt);
@@ -108,11 +98,12 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
     print_challenges(&submission.proof_of_possessions);
     print_submission_status(&submission);
 
-    let submitted: Vec<&str> = pending
-        .iter()
-        .map(|(challenge, _)| challenge.did.as_str())
-        .collect();
-    let rejected = rejected_dids(&submission, &submitted);
+    let mut rejected = Vec::new();
+    for (challenge, _) in &pending {
+        if !submission.accepted_proof_for(&challenge.did) {
+            rejected.push(challenge.did.to_string());
+        }
+    }
     if rejected.is_empty() {
         Ok(())
     } else {
@@ -133,33 +124,15 @@ fn pending_with_keys<'a>(
         if challenge.is_valid() {
             continue;
         }
-        let did = DID::from_str(&challenge.did).map_err(|source| OnboardError::Did {
-            did: challenge.did.clone(),
-            source,
-        })?;
-        match store.lookup(&did)? {
+        match store.lookup(&challenge.did)? {
             Some(entry) => pending.push((challenge, entry)),
-            None => missing.push(challenge.did.clone()),
+            None => missing.push(challenge.did.to_string()),
         }
     }
     if !missing.is_empty() {
         return Err(OnboardError::KeysMissing(missing.join(", ")));
     }
     Ok(pending)
-}
-
-fn rejected_dids(submission: &TrustOnboardingSubmission, submitted: &[&str]) -> Vec<String> {
-    let mut rejected = Vec::new();
-    for did in submitted {
-        let accepted = submission
-            .proof_of_possessions
-            .iter()
-            .any(|result| result.did == *did && result.is_valid());
-        if !accepted {
-            rejected.push(did.to_string());
-        }
-    }
-    rejected
 }
 
 fn print_challenges(challenges: &[ProofOfPossessionChallenge]) {
@@ -176,7 +149,7 @@ fn print_challenges(challenges: &[ProofOfPossessionChallenge]) {
 
 fn print_submission_status(submission: &TrustOnboardingSubmission) {
     println!("Submission {}: {}", submission.id, submission.status);
-    if submission.status == STATUS_UNSUBMITTED {
+    if submission.is_unsubmitted() {
         println!(
             "Next step: submit the application in the SWIYU Service Portal. Accepting the \
              proofs of possession does not submit it."
@@ -186,11 +159,13 @@ fn print_submission_status(submission: &TrustOnboardingSubmission) {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
 
     fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
         ProofOfPossessionChallenge {
-            did: did.to_string(),
+            did: DID::from_str(did).unwrap(),
             nonce: format!("nonce-for-{did}"),
             status: status.to_string(),
             verified_at: None,
@@ -219,7 +194,7 @@ mod tests {
         ];
         let pending = pending_with_keys(&store, &challenges).unwrap();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].0.did, KNOWN);
+        assert_eq!(pending[0].0.did.to_string(), KNOWN);
         assert_eq!(pending[0].1.did().to_string(), KNOWN);
     }
 
@@ -234,20 +209,5 @@ mod tests {
             Err(OnboardError::KeysMissing(missing)) => assert_eq!(missing, UNKNOWN),
             _ => panic!("expected KeysMissing"),
         }
-    }
-
-    #[test]
-    fn a_did_without_a_valid_result_counts_as_rejected() {
-        let submission = TrustOnboardingSubmission {
-            id: "submission".into(),
-            status: "UNSUBMITTED".into(),
-            submitted_at: None,
-            proof_of_possessions: vec![
-                challenge(KNOWN, "VALID"),
-                challenge(UNKNOWN, "NOT_SUPPLIED"),
-            ],
-        };
-        assert!(rejected_dids(&submission, &[KNOWN]).is_empty());
-        assert_eq!(rejected_dids(&submission, &[KNOWN, UNKNOWN]), [UNKNOWN]);
     }
 }

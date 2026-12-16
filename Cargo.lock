@@ -2135,6 +2135,7 @@ dependencies = [
  "multihash",
  "multihash-codetable",
  "p256",
+ "serde",
  "serde_jcs",
  "serde_json",
  "sha2 0.10.9",

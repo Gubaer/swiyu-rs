@@ -3,7 +3,7 @@ use tracing::Instrument;
 use tracing::field;
 
 use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
-use crate::identifier::IdentifierRegistryClient;
+use crate::identifier::{IdentifierEntry, IdentifierRegistryClient};
 
 /// Result of a successful identifier-entry allocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,16 @@ pub struct Allocation {
     /// The UUID extracted from `url`, used as the path segment for
     /// subsequent `publish_log_entry` and `fetch_log` calls.
     pub identifier: String,
+}
+
+// An entry the registry created earlier is used like a freshly allocated one.
+impl From<IdentifierEntry> for Allocation {
+    fn from(entry: IdentifierEntry) -> Self {
+        Allocation {
+            url: entry.identifier_registry_url,
+            identifier: entry.id,
+        }
+    }
 }
 
 #[derive(Deserialize)]

@@ -2,6 +2,8 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Deserializer, de};
+
 const PREFIX: &str = "did:webvh:";
 
 /// The `method` parameter of a did:webvh 1.0 DID log.
@@ -165,6 +167,14 @@ impl FromStr for DID {
             domain: domain_str.to_string(),
             path,
         })
+    }
+}
+
+// A DID in JSON is its string form.
+impl<'de> Deserialize<'de> for DID {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        DID::from_str(&text).map_err(de::Error::custom)
     }
 }
 

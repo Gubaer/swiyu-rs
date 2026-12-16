@@ -266,10 +266,7 @@ fn choose_identifier_entry(
             }
         }
     };
-    Ok(Allocation {
-        url: chosen.identifier_registry_url,
-        identifier: chosen.id,
-    })
+    Ok(Allocation::from(chosen))
 }
 
 fn url_to_did_components(url: &str) -> Result<(String, Option<String>), CreateError> {
