@@ -3,7 +3,6 @@ use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use chrono::Utc;
 use serde_json::Value;
 use swiyu_core::key_id::{KeyId, KeyIdError, VerificationMethodId};
 use tracing::debug;
@@ -13,8 +12,8 @@ use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
 use swiyu_core::jws::{CompactJws, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
-use crate::cmd::iso8601;
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
+use crate::unix_time;
 
 const IAT_SKEW_SECS: u64 = 60;
 
@@ -187,7 +186,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         .get("exp")
         .and_then(Value::as_u64)
         .ok_or_else(|| VerifyPopError::JwtMalformed("missing or non-numeric 'exp'".into()))?;
-    let now = current_unix_seconds();
+    let now = unix_time::now();
 
     if iat > now + IAT_SKEW_SECS {
         return Err(VerifyPopError::NotYetIssued {
@@ -198,7 +197,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
     let expired = now >= exp;
     if expired && !args.allow_expired {
         return Err(VerifyPopError::Expired {
-            exp_iso: iso8601(exp),
+            exp_iso: unix_time::iso8601(exp),
             delta: human_duration(now - exp),
         });
     }
@@ -340,10 +339,6 @@ fn resolve_via_keystore(
 /// Without a DID document the role is taken from the key id, as swiyu-cli and
 /// the DID Toolbox name them: `auth-key-NN` / `assert-key-NN`. The latest key
 /// store version is used, so a PoP signed with a rotated-out key fails.
-fn current_unix_seconds() -> u64 {
-    Utc::now().timestamp().max(0) as u64
-}
-
 fn human_duration(secs: u64) -> String {
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
@@ -365,8 +360,8 @@ fn print_summary(s: &Summary<'_>) {
         writeln!(out, "  alg:              {}", s.alg)?;
         writeln!(out, "  kid:              {}", s.kid)?;
         writeln!(out, "  iss (issuer):     {}", s.iss)?;
-        writeln!(out, "  iat (issued at):  {}", iso8601(s.iat))?;
-        let exp_iso = iso8601(s.exp);
+        writeln!(out, "  iat (issued at):  {}", unix_time::iso8601(s.iat))?;
+        let exp_iso = unix_time::iso8601(s.exp);
         if s.expired {
             writeln!(
                 out,
@@ -524,7 +519,7 @@ mod tests {
         let pub_bytes = signing_key.verifying_key().to_bytes();
         let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
         let kid = KeyId::DidKey(multikey).to_string();
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let payload = json!({
             "iss": "did:webvh:QmOther:example.com",   // not the log's DID
             "iat": now,
@@ -561,7 +556,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(dir.path()).unwrap();
 
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let payload = json!({
             "iss": "did:webvh:QmIrrelevant:example.com",
             "iat": now,
@@ -683,7 +678,7 @@ mod tests {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
         let kid = format!("{}#assert-key-01", entry.did());
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let payload = json!({
             "iss": "did:webvh:QmOther:example.com",
             "iat": now,
@@ -700,7 +695,7 @@ mod tests {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
         let kid = format!("{}#assert-key-01", entry.did());
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let payload = json!({
             "iss": entry.did().to_string(),
             "iat": now - 7200,
@@ -717,7 +712,7 @@ mod tests {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
         let kid = format!("{}#assert-key-01", entry.did());
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let payload = json!({
             "iss": entry.did().to_string(),
             "iat": now - 7200,
@@ -735,7 +730,7 @@ mod tests {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
         let kid = format!("{}#assert-key-01", entry.did());
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let payload = json!({
             "iss": entry.did().to_string(),
             "iat": now + 3600,
@@ -814,7 +809,7 @@ mod tests {
         let (_dir, store, entry) = make_store();
         let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
         let kid = format!("{}#assert-key-01", entry.did());
-        let now = current_unix_seconds();
+        let now = unix_time::now();
         let header = json!({ "alg": "EdDSA", "kid": kid });
         let payload = json!({
             "iss": entry.did().to_string(),

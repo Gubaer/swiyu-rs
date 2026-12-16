@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::Signer as _;
@@ -18,6 +17,7 @@ use swiyu_core::jws::{ALG_EDDSA, ALG_ES256, VerifyingKey};
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::unix_time;
 
 pub struct CreatePopArgs {
     pub did: DIDTarget,
@@ -110,10 +110,7 @@ pub(crate) fn create_pop_jwt(
 ) -> Result<String, CreatePopError> {
     let (kid, signer) = resolve_role(entry, role, version, input)?;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = unix_time::now();
     let header = json!({ "alg": signer.alg(), "kid": kid });
     let payload = json!({
         "iss": entry.did().to_string(),

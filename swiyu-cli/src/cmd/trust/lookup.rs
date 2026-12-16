@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use swiyu_core::did::DID;
 use swiyu_core::truststatement::IdentityTrustStatement;
 
-use crate::cmd::iso8601;
 use crate::keystore::{DIDTarget, KeyStore};
+use crate::unix_time;
 
 use super::{TrustError, parse_statements};
 
@@ -78,11 +78,23 @@ fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_di
         );
     }
     let _ = writeln!(text, "  id (jti):          {}", statement.jti);
-    let _ = writeln!(text, "  iat (issued at):   {}", iso8601(statement.iat));
+    let _ = writeln!(
+        text,
+        "  iat (issued at):   {}",
+        unix_time::iso8601(statement.iat)
+    );
     if let Some(not_before) = statement.nbf {
-        let _ = writeln!(text, "  nbf (not before):  {}", iso8601(not_before));
+        let _ = writeln!(
+            text,
+            "  nbf (not before):  {}",
+            unix_time::iso8601(not_before)
+        );
     }
-    let _ = writeln!(text, "  exp (expires):     {}", iso8601(statement.exp));
+    let _ = writeln!(
+        text,
+        "  exp (expires):     {}",
+        unix_time::iso8601(statement.exp)
+    );
     let _ = writeln!(text, "  entity name:       {}", statement.entity_name);
     for (language_tag, name) in &statement.entity_name_localized {
         let _ = writeln!(text, "                     {language_tag}: {name}");

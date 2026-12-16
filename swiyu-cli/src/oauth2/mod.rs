@@ -13,11 +13,10 @@ mod grant;
 use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use swiyu_registries::common::AccessToken;
 
-use crate::cmd::iso8601;
+use crate::unix_time;
 
 use cache::TokenCache;
 use credentials::{ClientCredentials, TokenSource};
@@ -83,7 +82,7 @@ pub enum OAuth2Error {
 
 /// Returns an access token for `api`, reading credentials from the environment.
 pub(crate) async fn access_token(api: RegistryApi) -> Result<AccessToken, OAuth2Error> {
-    let now = unix_now();
+    let now = unix_time::now();
     match credentials::resolve(api, &environment_variable, now)? {
         TokenSource::AccessToken(token) => Ok(AccessToken::new(token.to_string())),
         TokenSource::Refresh {
@@ -94,7 +93,7 @@ pub(crate) async fn access_token(api: RegistryApi) -> Result<AccessToken, OAuth2
                 eprintln!(
                     "note: the access token in {} expired at {}; refreshing instead",
                     expired.variable,
-                    iso8601(expired.expired_at)
+                    unix_time::iso8601(expired.expired_at)
                 );
             }
             let cache_path = TokenCache::default_path()?;
@@ -166,15 +165,6 @@ fn environment_variable(name: &str) -> Option<String> {
         Ok(value) if !value.trim().is_empty() => Some(value),
         _ => None,
     }
-}
-
-fn unix_now() -> u64 {
-    // A clock before 1970 is a broken environment; treating it as the epoch
-    // just makes every token look expired, which fails safe.
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

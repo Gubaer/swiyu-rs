@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use chrono::Utc;
 use serde_json::Value;
 use swiyu_core::key_id::VerificationMethodId;
 
@@ -13,8 +12,8 @@ use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
 use crate::cmd::http::{FetchOutcome, fetch_text};
-use crate::cmd::iso8601;
 use crate::keystore::{DIDTarget, KeyStore};
+use crate::unix_time;
 
 use super::TrustError;
 
@@ -51,7 +50,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     let statements = super::parse_statements(&jwts)?;
 
     let mut ctx = VerifyContext::new(expected_issuer, did);
-    let now = Utc::now().timestamp().max(0) as u64;
+    let now = unix_time::now();
 
     let mut reports = Vec::with_capacity(statements.len());
     for statement in &statements {
@@ -238,17 +237,20 @@ fn check_freshness(statement: &IdentityTrustStatement, now: u64) -> Check {
     {
         return Check::Fail(format!(
             "now < nbf ({} < {})",
-            iso8601(now),
-            iso8601(not_before)
+            unix_time::iso8601(now),
+            unix_time::iso8601(not_before)
         ));
     }
     if now >= statement.exp {
-        return Check::Fail(format!("expired at {}", iso8601(statement.exp)));
+        return Check::Fail(format!("expired at {}", unix_time::iso8601(statement.exp)));
     }
-    let not_before = statement.nbf.map(iso8601).unwrap_or_else(|| "—".into());
+    let not_before = statement
+        .nbf
+        .map(unix_time::iso8601)
+        .unwrap_or_else(|| "—".into());
     Check::Ok(format!(
         "now within nbf..exp ({not_before}..{})",
-        iso8601(statement.exp)
+        unix_time::iso8601(statement.exp)
     ))
 }
 
@@ -422,7 +424,10 @@ fn print_report(n: usize, r: &Report<'_>) {
         "#{n}  identity trust statement ({})",
         statement.profile_version
     );
-    println!("  iat (issued at):    {}", iso8601(statement.iat));
+    println!(
+        "  iat (issued at):    {}",
+        unix_time::iso8601(statement.iat)
+    );
     print_check("issuer:", &r.issuer_check);
     print_check("subject:", &r.subject_check);
     print_check("signature:", &r.signature_check);

@@ -6,7 +6,6 @@ pub mod key;
 pub mod pop;
 pub mod trust;
 
-use chrono::{DateTime, SecondsFormat};
 use tokio::runtime::Builder;
 
 /// Drives a single async call to completion from swiyu-cli's otherwise
@@ -22,15 +21,6 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
         .build()
         .expect("building a current-thread tokio runtime")
         .block_on(future)
-}
-
-/// Formats a Unix timestamp as a UTC ISO-8601 string with `Z` suffix
-/// (e.g. `2026-04-29T18:23:00Z`). Falls back to the raw integer rendered as
-/// a string if the timestamp is out of range.
-pub(crate) fn iso8601(unix_secs: u64) -> String {
-    DateTime::from_timestamp(unix_secs as i64, 0)
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
-        .unwrap_or_else(|| unix_secs.to_string())
 }
 
 /// Errors raised when the SWIYU identifier-registry credentials are required but
