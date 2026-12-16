@@ -14,9 +14,7 @@ use serde_json::json;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::diddoc::{
-    DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationRelationship,
-};
+use swiyu_core::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
@@ -194,8 +192,12 @@ fn resolve_role(
         return Err(CreatePopError::DidMismatch { did, log_did });
     }
     let document = loaded.log.did_doc()?.ok_or(CreatePopError::EmptyLog)?;
-    match find_key_id(&document, relationship, signing_key.verifying_key()) {
-        Some(kid) => Ok((kid, Signer::Ecdsa(signing_key))),
+    let method = document
+        .methods_for(relationship)
+        .into_iter()
+        .find(|method| holds_p256_key(method, signing_key.verifying_key()));
+    match method {
+        Some(method) => Ok((method.id().to_string(), Signer::Ecdsa(signing_key))),
         None => Err(CreatePopError::KeyNotInDidDocument {
             role: key_role_file_stem(role),
             relationship: relationship.name(),
@@ -203,20 +205,6 @@ fn resolve_role(
             version,
         }),
     }
-}
-
-/// The id of the verification method in `relationship` whose public key is
-/// `key`.
-fn find_key_id(
-    document: &DIDDoc,
-    relationship: VerificationRelationship,
-    key: &EcdsaVerifyingKey,
-) -> Option<String> {
-    document
-        .methods_for(relationship)
-        .into_iter()
-        .find(|method| holds_p256_key(method, key))
-        .map(|method| method.id().to_string())
 }
 
 fn holds_p256_key(method: &VerificationMethod, key: &EcdsaVerifyingKey) -> bool {
