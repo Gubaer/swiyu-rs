@@ -330,8 +330,8 @@ fn resolve_via_keystore(
         .lookup(kid_did)?
         .ok_or_else(|| VerifyPopError::NotFound(kid_did.clone()))?;
 
-    let role =
-        role_for_key_id(fragment).ok_or_else(|| VerifyPopError::UnknownKeyId(kid.to_string()))?;
+    let role = KeyRole::from_key_id(fragment)
+        .ok_or_else(|| VerifyPopError::UnknownKeyId(kid.to_string()))?;
     debug!("resolving kid via keystore role {:?}", role);
     let signing_key = entry.load_ecdsa(role, None)?;
     Ok(VerifyingKey::EcdsaP256(*signing_key.verifying_key()))
@@ -340,22 +340,6 @@ fn resolve_via_keystore(
 /// Without a DID document the role is taken from the key id, as swiyu-cli and
 /// the DID Toolbox name them: `auth-key-NN` / `assert-key-NN`. The latest key
 /// store version is used, so a PoP signed with a rotated-out key fails.
-fn role_for_key_id(key_id: &str) -> Option<KeyRole> {
-    let stem = match key_id.rsplit_once('-') {
-        Some((stem, number))
-            if !number.is_empty() && number.chars().all(|character| character.is_ascii_digit()) =>
-        {
-            stem
-        }
-        _ => return None,
-    };
-    match stem {
-        "auth-key" => Some(KeyRole::Authentication),
-        "assert-key" => Some(KeyRole::Assertion),
-        _ => None,
-    }
-}
-
 fn current_unix_seconds() -> u64 {
     Utc::now().timestamp().max(0) as u64
 }
@@ -845,18 +829,6 @@ mod tests {
         let forged = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()));
         let err = cmd_verify_pop(&store, args(&forged)).unwrap_err();
         assert!(matches!(err, VerifyPopError::AlgKeyMismatch { .. }));
-    }
-
-    #[test]
-    fn role_for_key_id_knows_the_key_names() {
-        assert_eq!(role_for_key_id("assert-key-02"), Some(KeyRole::Assertion));
-        assert_eq!(
-            role_for_key_id("auth-key-10"),
-            Some(KeyRole::Authentication)
-        );
-        assert_eq!(role_for_key_id("my-assert-key"), None);
-        assert_eq!(role_for_key_id("assert-key-"), None);
-        assert_eq!(role_for_key_id("assertion-key-01"), None);
     }
 
     #[test]

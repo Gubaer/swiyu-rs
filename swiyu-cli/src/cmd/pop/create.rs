@@ -17,9 +17,7 @@ use swiyu_core::jws::VerifyingKey;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
-use crate::keystore::{
-    DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, key_role_file_stem,
-};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 
 pub struct CreatePopArgs {
     pub did: DIDTarget,
@@ -48,7 +46,7 @@ pub enum CreatePopError {
         version.map(|version| format!(" (key store version {version})")).unwrap_or_default()
     )]
     KeyNotInDidDocument {
-        role: &'static str,
+        role: KeyRole,
         relationship: &'static str,
         did: DID,
         version: Option<u32>,
@@ -201,7 +199,7 @@ fn resolve_role(
     match method {
         Some(method) => Ok((method.id().to_string(), Signer::Ecdsa(signing_key))),
         None => Err(CreatePopError::KeyNotInDidDocument {
-            role: key_role_file_stem(role),
+            role,
             relationship: relationship.name(),
             did: did.clone(),
             version,

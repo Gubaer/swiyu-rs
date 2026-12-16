@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use tracing::debug;
 
-use crate::keystore::{DIDTarget, KeyRole, KeyStore, key_role_file_stem};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore};
 
 pub fn cmd_list(store: &KeyStore) -> Result<(), Box<dyn Error>> {
     let entries = store.list()?;
@@ -22,25 +22,19 @@ pub fn cmd_versions(store: &KeyStore, target: &DIDTarget) -> Result<(), Box<dyn 
         entry.hash(),
         versions.len()
     );
-    let roles = [
-        ("authorized", KeyRole::Authorized),
-        ("authentication", KeyRole::Authentication),
-        ("assertion", KeyRole::Assertion),
-    ];
-    let mut prev: Option<[String; 3]> = None;
+    let mut prev: Option<Vec<String>> = None;
     for v in versions {
-        let pems = [
-            entry.public_key_pem(roles[0].1, Some(v))?,
-            entry.public_key_pem(roles[1].1, Some(v))?,
-            entry.public_key_pem(roles[2].1, Some(v))?,
-        ];
+        let mut pems = Vec::with_capacity(KeyRole::ALL.len());
+        for role in KeyRole::ALL {
+            pems.push(entry.public_key_pem(role, Some(v))?);
+        }
         let tag = match &prev {
             None => "initial".to_string(),
             Some(prev_pems) => {
-                let mut changed: Vec<&str> = Vec::with_capacity(3);
-                for (i, (label, _)) in roles.iter().enumerate() {
+                let mut changed = Vec::with_capacity(KeyRole::ALL.len());
+                for (i, role) in KeyRole::ALL.iter().enumerate() {
                     if prev_pems[i] != pems[i] {
-                        changed.push(label);
+                        changed.push(role.to_string());
                     }
                 }
                 if changed.is_empty() {
@@ -67,7 +61,7 @@ pub fn cmd_show(
         Some(key_role) => {
             debug!(
                 "showing {} public key (version: {})",
-                key_role_file_stem(key_role),
+                key_role,
                 version.map_or("latest".to_string(), |v| v.to_string())
             );
             let pem = entry.public_key_pem(key_role, version)?;
@@ -78,13 +72,9 @@ pub fn cmd_show(
                 "showing all public keys (version: {})",
                 version.map_or("latest".to_string(), |v| v.to_string())
             );
-            for (label, key_role) in [
-                ("authorized", KeyRole::Authorized),
-                ("authentication", KeyRole::Authentication),
-                ("assertion", KeyRole::Assertion),
-            ] {
+            for key_role in KeyRole::ALL {
                 let pem = entry.public_key_pem(key_role, version)?;
-                println!("# {label}");
+                println!("# {key_role}");
                 println!("{}", pem.trim());
                 println!();
             }
@@ -103,12 +93,7 @@ pub fn cmd_export(
 ) -> Result<(), Box<dyn Error>> {
     let entry = store.lookup_target(target)?;
     let visibility = if private { "private" } else { "public" };
-    debug!(
-        "exporting {} {} key to {}",
-        key_role_file_stem(role),
-        visibility,
-        out.display()
-    );
+    debug!("exporting {} {} key to {}", role, visibility, out.display());
     if private {
         entry.export_private_key(role, version, &out)?;
     } else {

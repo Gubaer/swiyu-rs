@@ -35,12 +35,12 @@ pub enum RotateError {
     #[error("nothing to update — pass at least one --role <role> or --<role>-key flag")]
     NoChange,
     #[error("--role {role} and --{role}-key are mutually exclusive")]
-    ConflictingRotation { role: &'static str },
+    ConflictingRotation { role: KeyRole },
     #[error("cannot determine the key ids of the previous DID document: {0}")]
     PreviousKeyIds(String),
     #[error("--{role}-key: {source}")]
     KeyImport {
-        role: &'static str,
+        role: KeyRole,
         #[source]
         source: CryptoError,
     },
@@ -207,21 +207,25 @@ fn plan_rotation(args: &RotateArgs) -> Result<Plan, RotateError> {
 
     if let Some(path) = &args.authorized_key {
         if matches!(auth, Action::Generate) {
-            return Err(RotateError::ConflictingRotation { role: "authorized" });
+            return Err(RotateError::ConflictingRotation {
+                role: KeyRole::Authorized,
+            });
         }
         auth = Action::Import(path.clone());
     }
     if let Some(path) = &args.authentication_key {
         if matches!(authn, Action::Generate) {
             return Err(RotateError::ConflictingRotation {
-                role: "authentication",
+                role: KeyRole::Authentication,
             });
         }
         authn = Action::Import(path.clone());
     }
     if let Some(path) = &args.assertion_key {
         if matches!(assert, Action::Generate) {
-            return Err(RotateError::ConflictingRotation { role: "assertion" });
+            return Err(RotateError::ConflictingRotation {
+                role: KeyRole::Assertion,
+            });
         }
         assert = Action::Import(path.clone());
     }
@@ -250,7 +254,7 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
         Action::Import(p) => {
             debug!("importing authorized Ed25519 key from {}", p.display());
             read_private_key_eddsa(p).map_err(|source| RotateError::KeyImport {
-                role: "authorized",
+                role: KeyRole::Authorized,
                 source,
             })?
         }
@@ -264,7 +268,7 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
         Action::Import(p) => {
             debug!("importing authentication P-256 key from {}", p.display());
             read_private_key_ecdsa(p).map_err(|source| RotateError::KeyImport {
-                role: "authentication",
+                role: KeyRole::Authentication,
                 source,
             })?
         }
@@ -278,7 +282,7 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
         Action::Import(p) => {
             debug!("importing assertion P-256 key from {}", p.display());
             read_private_key_ecdsa(p).map_err(|source| RotateError::KeyImport {
-                role: "assertion",
+                role: KeyRole::Assertion,
                 source,
             })?
         }
@@ -349,7 +353,9 @@ mod tests {
         args.authorized_key = Some(PathBuf::from("/dev/null"));
         assert!(matches!(
             plan_rotation(&args),
-            Err(RotateError::ConflictingRotation { role: "authorized" })
+            Err(RotateError::ConflictingRotation {
+                role: KeyRole::Authorized
+            })
         ));
     }
 

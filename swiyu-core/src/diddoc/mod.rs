@@ -8,14 +8,12 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::did::DID;
+use crate::key_role::{ASSERTION_KEY_ID_STEM, AUTHENTICATION_KEY_ID_STEM};
 
 pub type DIDDocResult<T> = Result<T, DIDDocError>;
 
 /// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
 pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
-
-const GENESIS_AUTHENTICATION_KEY_ID: &str = "auth-key-01";
-const GENESIS_ASSERTION_KEY_ID: &str = "assert-key-01";
 
 #[derive(Debug, PartialEq)]
 pub enum DIDDocError {
@@ -197,8 +195,8 @@ impl DIDDoc {
             did,
             authentication,
             assertion,
-            GENESIS_AUTHENTICATION_KEY_ID,
-            GENESIS_ASSERTION_KEY_ID,
+            &format!("{AUTHENTICATION_KEY_ID_STEM}-01"),
+            &format!("{ASSERTION_KEY_ID_STEM}-01"),
         )
     }
 
