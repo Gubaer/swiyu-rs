@@ -1,7 +1,8 @@
+use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success};
+use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
 use crate::status::StatusRegistryClient;
 
 /// Result of a successful status-list-entry creation.
@@ -13,9 +14,10 @@ use crate::status::StatusRegistryClient;
 /// status-list JWT will be served — a verifier dereferences it to
 /// fetch the JWT before decoding it via
 /// [`swiyu_core::statuslist::StatusList`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StatusListEntry {
     pub id: String,
+    #[serde(rename = "statusRegistryUrl")]
     pub registry_url: String,
 }
 
@@ -45,7 +47,7 @@ impl StatusRegistryClient {
     /// - [`RegistryError::HttpStatus`] for any non-2xx response;
     ///   401/403/404 are non-retryable, 429 and 5xx are retryable per
     ///   [`RegistryError::is_retryable`].
-    /// - [`RegistryError::Decode`] if the response body is not JSON
+    /// - [`RegistryError::Json`] if the response body is not JSON
     ///   or is missing `id` / `statusRegistryUrl`.
     pub async fn create_status_list_entry(
         &self,
@@ -60,7 +62,7 @@ impl StatusRegistryClient {
         async move {
             let endpoint = format!(
                 "{}/api/v1/status/business-entities/{}/status-list-entries/",
-                self.base_url().trim_end_matches('/'),
+                self.base_url(),
                 partner_id,
             );
 
@@ -73,28 +75,10 @@ impl StatusRegistryClient {
                 .map_err(RegistryError::Transport)?;
             let response = ensure_success(response).await?;
 
-            let body: serde_json::Value = response
-                .json()
-                .await
-                .map_err(|e| RegistryError::Decode(format!("response is not valid JSON: {e}")))?;
-
-            let id = read_string(&body, "id")?;
-            let registry_url = read_string(&body, "statusRegistryUrl")?;
-
-            Ok(StatusListEntry { id, registry_url })
+            read_json(response, "status list entry").await
         }
         .instrument(span)
         .await
-    }
-}
-
-fn read_string(body: &serde_json::Value, field: &'static str) -> Result<String, RegistryError> {
-    match body.get(field) {
-        None => Err(RegistryError::Decode(format!("missing {field}"))),
-        Some(value) => value
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| RegistryError::Decode(format!("{field} is not a string"))),
     }
 }
 
@@ -155,8 +139,13 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            RegistryError::Decode(message) => assert!(message.contains("missing id"), "{message}"),
-            other => panic!("expected Decode, got {other:?}"),
+            RegistryError::Json { source, .. } => {
+                assert!(
+                    source.to_string().contains("missing field `id`"),
+                    "{source}"
+                )
+            }
+            other => panic!("expected Json, got {other:?}"),
         }
     }
 
@@ -176,10 +165,13 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            RegistryError::Decode(message) => {
-                assert!(message.contains("missing statusRegistryUrl"), "{message}")
-            }
-            other => panic!("expected Decode, got {other:?}"),
+            RegistryError::Json { source, .. } => assert!(
+                source
+                    .to_string()
+                    .contains("missing field `statusRegistryUrl`"),
+                "{source}"
+            ),
+            other => panic!("expected Json, got {other:?}"),
         }
     }
 
@@ -200,10 +192,10 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            RegistryError::Decode(message) => {
-                assert!(message.contains("id is not a string"), "{message}")
+            RegistryError::Json { source, .. } => {
+                assert!(source.to_string().contains("expected a string"), "{source}")
             }
-            other => panic!("expected Decode, got {other:?}"),
+            other => panic!("expected Json, got {other:?}"),
         }
     }
 

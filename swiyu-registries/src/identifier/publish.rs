@@ -45,7 +45,7 @@ impl IdentifierRegistryClient {
         async move {
             let endpoint = format!(
                 "{}/api/v1/identifier/business-entities/{}/identifier-entries/{}",
-                self.base_url().trim_end_matches('/'),
+                self.base_url(),
                 partner_id,
                 identifier,
             );

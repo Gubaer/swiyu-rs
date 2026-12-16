@@ -3,16 +3,10 @@ use tracing::field;
 
 use swiyu_core::did::DID;
 
-use crate::common::{ListPage, RegistryError, ensure_success};
+use crate::common::{ListPage, RegistryError, ensure_success, fetch_all_pages, read_json};
 use crate::trust::TrustRegistryClient;
 
 const IDENTITY_TRUST_STATEMENT_PATH: &str = "/api/v2/identity-trust-statement/";
-
-/// Upper bound on pages fetched by
-/// [`TrustRegistryClient::fetch_identity_trust_statements`]. A DID normally
-/// has one active statement, so this only guards against a registry that
-/// keeps reporting more pages.
-const MAX_PAGES: u32 = 50;
 
 impl TrustRegistryClient {
     /// Fetches the identity trust statements (Trust Protocol 2.0) the
@@ -33,8 +27,9 @@ impl TrustRegistryClient {
     ///   body-read failures.
     /// - [`RegistryError::HttpStatus`] for any non-2xx response, including
     ///   404; 429 and 5xx are retryable per [`RegistryError::is_retryable`].
-    /// - [`RegistryError::Decode`] when a page is not a list of JWT strings,
-    ///   or the registry reports more than 50 pages.
+    /// - [`RegistryError::Json`] when a page is not a list of JWT strings.
+    /// - [`RegistryError::TooManyPages`] if the registry reports more than
+    ///   50 pages.
     pub async fn fetch_identity_trust_statements(
         &self,
         subject: &DID,
@@ -46,24 +41,10 @@ impl TrustRegistryClient {
             status = field::Empty,
         );
         async move {
-            let mut statements = Vec::new();
-            let mut page_number = 0;
-            loop {
-                let page = self.fetch_statement_page(&subject, page_number).await?;
-                statements.extend(page.content);
-                if page.page.is_last() {
-                    return Ok(statements);
-                }
-                // Counted here, not taken from the response, so a registry that
-                // keeps answering with the same page cannot loop forever.
-                page_number += 1;
-                if page_number >= MAX_PAGES {
-                    return Err(RegistryError::Decode(format!(
-                        "trust registry reports {} pages of trust statements, more than the {MAX_PAGES} supported",
-                        page.page.total_pages
-                    )));
-                }
-            }
+            fetch_all_pages("trust statements", async |page_number| {
+                self.fetch_statement_page(&subject, page_number).await
+            })
+            .await
         }
         .instrument(span)
         .await
@@ -74,10 +55,7 @@ impl TrustRegistryClient {
         subject: &str,
         page_number: u32,
     ) -> Result<ListPage<String>, RegistryError> {
-        let endpoint = format!(
-            "{}{IDENTITY_TRUST_STATEMENT_PATH}",
-            self.base_url.trim_end_matches('/')
-        );
+        let endpoint = format!("{}{IDENTITY_TRUST_STATEMENT_PATH}", self.base_url);
         let page_number = page_number.to_string();
         let response = self
             .http
@@ -89,12 +67,7 @@ impl TrustRegistryClient {
             .map_err(RegistryError::Transport)?;
         let response = ensure_success(response).await?;
 
-        let body = response.text().await.map_err(RegistryError::Transport)?;
-        serde_json::from_str(&body).map_err(|error| {
-            RegistryError::Decode(format!(
-                "trust registry response is not a list of trust statements: {error}"
-            ))
-        })
+        read_json(response, "trust statement list").await
     }
 }
 
@@ -208,7 +181,7 @@ mod tests {
             .fetch_identity_trust_statements(&subject())
             .await
             .unwrap_err();
-        assert!(matches!(error, RegistryError::Decode(_)));
+        assert!(matches!(error, RegistryError::Json { .. }));
         assert!(!error.is_retryable());
     }
 
@@ -230,24 +203,6 @@ mod tests {
             RegistryError::HttpStatus { status: 503, .. }
         ));
         assert!(error.is_retryable());
-    }
-
-    #[tokio::test]
-    async fn registry_reporting_too_many_pages_is_decode_error() {
-        let server = MockServer::start().await;
-        // Every response claims to be page 0 of 1000.
-        Mock::given(method("GET"))
-            .and(path(IDENTITY_TRUST_STATEMENT_PATH))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[], 0, 1000)))
-            .expect(u64::from(MAX_PAGES))
-            .mount(&server)
-            .await;
-
-        let error = client(&server)
-            .fetch_identity_trust_statements(&subject())
-            .await
-            .unwrap_err();
-        assert!(matches!(error, RegistryError::Decode(_)));
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@ use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success};
+use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
 use crate::trust::TrustRegistryClient;
 
 const PROOF_OF_POSSESSIONS_PATH: &str =
@@ -57,7 +57,7 @@ impl TrustRegistryClient {
     /// Errors:
     /// - [`RegistryError::Transport`] for network failures.
     /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Decode`] if the body is not a JSON array of
+    /// - [`RegistryError::Json`] if the body is not a JSON array of
     ///   challenges.
     pub async fn fetch_onboarding_challenges(
         &self,
@@ -73,16 +73,8 @@ impl TrustRegistryClient {
                 .send()
                 .await
                 .map_err(RegistryError::Transport)?;
-            let body = ensure_success(response)
-                .await?
-                .text()
-                .await
-                .map_err(RegistryError::Transport)?;
-            serde_json::from_str(&body).map_err(|error| {
-                RegistryError::Decode(format!(
-                    "proof-of-possession challenges are not the expected JSON: {error}"
-                ))
-            })
+            let response = ensure_success(response).await?;
+            read_json(response, "proof-of-possession challenge list").await
         }
         .instrument(span)
         .await
@@ -96,7 +88,7 @@ impl TrustRegistryClient {
     /// Errors:
     /// - [`RegistryError::Transport`] for network failures.
     /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Decode`] if the body is not a submission object.
+    /// - [`RegistryError::Json`] if the body is not a submission object.
     pub async fn submit_proofs_of_possession(
         &self,
         token: &AccessToken,
@@ -118,26 +110,15 @@ impl TrustRegistryClient {
                 .send()
                 .await
                 .map_err(RegistryError::Transport)?;
-            let body = ensure_success(response)
-                .await?
-                .text()
-                .await
-                .map_err(RegistryError::Transport)?;
-            serde_json::from_str(&body).map_err(|error| {
-                RegistryError::Decode(format!(
-                    "trust onboarding submission is not the expected JSON: {error}"
-                ))
-            })
+            let response = ensure_success(response).await?;
+            read_json(response, "trust onboarding submission").await
         }
         .instrument(span)
         .await
     }
 
     fn proof_of_possessions_url(&self) -> String {
-        format!(
-            "{}{PROOF_OF_POSSESSIONS_PATH}",
-            self.base_url().trim_end_matches('/')
-        )
+        format!("{}{PROOF_OF_POSSESSIONS_PATH}", self.base_url())
     }
 }
 
@@ -266,6 +247,6 @@ mod tests {
             .fetch_onboarding_challenges(&token())
             .await
             .unwrap_err();
-        assert!(matches!(error, RegistryError::Decode(_)));
+        assert!(matches!(error, RegistryError::Json { .. }));
     }
 }

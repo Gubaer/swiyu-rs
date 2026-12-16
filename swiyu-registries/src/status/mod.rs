@@ -31,6 +31,8 @@ impl StatusRegistryClient {
     /// tests against local mock servers and by callers that want to share a
     /// connection pool across multiple registries.
     pub fn with_http(base_url: String, http: reqwest::Client) -> Self {
+        // Trimmed once here so every endpoint can append a path starting with `/`.
+        let base_url = base_url.trim_end_matches('/').to_string();
         Self { base_url, http }
     }
 

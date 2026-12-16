@@ -2,14 +2,10 @@ use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, ListPage, RegistryError, ensure_success};
+use crate::common::{
+    AccessToken, ListPage, RegistryError, ensure_success, fetch_all_pages, read_json,
+};
 use crate::identifier::IdentifierRegistryClient;
-
-/// Upper bound on pages fetched by [`IdentifierRegistryClient::list_identifier_entries`].
-/// The registry allows 100 DIDs per business partner and serves 20 entries per
-/// page, so this leaves ample headroom while guarding against a registry that
-/// keeps reporting more pages.
-const MAX_PAGES: u32 = 50;
 
 const STATUS_NOT_INITIALIZED: &str = "NOT_INITIALIZED";
 
@@ -57,8 +53,10 @@ impl IdentifierRegistryClient {
     /// - [`RegistryError::Transport`] for network failures before a
     ///   response is received.
     /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Decode`] if a page is not the expected JSON
-    ///   envelope, or the registry reports more than 50 pages.
+    /// - [`RegistryError::Json`] if a page is not the expected JSON
+    ///   envelope.
+    /// - [`RegistryError::TooManyPages`] if the registry reports more than
+    ///   50 pages.
     pub async fn list_identifier_entries(
         &self,
         token: &AccessToken,
@@ -70,24 +68,10 @@ impl IdentifierRegistryClient {
             status = field::Empty,
         );
         async move {
-            let mut entries = Vec::new();
-            let mut page_number = 0;
-            loop {
-                let page = self.fetch_entry_page(token, partner_id, page_number).await?;
-                entries.extend(page.content);
-                if page.page.is_last() {
-                    return Ok(entries);
-                }
-                // Counted here, not taken from the response, so a registry that
-                // keeps answering with the same page cannot loop forever.
-                page_number += 1;
-                if page_number >= MAX_PAGES {
-                    return Err(RegistryError::Decode(format!(
-                        "registry reports {} pages of identifier entries, more than the {MAX_PAGES} supported",
-                        page.page.total_pages
-                    )));
-                }
-            }
+            fetch_all_pages("identifier entries", async |page_number| {
+                self.fetch_entry_page(token, partner_id, page_number).await
+            })
+            .await
         }
         .instrument(span)
         .await
@@ -102,7 +86,7 @@ impl IdentifierRegistryClient {
         // The trailing slash is part of the path as the registry serves it.
         let endpoint = format!(
             "{}/api/v1/identifier/business-entities/{}/identifier/",
-            self.base_url().trim_end_matches('/'),
+            self.base_url(),
             partner_id,
         );
 
@@ -117,11 +101,7 @@ impl IdentifierRegistryClient {
             .map_err(RegistryError::Transport)?;
         let response = ensure_success(response).await?;
 
-        response.json().await.map_err(|error| {
-            RegistryError::Decode(format!(
-                "identifier entry list is not the expected JSON: {error}"
-            ))
-        })
+        read_json(response, "identifier entry list").await
     }
 }
 
@@ -280,6 +260,6 @@ mod tests {
             .list_identifier_entries(&token(), PARTNER)
             .await
             .unwrap_err();
-        assert!(matches!(error, RegistryError::Decode(_)));
+        assert!(matches!(error, RegistryError::Json { .. }));
     }
 }

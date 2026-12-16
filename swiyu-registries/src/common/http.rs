@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
+
 use super::RegistryError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -30,4 +32,14 @@ pub(crate) async fn ensure_success(
         status: status.as_u16(),
         body,
     })
+}
+
+// Reads the body of a successful response as JSON. `context` names what the
+// body should be, for the error message.
+pub(crate) async fn read_json<T: DeserializeOwned>(
+    response: reqwest::Response,
+    context: &'static str,
+) -> Result<T, RegistryError> {
+    let body = response.text().await.map_err(RegistryError::Transport)?;
+    serde_json::from_str(&body).map_err(|source| RegistryError::Json { context, source })
 }

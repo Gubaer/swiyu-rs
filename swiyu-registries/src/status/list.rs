@@ -1,7 +1,8 @@
+use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success};
+use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
 use crate::status::StatusRegistryClient;
 
 /// Pagination and sort parameters for
@@ -38,9 +39,12 @@ impl Default for ListParams {
 /// `numberOfElements`) are intentionally dropped — none of them carry
 /// information beyond what `entries`, `page`, `size`, `total_elements`
 /// and `total_pages` already convey.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusListEntriesPage {
+    #[serde(rename = "content")]
     pub entries: Vec<StatusListEntrySummary>,
+    #[serde(rename = "number")]
     pub page: u32,
     pub size: u32,
     pub total_elements: u64,
@@ -53,7 +57,8 @@ pub struct StatusListEntriesPage {
 /// strings the registry returns; this crate does not depend on a
 /// timestamp library, and consumers parse them only if they need a
 /// typed value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusListEntrySummary {
     pub id: String,
     pub created_at: String,
@@ -80,7 +85,7 @@ impl StatusRegistryClient {
     /// - [`RegistryError::HttpStatus`] for any non-2xx response;
     ///   401/403/404 are non-retryable, 429 and 5xx are retryable per
     ///   [`RegistryError::is_retryable`].
-    /// - [`RegistryError::Decode`] if the response body is not JSON,
+    /// - [`RegistryError::Json`] if the response body is not JSON,
     ///   if `content` is missing or not an array, or if any required
     ///   pagination/entry field has the wrong type.
     pub async fn list_status_list_entries(
@@ -99,7 +104,7 @@ impl StatusRegistryClient {
         async move {
             let endpoint = format!(
                 "{}/api/v1/status/business-entities/{}/status-list-entries/",
-                self.base_url().trim_end_matches('/'),
+                self.base_url(),
                 partner_id,
             );
 
@@ -121,74 +126,10 @@ impl StatusRegistryClient {
                 .map_err(RegistryError::Transport)?;
             let response = ensure_success(response).await?;
 
-            let body: serde_json::Value = response
-                .json()
-                .await
-                .map_err(|e| RegistryError::Decode(format!("response is not valid JSON: {e}")))?;
-
-            decode_page(&body)
+            read_json(response, "status list entry page").await
         }
         .instrument(span)
         .await
-    }
-}
-
-fn decode_page(body: &serde_json::Value) -> Result<StatusListEntriesPage, RegistryError> {
-    let content = body
-        .get("content")
-        .ok_or_else(|| RegistryError::Decode("missing content".to_string()))?
-        .as_array()
-        .ok_or_else(|| RegistryError::Decode("content is not an array".to_string()))?;
-
-    let mut entries = Vec::with_capacity(content.len());
-    for (index, item) in content.iter().enumerate() {
-        entries.push(decode_entry(item).map_err(|err| {
-            if let RegistryError::Decode(message) = err {
-                RegistryError::Decode(format!("content[{index}]: {message}"))
-            } else {
-                err
-            }
-        })?);
-    }
-
-    Ok(StatusListEntriesPage {
-        entries,
-        page: read_u32(body, "number")?,
-        size: read_u32(body, "size")?,
-        total_elements: read_u64(body, "totalElements")?,
-        total_pages: read_u32(body, "totalPages")?,
-    })
-}
-
-fn decode_entry(value: &serde_json::Value) -> Result<StatusListEntrySummary, RegistryError> {
-    Ok(StatusListEntrySummary {
-        id: read_string(value, "id")?,
-        created_at: read_string(value, "createdAt")?,
-        updated_at: read_string(value, "updatedAt")?,
-    })
-}
-
-fn read_string(value: &serde_json::Value, field: &'static str) -> Result<String, RegistryError> {
-    match value.get(field) {
-        None => Err(RegistryError::Decode(format!("missing {field}"))),
-        Some(v) => v
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| RegistryError::Decode(format!("{field} is not a string"))),
-    }
-}
-
-fn read_u32(value: &serde_json::Value, field: &'static str) -> Result<u32, RegistryError> {
-    let n = read_u64(value, field)?;
-    u32::try_from(n).map_err(|_| RegistryError::Decode(format!("{field} does not fit in u32: {n}")))
-}
-
-fn read_u64(value: &serde_json::Value, field: &'static str) -> Result<u64, RegistryError> {
-    match value.get(field) {
-        None => Err(RegistryError::Decode(format!("missing {field}"))),
-        Some(v) => v
-            .as_u64()
-            .ok_or_else(|| RegistryError::Decode(format!("{field} is not a non-negative integer"))),
     }
 }
 
@@ -304,10 +245,13 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            RegistryError::Decode(message) => {
-                assert!(message.contains("missing content"), "{message}")
+            RegistryError::Json { source, .. } => {
+                assert!(
+                    source.to_string().contains("missing field `content`"),
+                    "{source}"
+                )
             }
-            other => panic!("expected Decode, got {other:?}"),
+            other => panic!("expected Json, got {other:?}"),
         }
     }
 
@@ -332,11 +276,13 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            RegistryError::Decode(message) => {
-                assert!(message.contains("content[0]"), "{message}");
-                assert!(message.contains("missing updatedAt"), "{message}");
+            RegistryError::Json { source, .. } => {
+                assert!(
+                    source.to_string().contains("missing field `updatedAt`"),
+                    "{source}"
+                );
             }
-            other => panic!("expected Decode, got {other:?}"),
+            other => panic!("expected Json, got {other:?}"),
         }
     }
 

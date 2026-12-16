@@ -46,7 +46,7 @@ impl StatusRegistryClient {
         async move {
             let endpoint = format!(
                 "{}/api/v1/status/business-entities/{}/status-list-entries/{}",
-                self.base_url().trim_end_matches('/'),
+                self.base_url(),
                 partner_id,
                 entry_id,
             );

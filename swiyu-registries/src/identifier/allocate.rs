@@ -1,7 +1,8 @@
+use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success};
+use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
 use crate::identifier::IdentifierRegistryClient;
 
 /// Result of a successful identifier-entry allocation.
@@ -12,6 +13,12 @@ pub struct Allocation {
     /// The UUID extracted from `url`, used as the path segment for
     /// subsequent `publish_log_entry` and `fetch_log` calls.
     pub identifier: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AllocationResponse {
+    identifier_registry_url: String,
 }
 
 impl IdentifierRegistryClient {
@@ -40,9 +47,10 @@ impl IdentifierRegistryClient {
     /// - [`RegistryError::HttpStatus`] for any non-2xx response;
     ///   401 is non-retryable, 429 and 5xx are retryable per
     ///   [`RegistryError::is_retryable`].
-    /// - [`RegistryError::Decode`] if the response body is not
-    ///   JSON, is missing `identifierRegistryUrl`, or the URL does
-    ///   not contain an extractable identifier segment.
+    /// - [`RegistryError::Json`] if the response body is not
+    ///   JSON or is missing `identifierRegistryUrl`.
+    /// - [`RegistryError::NoIdentifierInUrl`] if the URL does not
+    ///   contain an extractable identifier segment.
     pub async fn allocate_did(
         &self,
         token: &AccessToken,
@@ -56,7 +64,7 @@ impl IdentifierRegistryClient {
         async move {
             let endpoint = format!(
                 "{}/api/v1/identifier/business-entities/{}/identifier-entries",
-                self.base_url().trim_end_matches('/'),
+                self.base_url(),
                 partner_id,
             );
 
@@ -69,32 +77,13 @@ impl IdentifierRegistryClient {
                 .map_err(RegistryError::Transport)?;
             let response = ensure_success(response).await?;
 
-            let body: serde_json::Value = response
-                .json()
-                .await
-                .map_err(|e| RegistryError::Decode(format!("response is not valid JSON: {e}")))?;
-
-            let registry_url = match body.get("identifierRegistryUrl") {
-                None => {
-                    return Err(RegistryError::Decode(
-                        "missing identifierRegistryUrl".to_string(),
-                    ));
-                }
-                Some(value) => value.as_str().ok_or_else(|| {
-                    RegistryError::Decode("identifierRegistryUrl is not a string".to_string())
-                })?,
-            };
-
-            let identifier = extract_identifier(registry_url).ok_or_else(|| {
-                RegistryError::Decode(format!(
-                    "cannot extract identifier from identifierRegistryUrl '{registry_url}'"
-                ))
-            })?;
-
-            Ok(Allocation {
-                url: registry_url.to_string(),
-                identifier,
-            })
+            let body: AllocationResponse =
+                read_json(response, "identifier entry allocation").await?;
+            let url = body.identifier_registry_url;
+            match extract_identifier(&url) {
+                Some(identifier) => Ok(Allocation { url, identifier }),
+                None => Err(RegistryError::NoIdentifierInUrl(url)),
+            }
         }
         .instrument(span)
         .await
@@ -168,13 +157,13 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            RegistryError::Decode(message) => {
-                assert!(
-                    message.contains("missing identifierRegistryUrl"),
-                    "{message}"
-                )
-            }
-            other => panic!("expected Decode, got {other:?}"),
+            RegistryError::Json { source, .. } => assert!(
+                source
+                    .to_string()
+                    .contains("missing field `identifierRegistryUrl`"),
+                "{source}"
+            ),
+            other => panic!("expected Json, got {other:?}"),
         }
     }
 
@@ -193,12 +182,10 @@ mod tests {
             .allocate_did(&token(), PARTNER)
             .await
             .unwrap_err();
-        match err {
-            RegistryError::Decode(message) => {
-                assert!(message.contains("cannot extract identifier"), "{message}")
-            }
-            other => panic!("expected Decode, got {other:?}"),
-        }
+        assert!(
+            matches!(err, RegistryError::NoIdentifierInUrl(_)),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]
