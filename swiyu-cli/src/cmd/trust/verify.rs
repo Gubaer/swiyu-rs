@@ -293,7 +293,7 @@ fn load_issuer_doc<'a>(
 }
 
 #[derive(Debug, thiserror::Error)]
-enum IssuerKeyError {
+pub enum IssuerKeyError {
     #[error("no verification method with id '{0}'")]
     MethodMissing(Box<VerificationMethodId>),
     #[error("cannot read the key of verification method '{kid}': {source}")]
@@ -353,9 +353,9 @@ fn parse_and_verify_status_list(
         payload,
         signing_input,
         signature,
-    } = CompactJws::from_str(jwt).map_err(|error| VerifyError::StatusListMalformed {
+    } = CompactJws::from_str(jwt).map_err(|source| VerifyError::StatusListJws {
         url: url.to_string(),
-        reason: error.to_string(),
+        source,
     })?;
 
     // The status list must be signed by the statement's issuer. A status list
@@ -376,11 +376,11 @@ fn parse_and_verify_status_list(
             reason: "missing 'kid' in header".into(),
         }
     })?;
-    let kid =
-        VerificationMethodId::from_str(kid).map_err(|error| VerifyError::StatusListMalformed {
-            url: url.to_string(),
-            reason: format!("kid '{kid}' is invalid: {error}"),
-        })?;
+    let kid = VerificationMethodId::from_str(kid).map_err(|source| VerifyError::StatusListKid {
+        url: url.to_string(),
+        kid: kid.to_string(),
+        source,
+    })?;
     if kid.did != ctx.expected_issuer {
         return Err(VerifyError::StatusListMalformed {
             url: url.to_string(),
@@ -393,9 +393,9 @@ fn parse_and_verify_status_list(
 
     // Verify signature.
     let doc = load_issuer_doc(&kid.did, &mut ctx.issuer_docs)?;
-    let vk = find_verifying_key(doc, &kid).map_err(|error| VerifyError::StatusListMalformed {
+    let vk = find_verifying_key(doc, &kid).map_err(|source| VerifyError::StatusListIssuerKey {
         url: url.to_string(),
-        reason: format!("issuer key resolution: {error}"),
+        source,
     })?;
     vk.verify(signing_input.as_bytes(), &signature)
         .map_err(|_| VerifyError::StatusListSignatureInvalid)?;

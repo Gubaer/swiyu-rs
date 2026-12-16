@@ -5,7 +5,7 @@ use std::path::Path;
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::{SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey};
-use pkcs8::spki::{DecodePublicKey, EncodePublicKey};
+use pkcs8::spki::{DecodePublicKey, EncodePublicKey, Error as SpkiError};
 use pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
 use rand::rngs::OsRng;
 use thiserror::Error;
@@ -16,8 +16,10 @@ use crate::atomic_file;
 pub enum CryptoError {
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
-    #[error("invalid key: {0}")]
-    InvalidKey(String),
+    #[error("invalid private key: {0}")]
+    PrivateKey(#[from] pkcs8::Error),
+    #[error("invalid public key: {0}")]
+    PublicKey(#[from] SpkiError),
 }
 
 pub type CryptoResult<T> = Result<T, CryptoError>;
@@ -45,9 +47,7 @@ pub fn generate_eddsa_key_pair() -> (Ed25519SigningKey, Ed25519VerifyingKey) {
 
 /// Writes an ECDSA private key to a file in PKCS#8 PEM format.
 pub fn write_private_key_ecdsa(key: &EcdsaSigningKey, path: &Path) -> CryptoResult<()> {
-    let pem = key
-        .to_pkcs8_pem(LineEnding::LF)
-        .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
+    let pem = key.to_pkcs8_pem(LineEnding::LF)?;
     atomic_file::write(path, pem.as_bytes())?;
     Ok(())
 }
@@ -60,14 +60,12 @@ pub fn read_private_key_ecdsa(path: &Path) -> CryptoResult<EcdsaSigningKey> {
 
 /// Parses an ECDSA private key from a PKCS#8 PEM string.
 pub fn parse_private_key_ecdsa(pem: &str) -> CryptoResult<EcdsaSigningKey> {
-    EcdsaSigningKey::from_pkcs8_pem(pem).map_err(|e| CryptoError::InvalidKey(e.to_string()))
+    Ok(EcdsaSigningKey::from_pkcs8_pem(pem)?)
 }
 
 /// Writes an ECDSA public key to a file in SPKI PEM format.
 pub fn write_public_key_ecdsa(key: &EcdsaVerifyingKey, path: &Path) -> CryptoResult<()> {
-    let pem = key
-        .to_public_key_pem(LineEnding::LF)
-        .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
+    let pem = key.to_public_key_pem(LineEnding::LF)?;
     fs::write(path, pem.as_bytes())?;
     Ok(())
 }
@@ -75,14 +73,12 @@ pub fn write_public_key_ecdsa(key: &EcdsaVerifyingKey, path: &Path) -> CryptoRes
 /// Reads an ECDSA public key from a SPKI PEM file.
 pub fn read_public_key_ecdsa(path: &Path) -> CryptoResult<EcdsaVerifyingKey> {
     let pem = fs::read_to_string(path)?;
-    EcdsaVerifyingKey::from_public_key_pem(&pem).map_err(|e| CryptoError::InvalidKey(e.to_string()))
+    Ok(EcdsaVerifyingKey::from_public_key_pem(&pem)?)
 }
 
 /// Writes an EdDSA private key to a file in PKCS#8 PEM format.
 pub fn write_private_key_eddsa(key: &Ed25519SigningKey, path: &Path) -> CryptoResult<()> {
-    let pem = key
-        .to_pkcs8_pem(LineEnding::LF)
-        .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
+    let pem = key.to_pkcs8_pem(LineEnding::LF)?;
     atomic_file::write(path, pem.as_bytes())?;
     Ok(())
 }
@@ -95,14 +91,12 @@ pub fn read_private_key_eddsa(path: &Path) -> CryptoResult<Ed25519SigningKey> {
 
 /// Parses an EdDSA private key from a PKCS#8 PEM string.
 pub fn parse_private_key_eddsa(pem: &str) -> CryptoResult<Ed25519SigningKey> {
-    Ed25519SigningKey::from_pkcs8_pem(pem).map_err(|e| CryptoError::InvalidKey(e.to_string()))
+    Ok(Ed25519SigningKey::from_pkcs8_pem(pem)?)
 }
 
 /// Writes an EdDSA public key to a file in SPKI PEM format.
 pub fn write_public_key_eddsa(key: &Ed25519VerifyingKey, path: &Path) -> CryptoResult<()> {
-    let pem = key
-        .to_public_key_pem(LineEnding::LF)
-        .map_err(|e| CryptoError::InvalidKey(e.to_string()))?;
+    let pem = key.to_public_key_pem(LineEnding::LF)?;
     fs::write(path, pem.as_bytes())?;
     Ok(())
 }
@@ -110,8 +104,7 @@ pub fn write_public_key_eddsa(key: &Ed25519VerifyingKey, path: &Path) -> CryptoR
 /// Reads an EdDSA public key from a SPKI PEM file.
 pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
     let pem = fs::read_to_string(path)?;
-    Ed25519VerifyingKey::from_public_key_pem(&pem)
-        .map_err(|e| CryptoError::InvalidKey(e.to_string()))
+    Ok(Ed25519VerifyingKey::from_public_key_pem(&pem)?)
 }
 
 #[cfg(test)]

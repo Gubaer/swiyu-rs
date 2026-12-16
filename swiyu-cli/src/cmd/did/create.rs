@@ -40,11 +40,11 @@ pub struct CreateArgs {
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
     #[error("--authorized-key: {0}")]
-    AuthorizedKey(CryptoError),
+    AuthorizedKey(#[source] CryptoError),
     #[error("--authentication-key: {0}")]
-    AuthenticationKey(CryptoError),
+    AuthenticationKey(#[source] CryptoError),
     #[error("--assertion-key: {0}")]
-    AssertionKey(CryptoError),
+    AssertionKey(#[source] CryptoError),
     #[error("--authentication-key and --assertion-key must differ")]
     IdenticalKeys,
     #[error(transparent)]
@@ -73,8 +73,12 @@ pub enum CreateError {
         source: SwiyuError,
         path: PathBuf,
     },
-    #[error("cannot write '{0}': {1}")]
-    WriteLog(PathBuf, io::Error),
+    #[error("cannot write '{}': {source}", path.display())]
+    WriteLog {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
@@ -146,7 +150,10 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 
     // --- write DID log ---
     let line = serde_json::to_string(&entry_value)? + "\n";
-    fs::write(&args.out, &line).map_err(|e| CreateError::WriteLog(args.out.clone(), e))?;
+    fs::write(&args.out, &line).map_err(|source| CreateError::WriteLog {
+        path: args.out.clone(),
+        source,
+    })?;
     debug!("wrote DID log to {}", args.out.display());
 
     // --- commit keys to key store ---

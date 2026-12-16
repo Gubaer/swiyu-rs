@@ -52,9 +52,11 @@ pub enum OAuth2Error {
     #[error("refresh token rejected: {0}")]
     RefreshRejected(String),
     #[error("token endpoint transport: {0}")]
-    Transport(String),
-    #[error("token endpoint decode: {0}")]
-    Decode(String),
+    Transport(#[source] reqwest::Error),
+    #[error("token endpoint returned HTTP {status}: {body}")]
+    ServerError { status: u16, body: String },
+    #[error("token endpoint response is not the expected JSON: {0}")]
+    Decode(#[source] serde_json::Error),
     #[error("cannot read token cache {}: {source}", path.display())]
     CacheRead {
         path: PathBuf,

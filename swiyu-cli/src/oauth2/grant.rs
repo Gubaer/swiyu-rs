@@ -1,5 +1,7 @@
+use std::str::FromStr;
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -24,7 +26,7 @@ pub(super) async fn refresh_token_grant(
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|e| OAuth2Error::Transport(e.to_string()))?;
+        .map_err(OAuth2Error::Transport)?;
 
     let params = [
         ("grant_type", "refresh_token"),
@@ -38,16 +40,13 @@ pub(super) async fn refresh_token_grant(
         .form(&params)
         .send()
         .await
-        .map_err(|e| OAuth2Error::Transport(e.to_string()))?;
+        .map_err(OAuth2Error::Transport)?;
 
     let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| OAuth2Error::Transport(e.to_string()))?;
+    let body = response.text().await.map_err(OAuth2Error::Transport)?;
 
     if status.is_success() {
-        return parse_grant_response(&body);
+        return GrantResponse::from_str(&body).map_err(OAuth2Error::Decode);
     }
     if status.is_client_error() {
         return Err(OAuth2Error::RefreshRejected(format_oauth_error(
@@ -55,31 +54,32 @@ pub(super) async fn refresh_token_grant(
             &body,
         )));
     }
-    Err(OAuth2Error::Transport(format!(
-        "token endpoint returned HTTP {}: {}",
-        status.as_u16(),
-        body
-    )))
+    Err(OAuth2Error::ServerError {
+        status: status.as_u16(),
+        body,
+    })
 }
 
-fn parse_grant_response(body: &str) -> Result<GrantResponse, OAuth2Error> {
-    let value: Value = serde_json::from_str(body)
-        .map_err(|e| OAuth2Error::Decode(format!("token endpoint body is not JSON: {e}")))?;
-    let access_token = value
-        .get("access_token")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            OAuth2Error::Decode("token endpoint response missing access_token".into())
-        })?;
-    let refresh_token = value
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .map(|token| Zeroizing::new(token.to_string()));
-    Ok(GrantResponse {
-        access_token: Zeroizing::new(access_token.to_string()),
-        refresh_token,
-        expires_in: value.get("expires_in").and_then(Value::as_u64),
-    })
+// The token endpoint's JSON response, before the tokens are moved into
+// `Zeroizing` strings.
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+}
+
+impl FromStr for GrantResponse {
+    type Err = serde_json::Error;
+
+    fn from_str(body: &str) -> Result<Self, Self::Err> {
+        let response: TokenResponse = serde_json::from_str(body)?;
+        Ok(GrantResponse {
+            access_token: Zeroizing::new(response.access_token),
+            refresh_token: response.refresh_token.map(Zeroizing::new),
+            expires_in: response.expires_in,
+        })
+    }
 }
 
 fn format_oauth_error(status: u16, body: &str) -> String {
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn server_error_is_transport() {
+    async fn server_error_is_reported_with_status() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(503))
@@ -182,7 +182,10 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert!(matches!(error, OAuth2Error::Transport(_)));
+        assert!(matches!(
+            error,
+            OAuth2Error::ServerError { status: 503, .. }
+        ));
     }
 
     #[tokio::test]
@@ -202,7 +205,7 @@ mod tests {
 
     #[test]
     fn missing_refresh_token_in_response_is_none() {
-        let response = parse_grant_response(r#"{"access_token":"access-A"}"#).unwrap();
+        let response = GrantResponse::from_str(r#"{"access_token":"access-A"}"#).unwrap();
         assert!(response.refresh_token.is_none());
         assert!(response.expires_in.is_none());
     }

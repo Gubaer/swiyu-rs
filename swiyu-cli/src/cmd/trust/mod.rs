@@ -6,6 +6,8 @@ use std::cmp::Reverse;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDocError;
+use swiyu_core::jws::CompactJwsError;
+use swiyu_core::key_id::KeyIdError;
 use swiyu_core::statuslist::StatusListError;
 use swiyu_core::truststatement::{IdentityTrustStatement, IdentityTrustStatementError};
 use swiyu_registries::common::RegistryError;
@@ -15,6 +17,7 @@ use crate::cmd::block_on;
 use crate::cmd::didlog::LogError;
 use crate::cmd::http::FetchError;
 use crate::keystore::KeyStoreError;
+use verify::IssuerKeyError;
 
 #[cfg(test)]
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -43,6 +46,25 @@ pub enum TrustError {
     IssuerLogEmpty(Box<DID>),
     #[error("status list at '{url}' is malformed: {reason}")]
     StatusListMalformed { url: String, reason: String },
+    #[error("status list at '{url}' is malformed: {source}")]
+    StatusListJws {
+        url: String,
+        #[source]
+        source: CompactJwsError,
+    },
+    #[error("status list at '{url}' is malformed: kid '{kid}' is invalid: {source}")]
+    StatusListKid {
+        url: String,
+        kid: String,
+        #[source]
+        source: KeyIdError,
+    },
+    #[error("status list at '{url}': issuer key resolution: {source}")]
+    StatusListIssuerKey {
+        url: String,
+        #[source]
+        source: IssuerKeyError,
+    },
     #[error("status list signature verification failed")]
     StatusListSignatureInvalid,
     #[error(transparent)]
