@@ -8,7 +8,6 @@ use super::RegistryError;
 // reporting more pages.
 const MAX_PAGES: u32 = 50;
 
-/// One page of a paginated registry list: `{"content": [...], "page": {...}}`.
 #[derive(Deserialize)]
 pub(crate) struct ListPage<T> {
     pub(crate) content: Vec<T>,
@@ -23,7 +22,7 @@ pub(crate) struct PageInfo {
 }
 
 impl PageInfo {
-    /// Whether this is the last page. An empty list reports zero pages.
+    // An empty list reports zero pages, hence `>=`.
     pub(crate) fn is_last(&self) -> bool {
         self.number + 1 >= self.total_pages
     }
