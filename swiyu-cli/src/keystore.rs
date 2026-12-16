@@ -276,36 +276,43 @@ impl KeyStoreEntry {
     /// in-memory private keys are dropped immediately after the files are written.
     pub fn add_version(&self, staged: StagedKeys) -> KeyStoreResult<u32> {
         let next = self.latest_version()? + 1;
-        let snapshot_dir = self.entry_dir.join(format!("{next:04}"));
-        fs::create_dir_all(&snapshot_dir)?;
+        self.write_snapshot(next, staged)?;
+        Ok(next)
+    }
 
+    fn write_snapshot(&self, version: u32, staged: StagedKeys) -> KeyStoreResult<()> {
+        fs::create_dir_all(self.snapshot_dir(version))?;
+        let private = true;
+        let public = false;
         write_private_key_eddsa(
             &staged.authorized_signing,
-            &snapshot_dir.join("authorized-private.pem"),
+            &self.key_path(version, KeyRole::Authorized, private),
         )?;
         write_public_key_eddsa(
             &staged.authorized_verifying,
-            &snapshot_dir.join("authorized-public.pem"),
+            &self.key_path(version, KeyRole::Authorized, public),
         )?;
         write_private_key_ecdsa(
             &staged.authentication_signing,
-            &snapshot_dir.join("authentication-private.pem"),
+            &self.key_path(version, KeyRole::Authentication, private),
         )?;
         write_public_key_ecdsa(
             &staged.authentication_verifying,
-            &snapshot_dir.join("authentication-public.pem"),
+            &self.key_path(version, KeyRole::Authentication, public),
         )?;
         write_private_key_ecdsa(
             &staged.assertion_signing,
-            &snapshot_dir.join("assertion-private.pem"),
+            &self.key_path(version, KeyRole::Assertion, private),
         )?;
         write_public_key_ecdsa(
             &staged.assertion_verifying,
-            &snapshot_dir.join("assertion-public.pem"),
+            &self.key_path(version, KeyRole::Assertion, public),
         )?;
-
-        debug!("wrote new key store version: {}", snapshot_dir.display());
-        Ok(next)
+        debug!(
+            "wrote key store version: {}",
+            self.snapshot_dir(version).display()
+        );
+        Ok(())
     }
 
     fn resolve_version(&self, version: Option<u32>) -> KeyStoreResult<u32> {
@@ -315,10 +322,13 @@ impl KeyStoreEntry {
         }
     }
 
+    fn snapshot_dir(&self, version: u32) -> PathBuf {
+        self.entry_dir.join(format!("{version:04}"))
+    }
+
     fn key_path(&self, version: u32, role: KeyRole, private: bool) -> PathBuf {
         let visibility = if private { "private" } else { "public" };
-        self.entry_dir
-            .join(format!("{version:04}"))
+        self.snapshot_dir(version)
             .join(format!("{role}-{visibility}.pem"))
     }
 }
@@ -405,42 +415,14 @@ impl KeyStore {
         }
 
         debug!("committing keys for DID '{}' (hash: {})", did_str, hash);
-        let snapshot_dir = entry_dir.join("0001");
-        fs::create_dir_all(&snapshot_dir)?;
-
-        write_private_key_eddsa(
-            &staged.authorized_signing,
-            &snapshot_dir.join("authorized-private.pem"),
-        )?;
-        write_public_key_eddsa(
-            &staged.authorized_verifying,
-            &snapshot_dir.join("authorized-public.pem"),
-        )?;
-        write_private_key_ecdsa(
-            &staged.authentication_signing,
-            &snapshot_dir.join("authentication-private.pem"),
-        )?;
-        write_public_key_ecdsa(
-            &staged.authentication_verifying,
-            &snapshot_dir.join("authentication-public.pem"),
-        )?;
-        write_private_key_ecdsa(
-            &staged.assertion_signing,
-            &snapshot_dir.join("assertion-private.pem"),
-        )?;
-        write_public_key_ecdsa(
-            &staged.assertion_verifying,
-            &snapshot_dir.join("assertion-public.pem"),
-        )?;
-
-        fs::write(entry_dir.join("did.txt"), &did_str)?;
-        debug!("wrote keys to {}", snapshot_dir.display());
-
-        Ok(KeyStoreEntry {
+        let entry = KeyStoreEntry {
             hash,
             did: did.clone(),
             entry_dir,
-        })
+        };
+        entry.write_snapshot(1, staged)?;
+        fs::write(entry.entry_dir.join("did.txt"), &did_str)?;
+        Ok(entry)
     }
 
     /// Looks up the entry for `did`. Returns `Ok(None)` if no entry exists.
