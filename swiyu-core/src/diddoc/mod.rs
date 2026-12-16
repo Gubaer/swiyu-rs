@@ -83,6 +83,24 @@ pub enum VerificationMethodOrRef {
     Reference(String),
 }
 
+/// A verification relationship of a DID document: the purpose for which its
+/// verification methods may be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerificationRelationship {
+    Authentication,
+    AssertionMethod,
+}
+
+impl VerificationRelationship {
+    /// The property name in the DID document (`authentication`, `assertionMethod`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Authentication => "authentication",
+            Self::AssertionMethod => "assertionMethod",
+        }
+    }
+}
+
 /// A network endpoint through which the DID subject can be reached or interacted with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Service {
@@ -297,6 +315,28 @@ impl DIDDoc {
 
     pub fn capability_delegation(&self) -> &[VerificationMethodOrRef] {
         &self.capability_delegation
+    }
+
+    /// The verification methods in `relationship`, with references resolved
+    /// against `verificationMethod`. A reference to a method the document
+    /// does not declare is skipped.
+    pub fn methods_for(&self, relationship: VerificationRelationship) -> Vec<&VerificationMethod> {
+        let entries = match relationship {
+            VerificationRelationship::Authentication => &self.authentication,
+            VerificationRelationship::AssertionMethod => &self.assertion_method,
+        };
+        let mut methods = Vec::new();
+        for entry in entries {
+            match entry {
+                VerificationMethodOrRef::Embedded(method) => methods.push(method.as_ref()),
+                VerificationMethodOrRef::Reference(id) => {
+                    if let Some(method) = self.verification_method.iter().find(|m| m.id() == id) {
+                        methods.push(method);
+                    }
+                }
+            }
+        }
+        methods
     }
 
     pub fn service(&self) -> &[Service] {
@@ -704,6 +744,38 @@ mod tests {
             &doc.authentication()[1],
             VerificationMethodOrRef::Embedded(_)
         ));
+    }
+
+    #[test]
+    fn methods_for_resolves_references_and_keeps_embedded_methods() {
+        let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
+        let ids: Vec<&str> = doc
+            .methods_for(VerificationRelationship::Authentication)
+            .iter()
+            .map(|method| method.id())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "did:webvh:abc123:example.com#key-1",
+                "did:webvh:abc123:example.com#key-2"
+            ]
+        );
+        assert!(
+            doc.methods_for(VerificationRelationship::AssertionMethod)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn methods_for_skips_dangling_references() {
+        let doc = DIDDoc::new("did:webvh:abc123:example.com".into()).add_authentication(
+            VerificationMethodOrRef::Reference("did:webvh:abc123:example.com#missing".into()),
+        );
+        assert!(
+            doc.methods_for(VerificationRelationship::Authentication)
+                .is_empty()
+        );
     }
 
     #[test]

@@ -15,13 +15,13 @@ use serde_json::json;
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{
-    DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationMethodOrRef,
+    DIDDoc, DIDDocError, PublicKey, PublicKeyJWK, VerificationMethod, VerificationRelationship,
 };
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError};
 use crate::cmd::{ResolveError, resolve_entry};
-use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, key_role_file_stem};
 
 pub struct CreatePopArgs {
     pub did: String,
@@ -172,16 +172,12 @@ fn resolve_role(
     version: Option<u32>,
     input: Option<&Path>,
 ) -> Result<(String, Signer), CreatePopError> {
-    let (relationship, role_name) = match role {
-        KeyRole::Authorized => {
-            let signing_key = entry.load_eddsa(role, version)?;
-            let pub_bytes = signing_key.verifying_key().to_bytes();
-            let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
-            let kid = format!("did:key:{multikey}#{multikey}");
-            return Ok((kid, Signer::Eddsa(signing_key)));
-        }
-        KeyRole::Authentication => (Relationship::Authentication, "authentication"),
-        KeyRole::Assertion => (Relationship::AssertionMethod, "assertion"),
+    let Some(relationship) = role.relationship() else {
+        let signing_key = entry.load_eddsa(role, version)?;
+        let pub_bytes = signing_key.verifying_key().to_bytes();
+        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
+        let kid = format!("did:key:{multikey}#{multikey}");
+        return Ok((kid, Signer::Eddsa(signing_key)));
     };
     let signing_key = entry.load_ecdsa(role, version)?;
 
@@ -201,7 +197,7 @@ fn resolve_role(
     match find_key_id(&document, relationship, signing_key.verifying_key()) {
         Some(kid) => Ok((kid, Signer::Ecdsa(signing_key))),
         None => Err(CreatePopError::KeyNotInDidDocument {
-            role: role_name,
+            role: key_role_file_stem(role),
             relationship: relationship.name(),
             did,
             version,
@@ -209,47 +205,18 @@ fn resolve_role(
     }
 }
 
-#[derive(Clone, Copy)]
-enum Relationship {
-    Authentication,
-    AssertionMethod,
-}
-
-impl Relationship {
-    fn name(self) -> &'static str {
-        match self {
-            Relationship::Authentication => "authentication",
-            Relationship::AssertionMethod => "assertionMethod",
-        }
-    }
-}
-
 /// The id of the verification method in `relationship` whose public key is
 /// `key`.
 fn find_key_id(
     document: &DIDDoc,
-    relationship: Relationship,
+    relationship: VerificationRelationship,
     key: &EcdsaVerifyingKey,
 ) -> Option<String> {
-    let references = match relationship {
-        Relationship::Authentication => document.authentication(),
-        Relationship::AssertionMethod => document.assertion_method(),
-    };
-    for reference in references {
-        let method = match reference {
-            VerificationMethodOrRef::Embedded(method) => Some(method.as_ref()),
-            VerificationMethodOrRef::Reference(id) => document
-                .verification_method()
-                .iter()
-                .find(|method| method.id() == id),
-        };
-        if let Some(method) = method
-            && holds_p256_key(method, key)
-        {
-            return Some(method.id().to_string());
-        }
-    }
-    None
+    document
+        .methods_for(relationship)
+        .into_iter()
+        .find(|method| holds_p256_key(method, key))
+        .map(|method| method.id().to_string())
 }
 
 fn holds_p256_key(method: &VerificationMethod, key: &EcdsaVerifyingKey) -> bool {
