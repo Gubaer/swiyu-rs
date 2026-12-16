@@ -308,7 +308,11 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .max("VERSION-TIME".len());
 
     let did_str = log.did();
-    let keystore_hash = did_str.as_deref().and_then(|d| keystore_hash_for(store, d));
+    let keystore_hash = did_str
+        .as_deref()
+        .and_then(|did| DID::from_str(did).ok())
+        .and_then(|did| store.lookup(&did).ok().flatten())
+        .map(|entry| entry.hash().to_string());
 
     let mut out = io::stdout().lock();
     writeln!(
@@ -352,15 +356,6 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .map_err(LogError::WriteStdout)?;
     }
     Ok(())
-}
-
-fn keystore_hash_for(store: &KeyStore, did: &str) -> Option<String> {
-    let parsed = DID::from_str(did).ok()?;
-    store
-        .lookup(&parsed)
-        .ok()
-        .flatten()
-        .map(|e| e.hash().to_string())
 }
 
 fn write_show(
