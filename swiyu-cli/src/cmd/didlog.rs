@@ -170,7 +170,13 @@ impl PersistedDIDLog {
                 (text, Some(path), None)
             }
         };
-        let raw_lines = collect_raw_lines(&text);
+        // Skip blank lines exactly like `DIDLog::from_str`, so that
+        // `raw_lines[i]` is the source of `log.entries()[i]`.
+        let raw_lines = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
+            .collect();
         let log = parse_and_verify(&text, target_did.as_ref())?;
         Ok(Self {
             raw_lines,
@@ -210,13 +216,6 @@ fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogEr
     log.verify(&expected_did)?;
     debug!("DID log signature chain verified");
     Ok(())
-}
-
-fn collect_raw_lines(text: &str) -> Vec<String> {
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 fn fetch_log(url: &str) -> Result<String, LogError> {
@@ -504,8 +503,16 @@ mod tests {
     }
 
     #[test]
-    fn collect_raw_lines_skips_blanks() {
-        let text = "a\n\nb\n   \nc\n";
-        assert_eq!(collect_raw_lines(text), vec!["a", "b", "c"]);
+    fn raw_lines_skip_blank_lines_like_the_parsed_log() {
+        let entry =
+            include_str!("../../../swiyu-core/tests/fixtures/valid_webvh_log.jsonl").trim_end();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("did.jsonl");
+        fs::write(&path, format!("\n   \n{entry}\n\n")).unwrap();
+
+        let persisted = PersistedDIDLog::load(DIDLogSource::File(path)).unwrap();
+
+        assert_eq!(persisted.raw_lines, vec![entry.to_string()]);
+        assert_eq!(persisted.log.entries().len(), 1);
     }
 }
