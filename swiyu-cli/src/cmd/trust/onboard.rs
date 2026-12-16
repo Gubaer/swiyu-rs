@@ -159,6 +159,7 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+    use crate::keystore::StagedKeys;
 
     fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
         ProofOfPossessionChallenge {
@@ -173,7 +174,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(directory.path()).unwrap();
         store
-            .commit(KeyStore::generate().unwrap(), &DID::from_str(did).unwrap())
+            .commit(StagedKeys::generate(), &DID::from_str(did).unwrap())
             .unwrap();
         (directory, store)
     }

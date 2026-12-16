@@ -387,7 +387,7 @@ mod tests {
     use super::*;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
-    use crate::keystore::KeyStoreEntry;
+    use crate::keystore::{KeyStoreEntry, StagedKeys};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::Signer as _;
     use ed25519_dalek::SigningKey as Ed25519SigningKey;
@@ -404,9 +404,7 @@ mod tests {
     fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry) {
         let dir = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(dir.path()).unwrap();
-        let entry = store
-            .commit(KeyStore::generate().unwrap(), &test_did())
-            .unwrap();
+        let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
         (dir, store, entry)
     }
 
