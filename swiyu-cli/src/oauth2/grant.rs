@@ -8,6 +8,8 @@ use zeroize::Zeroizing;
 use super::OAuth2Error;
 use super::credentials::ClientCredentials;
 
+const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(super) struct GrantResponse {
     pub(super) access_token: Zeroizing<String>,
     /// The rotated refresh token. The realm normally returns one; `None` means
@@ -24,7 +26,7 @@ pub(super) async fn refresh_token_grant(
     refresh_token: &str,
 ) -> Result<GrantResponse, OAuth2Error> {
     let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(TOKEN_REQUEST_TIMEOUT)
         .build()
         .map_err(OAuth2Error::Transport)?;
 

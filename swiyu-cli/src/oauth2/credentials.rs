@@ -1,6 +1,6 @@
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::Value;
+use std::str::FromStr;
+
+use swiyu_core::jws::CompactJws;
 use zeroize::Zeroizing;
 
 use super::OAuth2Error;
@@ -202,10 +202,8 @@ fn read_token_url(lookup: &impl Fn(&str) -> Option<String>) -> Result<String, OA
 /// Reads the `exp` claim of a JWT without verifying its signature. Only used to
 /// give a clear message for an expired token; the registry does the real check.
 fn jwt_expiry(token: &str) -> Option<u64> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
-    let claims: Value = serde_json::from_slice(&bytes).ok()?;
-    claims.get("exp")?.as_u64()
+    let jws = CompactJws::from_str(token).ok()?;
+    jws.payload.get("exp")?.as_u64()
 }
 
 #[cfg(test)]
@@ -213,6 +211,8 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
     const NOW: u64 = 1_800_000_000;
     const TOKEN_URL: &str = "https://keycloak.example/token";
@@ -228,7 +228,8 @@ mod tests {
     fn jwt_with_expiry(exp: u64) -> String {
         let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256"}"#);
         let payload = URL_SAFE_NO_PAD.encode(format!(r#"{{"exp":{exp}}}"#));
-        format!("{header}.{payload}.signature")
+        let signature = URL_SAFE_NO_PAD.encode(b"signature");
+        format!("{header}.{payload}.{signature}")
     }
 
     fn generic_set() -> Vec<(&'static str, &'static str)> {

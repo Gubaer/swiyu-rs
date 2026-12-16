@@ -279,6 +279,15 @@ pub struct StatusList {
     bytes: Vec<u8>,
 }
 
+// The IETF draft reserves the other widths.
+fn check_bits(bits: u8) -> Result<(), StatusListError> {
+    if bits == 1 || bits == 2 {
+        Ok(())
+    } else {
+        Err(StatusListError::UnsupportedBits(bits))
+    }
+}
+
 impl StatusList {
     /// Constructs an all-zero status list of the given width and capacity.
     ///
@@ -287,9 +296,7 @@ impl StatusList {
     /// of 8 — partial trailing bytes are disallowed so that
     /// [`Self::len`] always equals the capacity the caller asked for.
     pub fn new(bits: u8, capacity: u64) -> Result<Self, StatusListError> {
-        if bits != 1 && bits != 2 {
-            return Err(StatusListError::UnsupportedBits(bits));
-        }
+        check_bits(bits)?;
         let total_bits = capacity
             .checked_mul(bits as u64)
             .ok_or(StatusListError::InvalidCapacity { capacity, bits })?;
@@ -309,9 +316,7 @@ impl StatusList {
     /// any `bytes.len()` is accepted and yields a list whose
     /// [`Self::len`] is `bytes.len() * (8 / bits)`.
     pub fn from_raw(bits: u8, bytes: Vec<u8>) -> Result<Self, StatusListError> {
-        if bits != 1 && bits != 2 {
-            return Err(StatusListError::UnsupportedBits(bits));
-        }
+        check_bits(bits)?;
         Ok(Self { bits, bytes })
     }
 
@@ -421,9 +426,7 @@ impl TryFrom<&Value> for StatusList {
                 .and_then(|n| u8::try_from(n).ok())
                 .ok_or(StatusListError::InvalidFieldType("bits"))
         })?;
-        if bits != 1 && bits != 2 {
-            return Err(StatusListError::UnsupportedBits(bits));
-        }
+        check_bits(bits)?;
         let lst = obj
             .get("lst")
             .ok_or(StatusListError::MissingField("lst"))?

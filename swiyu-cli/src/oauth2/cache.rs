@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -38,9 +37,7 @@ pub(super) struct CacheEntry {
 impl TokenCache {
     /// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
     pub(super) fn default_path() -> Result<PathBuf, OAuth2Error> {
-        if let Ok(path) = env::var(CACHE_PATH_VARIABLE)
-            && !path.trim().is_empty()
-        {
+        if let Some(path) = super::environment_variable(CACHE_PATH_VARIABLE) {
             return Ok(PathBuf::from(path));
         }
         let home = dirs::home_dir().ok_or(OAuth2Error::HomeDirNotFound)?;
