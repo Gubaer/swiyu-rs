@@ -86,22 +86,29 @@ pub(super) fn load(path: &Path) -> Result<TokenCache, OAuth2Error> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(TokenCache::default()),
-        Err(error) => return Err(cache_error(path, error.to_string())),
+        Err(source) => {
+            return Err(OAuth2Error::CacheRead {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
     };
-    serde_json::from_str(&contents).map_err(|error| {
-        cache_error(
-            path,
-            format!("cannot parse ({error}); delete the file to start over"),
-        )
+    serde_json::from_str(&contents).map_err(|source| OAuth2Error::CacheParse {
+        path: path.to_path_buf(),
+        source,
     })
 }
 
 /// Writes the cache to a temporary sibling file and renames it into place, so
 /// an interrupted run never leaves a truncated cache behind.
 pub(super) fn save(path: &Path, cache: &TokenCache) -> Result<(), OAuth2Error> {
-    let json = serde_json::to_string_pretty(cache)
-        .map_err(|error| cache_error(path, error.to_string()))?;
-    write_private_file(path, json.as_bytes()).map_err(|error| cache_error(path, error.to_string()))
+    // The cache is a map with string keys holding plain strings and integers,
+    // which serde_json always serialises. So expect() is fine.
+    let json = serde_json::to_string_pretty(cache).expect("token cache serialises to JSON");
+    write_private_file(path, json.as_bytes()).map_err(|source| OAuth2Error::CacheWrite {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 // NamedTempFile creates the file with mode 0600 on Unix, so the tokens are
@@ -117,13 +124,6 @@ fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     file.write_all(contents)?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
-}
-
-fn cache_error(path: &Path, reason: String) -> OAuth2Error {
-    OAuth2Error::Cache {
-        path: path.to_path_buf(),
-        reason,
-    }
 }
 
 #[cfg(test)]
@@ -192,7 +192,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("tokens.json");
         std::fs::write(&path, "not json").unwrap();
-        assert!(matches!(load(&path), Err(OAuth2Error::Cache { .. })));
+        assert!(matches!(load(&path), Err(OAuth2Error::CacheParse { .. })));
     }
 
     #[test]

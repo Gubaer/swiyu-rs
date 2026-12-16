@@ -51,8 +51,27 @@ pub enum OAuth2Error {
     Transport(String),
     #[error("token endpoint decode: {0}")]
     Decode(String),
-    #[error("token cache {}: {reason}", path.display())]
-    Cache { path: PathBuf, reason: String },
+    #[error("cannot read token cache {}: {source}", path.display())]
+    CacheRead {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(
+        "cannot parse token cache {} ({source}); delete the file to start over",
+        path.display()
+    )]
+    CacheParse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("cannot write token cache {}: {source}", path.display())]
+    CacheWrite {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("cannot resolve home directory for the token cache")]
     HomeDirNotFound,
 }
