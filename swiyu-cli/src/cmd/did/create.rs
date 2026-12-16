@@ -12,8 +12,9 @@ use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 
 use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 
-use super::{new_ecdsa_key, new_eddsa_key, version_time};
-use crate::cmd::{RegistryArgsError, require_registry_credentials};
+use super::{
+    RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials, version_time,
+};
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, SwiyuError};
@@ -113,7 +114,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
             let (partner_id, registry_url) = require_registry_credentials(
                 args.partner_id.clone(),
                 args.registry_url.clone(),
-                "",
+                false,
             )?;
             let allocation = obtain_identifier_entry(&args, partner_id, registry_url)?;
             debug!(

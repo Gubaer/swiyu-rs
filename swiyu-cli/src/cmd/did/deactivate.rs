@@ -48,7 +48,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: LogUpdateArgs) -> Result<(), Deact
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::RegistryArgsError;
+    use crate::cmd::did::RegistryArgsError;
     use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
     use std::fs;
@@ -145,7 +145,7 @@ mod tests {
         assert!(matches!(
             cmd_deactivate(&store, args),
             Err(DeactivateError::Update(LogUpdateError::RegistryArgs(
-                RegistryArgsError::PartnerIdMissing(_)
+                RegistryArgsError::PartnerIdMissing { .. }
             )))
         ));
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);

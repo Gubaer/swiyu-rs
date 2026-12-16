@@ -19,13 +19,52 @@ use swiyu_core::didlog::entry_edits::finish_update_entry;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, WriteLogError};
-use crate::cmd::{RegistryArgsError, require_registry_credentials};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
 };
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
+
+// The SWIYU identifier registry settings are missing. `no_publish_possible`
+// adds the hint that `--no-publish` avoids the registry: true for `did rotate`
+// and `did deactivate`, false for `did create`, which always needs the registry.
+#[derive(Debug, thiserror::Error)]
+pub enum RegistryArgsError {
+    #[error(
+        "provide --partner-id or set SWIYU_PARTNER_ID{}",
+        no_publish_hint(*no_publish_possible)
+    )]
+    PartnerIdMissing { no_publish_possible: bool },
+    #[error(
+        "provide --registry-url or set SWIYU_IDENTIFIER_REGISTRY_URL{}",
+        no_publish_hint(*no_publish_possible)
+    )]
+    RegistryUrlMissing { no_publish_possible: bool },
+}
+
+fn no_publish_hint(no_publish_possible: bool) -> &'static str {
+    if no_publish_possible {
+        " (or use --no-publish)"
+    } else {
+        ""
+    }
+}
+
+// Returns the partner ID and registry URL, or which of them is missing.
+fn require_registry_credentials(
+    partner_id: Option<String>,
+    registry_url: Option<String>,
+    no_publish_possible: bool,
+) -> Result<(String, String), RegistryArgsError> {
+    let partner_id = partner_id.ok_or(RegistryArgsError::PartnerIdMissing {
+        no_publish_possible,
+    })?;
+    let registry_url = registry_url.ok_or(RegistryArgsError::RegistryUrlMissing {
+        no_publish_possible,
+    })?;
+    Ok((partner_id, registry_url))
+}
 
 // A new Ed25519 key for `role`: read from `pem_file`, or generated if none is given.
 pub(super) fn new_eddsa_key(
@@ -155,7 +194,7 @@ impl LogUpdate {
             Some(require_registry_credentials(
                 args.partner_id,
                 args.registry_url,
-                " (or use --no-publish)",
+                true,
             )?)
         };
 
