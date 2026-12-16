@@ -68,11 +68,7 @@ impl TokenCache {
 
 pub(super) fn seed_sha256(bootstrap_refresh_token: &str) -> String {
     let digest = Sha256::digest(bootstrap_refresh_token.as_bytes());
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        hex.push_str(&format!("{byte:02x}"));
-    }
-    hex
+    format!("{digest:x}")
 }
 
 /// `SWIYU_CLI_TOKEN_CACHE` if set, otherwise `~/.swiyu-cli/tokens.json`.
@@ -160,6 +156,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let cache = load(&directory.path().join("tokens.json")).unwrap();
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn seed_sha256_is_lowercase_hex() {
+        assert_eq!(
+            seed_sha256("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
