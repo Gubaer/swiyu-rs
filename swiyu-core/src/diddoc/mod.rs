@@ -376,39 +376,31 @@ impl From<DIDDoc> for Value {
             map.insert("controller".into(), string_or_array_value(&doc.controller));
         }
         if !doc.verification_method.is_empty() {
-            let vms: Vec<Value> = doc.verification_method.iter().map(vm_to_json).collect();
+            let vms: Vec<Value> = doc.verification_method.iter().map(Value::from).collect();
             map.insert("verificationMethod".into(), Value::Array(vms));
         }
         if !doc.authentication.is_empty() {
-            let arr: Vec<Value> = doc.authentication.iter().map(vm_or_ref_to_json).collect();
+            let arr: Vec<Value> = doc.authentication.iter().map(Value::from).collect();
             map.insert("authentication".into(), Value::Array(arr));
         }
         if !doc.assertion_method.is_empty() {
-            let arr: Vec<Value> = doc.assertion_method.iter().map(vm_or_ref_to_json).collect();
+            let arr: Vec<Value> = doc.assertion_method.iter().map(Value::from).collect();
             map.insert("assertionMethod".into(), Value::Array(arr));
         }
         if !doc.key_agreement.is_empty() {
-            let arr: Vec<Value> = doc.key_agreement.iter().map(vm_or_ref_to_json).collect();
+            let arr: Vec<Value> = doc.key_agreement.iter().map(Value::from).collect();
             map.insert("keyAgreement".into(), Value::Array(arr));
         }
         if !doc.capability_invocation.is_empty() {
-            let arr: Vec<Value> = doc
-                .capability_invocation
-                .iter()
-                .map(vm_or_ref_to_json)
-                .collect();
+            let arr: Vec<Value> = doc.capability_invocation.iter().map(Value::from).collect();
             map.insert("capabilityInvocation".into(), Value::Array(arr));
         }
         if !doc.capability_delegation.is_empty() {
-            let arr: Vec<Value> = doc
-                .capability_delegation
-                .iter()
-                .map(vm_or_ref_to_json)
-                .collect();
+            let arr: Vec<Value> = doc.capability_delegation.iter().map(Value::from).collect();
             map.insert("capabilityDelegation".into(), Value::Array(arr));
         }
         if !doc.service.is_empty() {
-            let services: Vec<Value> = doc.service.iter().map(service_to_json).collect();
+            let services: Vec<Value> = doc.service.iter().map(Value::from).collect();
             map.insert("service".into(), Value::Array(services));
         }
 
@@ -460,40 +452,46 @@ impl TryFrom<&Value> for DIDDoc {
 
 // --- serialization helpers ---
 
-fn vm_to_json(vm: &VerificationMethod) -> Value {
-    let mut map = Map::new();
-    map.insert("id".into(), json!(vm.id));
-    map.insert("type".into(), json!(vm.type_));
-    map.insert("controller".into(), json!(vm.controller));
-    match &vm.public_key {
-        PublicKey::Jwk(jwk) => {
-            map.insert("publicKeyJwk".into(), Value::from(jwk.as_ref().clone()));
+impl From<&VerificationMethod> for Value {
+    fn from(vm: &VerificationMethod) -> Self {
+        let mut map = Map::new();
+        map.insert("id".into(), json!(vm.id));
+        map.insert("type".into(), json!(vm.type_));
+        map.insert("controller".into(), json!(vm.controller));
+        match &vm.public_key {
+            PublicKey::Jwk(jwk) => {
+                map.insert("publicKeyJwk".into(), Value::from(jwk.as_ref().clone()));
+            }
+            PublicKey::Multibase(mb) => {
+                map.insert("publicKeyMultibase".into(), json!(mb.to_string()));
+            }
         }
-        PublicKey::Multibase(mb) => {
-            map.insert("publicKeyMultibase".into(), json!(mb.to_string()));
-        }
-    }
-    Value::Object(map)
-}
-
-fn vm_or_ref_to_json(v: &VerificationMethodOrRef) -> Value {
-    match v {
-        VerificationMethodOrRef::Embedded(vm) => vm_to_json(vm),
-        VerificationMethodOrRef::Reference(s) => json!(s),
+        Value::Object(map)
     }
 }
 
-fn service_to_json(s: &Service) -> Value {
-    let type_value = if s.type_.len() == 1 {
-        json!(s.type_[0])
-    } else {
-        json!(s.type_)
-    };
-    json!({
-        "id": s.id,
-        "type": type_value,
-        "serviceEndpoint": s.service_endpoint,
-    })
+impl From<&VerificationMethodOrRef> for Value {
+    fn from(v: &VerificationMethodOrRef) -> Self {
+        match v {
+            VerificationMethodOrRef::Embedded(vm) => Value::from(vm.as_ref()),
+            VerificationMethodOrRef::Reference(s) => json!(s),
+        }
+    }
+}
+
+impl From<&Service> for Value {
+    fn from(s: &Service) -> Self {
+        let type_value = if s.type_.len() == 1 {
+            json!(s.type_[0])
+        } else {
+            json!(s.type_)
+        };
+        json!({
+            "id": s.id,
+            "type": type_value,
+            "serviceEndpoint": s.service_endpoint,
+        })
+    }
 }
 
 // Serialize a list as a bare string when it has one element, array otherwise.
@@ -574,7 +572,7 @@ fn parse_vm_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<Verif
             .as_array()
             .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be an array")))?,
     };
-    arr.iter().map(vm_from_json).collect()
+    arr.iter().map(VerificationMethod::try_from).collect()
 }
 
 fn parse_vm_or_ref_array(
@@ -587,7 +585,7 @@ fn parse_vm_or_ref_array(
             .as_array()
             .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be an array")))?,
     };
-    arr.iter().map(vm_or_ref_from_json).collect()
+    arr.iter().map(VerificationMethodOrRef::try_from).collect()
 }
 
 fn parse_service_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<Service>> {
@@ -597,74 +595,88 @@ fn parse_service_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<
             .as_array()
             .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be an array")))?,
     };
-    arr.iter().map(service_from_json).collect()
+    arr.iter().map(Service::try_from).collect()
 }
 
-fn vm_from_json(v: &Value) -> DIDDocResult<VerificationMethod> {
-    let obj = v.as_object().ok_or_else(|| {
-        DIDDocError::InvalidFieldType("verification method must be an object".into())
-    })?;
-    let id = required_string(obj, "id")?;
-    let type_ = required_string(obj, "type")?;
-    let controller = required_string(obj, "controller")?;
-    let public_key = if let Some(jwk) = obj.get("publicKeyJwk") {
-        PublicKey::Jwk(Box::new(PublicKeyJWK::try_from(jwk)?))
-    } else if let Some(mb) = obj.get("publicKeyMultibase").and_then(|v| v.as_str()) {
-        PublicKey::Multibase(PublicKeyMultibase::from_str(mb)?)
-    } else {
-        return Err(DIDDocError::MissingField(
-            "verification method must have 'publicKeyJwk' or 'publicKeyMultibase'".into(),
-        ));
-    };
-    Ok(VerificationMethod {
-        id,
-        type_,
-        controller,
-        public_key,
-    })
-}
+impl TryFrom<&Value> for VerificationMethod {
+    type Error = DIDDocError;
 
-fn vm_or_ref_from_json(v: &Value) -> DIDDocResult<VerificationMethodOrRef> {
-    if let Some(s) = v.as_str() {
-        Ok(VerificationMethodOrRef::Reference(s.to_string()))
-    } else {
-        Ok(VerificationMethodOrRef::Embedded(Box::new(vm_from_json(
-            v,
-        )?)))
+    fn try_from(v: &Value) -> DIDDocResult<Self> {
+        let obj = v.as_object().ok_or_else(|| {
+            DIDDocError::InvalidFieldType("verification method must be an object".into())
+        })?;
+        let id = required_string(obj, "id")?;
+        let type_ = required_string(obj, "type")?;
+        let controller = required_string(obj, "controller")?;
+        let public_key = if let Some(jwk) = obj.get("publicKeyJwk") {
+            PublicKey::Jwk(Box::new(PublicKeyJWK::try_from(jwk)?))
+        } else if let Some(mb) = obj.get("publicKeyMultibase").and_then(|v| v.as_str()) {
+            PublicKey::Multibase(PublicKeyMultibase::from_str(mb)?)
+        } else {
+            return Err(DIDDocError::MissingField(
+                "verification method must have 'publicKeyJwk' or 'publicKeyMultibase'".into(),
+            ));
+        };
+        Ok(VerificationMethod {
+            id,
+            type_,
+            controller,
+            public_key,
+        })
     }
 }
 
-fn service_from_json(v: &Value) -> DIDDocResult<Service> {
-    let obj = v
-        .as_object()
-        .ok_or_else(|| DIDDocError::InvalidFieldType("service must be an object".into()))?;
-    let id = required_string(obj, "id")?;
-    let type_ = match obj.get("type") {
-        Some(Value::String(s)) => vec![s.clone()],
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .map(|v| {
-                v.as_str().map(|s| s.to_string()).ok_or_else(|| {
-                    DIDDocError::InvalidFieldType("service 'type' elements must be strings".into())
-                })
-            })
-            .collect::<DIDDocResult<Vec<_>>>()?,
-        Some(_) => {
-            return Err(DIDDocError::InvalidFieldType(
-                "service 'type' must be a string or array of strings".into(),
-            ));
+impl TryFrom<&Value> for VerificationMethodOrRef {
+    type Error = DIDDocError;
+
+    fn try_from(v: &Value) -> DIDDocResult<Self> {
+        if let Some(s) = v.as_str() {
+            Ok(VerificationMethodOrRef::Reference(s.to_string()))
+        } else {
+            Ok(VerificationMethodOrRef::Embedded(Box::new(
+                VerificationMethod::try_from(v)?,
+            )))
         }
-        None => return Err(DIDDocError::MissingField("service 'type'".into())),
-    };
-    let service_endpoint = obj
-        .get("serviceEndpoint")
-        .cloned()
-        .ok_or_else(|| DIDDocError::MissingField("serviceEndpoint".into()))?;
-    Ok(Service {
-        id,
-        type_,
-        service_endpoint,
-    })
+    }
+}
+
+impl TryFrom<&Value> for Service {
+    type Error = DIDDocError;
+
+    fn try_from(v: &Value) -> DIDDocResult<Self> {
+        let obj = v
+            .as_object()
+            .ok_or_else(|| DIDDocError::InvalidFieldType("service must be an object".into()))?;
+        let id = required_string(obj, "id")?;
+        let type_ = match obj.get("type") {
+            Some(Value::String(s)) => vec![s.clone()],
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .map(|v| {
+                    v.as_str().map(|s| s.to_string()).ok_or_else(|| {
+                        DIDDocError::InvalidFieldType(
+                            "service 'type' elements must be strings".into(),
+                        )
+                    })
+                })
+                .collect::<DIDDocResult<Vec<_>>>()?,
+            Some(_) => {
+                return Err(DIDDocError::InvalidFieldType(
+                    "service 'type' must be a string or array of strings".into(),
+                ));
+            }
+            None => return Err(DIDDocError::MissingField("service 'type'".into())),
+        };
+        let service_endpoint = obj
+            .get("serviceEndpoint")
+            .cloned()
+            .ok_or_else(|| DIDDocError::MissingField("serviceEndpoint".into()))?;
+        Ok(Service {
+            id,
+            type_,
+            service_endpoint,
+        })
+    }
 }
 
 #[cfg(test)]
