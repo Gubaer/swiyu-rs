@@ -1,0 +1,2 @@
+# Paths longer than `module::item` must be imported (see CLAUDE.md, "Imports and paths").
+absolute-paths-max-segments = 2

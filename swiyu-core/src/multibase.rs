@@ -4,13 +4,15 @@
 use std::error::Error;
 use std::fmt;
 
+use bs58::decode;
+
 const BASE58BTC_PREFIX: char = 'z';
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum MultibaseError {
     Empty,
     UnsupportedPrefix(char),
-    InvalidBase58(bs58::decode::Error),
+    InvalidBase58(decode::Error),
 }
 
 impl fmt::Display for MultibaseError {

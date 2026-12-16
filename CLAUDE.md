@@ -65,6 +65,35 @@ Write code for human readers first. A future engineer should be able to understa
 - Modules with submodules use `<module>/mod.rs`, with submodules as siblings (`<module>/<submodule>.rs`). Do not use the `<module>.rs` + sibling-directory form. Both are valid Rust; this codebase picks `mod.rs` for consistency with `domain/`, `persistence/`, etc.
 - Single-file modules without submodules stay as `<crate>/src/<module>.rs`.
 
+**Placement and reuse.**
+
+- Before writing a helper, search the workspace for one that already does the job. Extend or move the existing one instead of copying it into a second module.
+- Shared helpers live in the module that owns the concept: `atomic_file` for atomic writes, `cmd::file` for `--out`/stdout output, `cmd/did/mod.rs` for helpers shared by the `did` subcommands. A sibling command does not import helpers from another sibling command's file.
+- A function whose main input is a type defined in this workspace is a method or associated function of that type (`TokenCache::load`, `PersistedDIDLog::render`, `DID::registry_identifier`), not a free function taking the type as its first parameter. Logic about a domain type belongs in the crate that defines it — `DID` logic goes into swiyu-core, not the CLI.
+- Do not create a function with a single caller unless it names a non-obvious concept, encodes a format other code depends on, or is tested on its own. Two-line wrappers around another call are inlined.
+- A constant or format is defined once, by its owner, and reused from there (e.g. the key store hash length is owned by `keystore` — `HASH_LEN`, `is_entry_hash` — and not repeated as a literal `12` elsewhere).
+- Remove parameters, variants and imports that become unused; do not keep them with a leading `_`.
+
+**Types at the boundary.**
+
+- Parse CLI strings into domain types (`DID`, `PathBuf`, enums such as `DIDLogSource`) at the edge, then pass the typed values inward. Do not pass a `String` that a deeper function parses again, and do not format a typed value to a string only to parse it back.
+- Error variants keep the underlying error as `#[source]` / `#[from]` instead of `error.to_string()`. Because `main` prints only the top-level error, also include `{source}` in the variant's message.
+
+**Imports and paths.**
+
+- No path longer than `module::item` in code; this applies to `crate::` paths as much as to `std::` and external crates. It is enforced by `clippy::absolute_paths` (configured in `clippy.toml`).
+- Import types and traits directly. For functions, import the module and call `module::function` (`fs::write`, `env::var`, `atomic_file::write`).
+- Generic names keep their module: `io::Error`, `io::Result`, `fmt::Result`, `fmt::Formatter`. Names that clash get an alias that says which one it is (`EcdsaSigningKey`, `Ed25519SigningKey`).
+- Imports used only by tests go into the `#[cfg(test)]` module.
+
+**Naming.**
+
+- Name values by their role in the domain, not by the operation that uses them: `expected_did`, not `did_for_verify`; `PersistedDIDLog`, not `LoadedLog`.
+
+**Self-review before reporting done.**
+
+- After implementing a change, review your own diff against the rules in this file and against the existing code in the touched modules before reporting. Check specifically for: helpers that duplicate existing ones, free functions that should be methods, single-caller wrappers, stringly-typed parameters and errors, constants repeated from elsewhere, and unused parameters. Fix what you find, then report.
+
 ## Comments
 
 Write comments only when the *why* is not obvious from the code itself. Do not restate what the code does. Do not write module-level or function-level doc comments unless the item is part of a public API intended for external consumers.
@@ -89,3 +118,4 @@ Test files (under `tests/` and `examples/`) may carry a module-level `//!` heade
 - All code must pass `cargo fmt` and `cargo clippy -- -D warnings` without modification.
 - After every code change, run `cargo fmt --check && cargo clippy -- -D warnings` before reporting work as done. Never skip this, not even for small edits.
 - Do not suppress clippy lints with `#[allow(...)]` without a comment explaining the reason.
+- Workspace-wide lints are declared once in the root `Cargo.toml` under `[workspace.lints.clippy]`; every crate opts in with `[lints] workspace = true`. Lint settings live in `clippy.toml`. A new crate must opt in too.

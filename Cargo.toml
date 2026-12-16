@@ -5,3 +5,6 @@ members = [
     "swiyu-registries",
 ]
 resolver = "2"
+
+[workspace.lints.clippy]
+absolute_paths = "warn"

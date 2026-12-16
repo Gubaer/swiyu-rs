@@ -68,3 +68,6 @@ tracing-subscriber = { version = "0.3", optional = true }
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
 wiremock = "0.6"
+
+[lints]
+workspace = true
