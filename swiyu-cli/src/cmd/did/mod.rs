@@ -6,10 +6,11 @@ pub use create::{CreateArgs, cmd_create};
 pub use deactivate::cmd_deactivate;
 pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
+use p256::ecdsa::SigningKey as EcdsaSigningKey;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
@@ -19,8 +20,46 @@ use swiyu_core::didlog::entry_edits::finish_update_entry;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, WriteLogError};
 use crate::cmd::{RegistryArgsError, require_registry_credentials};
-use crate::keystore::{DIDTarget, KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::crypto::{
+    CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
+    read_private_key_eddsa,
+};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
+
+// A new Ed25519 key for `role`: read from `pem_file`, or generated if none is given.
+pub(super) fn new_eddsa_key(
+    role: KeyRole,
+    pem_file: Option<&Path>,
+) -> Result<Ed25519SigningKey, CryptoError> {
+    match pem_file {
+        Some(path) => {
+            debug!("importing {role} Ed25519 key from {}", path.display());
+            read_private_key_eddsa(path)
+        }
+        None => {
+            debug!("generating {role} Ed25519 key pair");
+            Ok(generate_eddsa_key_pair().0)
+        }
+    }
+}
+
+// A new P-256 key for `role`: read from `pem_file`, or generated if none is given.
+pub(super) fn new_ecdsa_key(
+    role: KeyRole,
+    pem_file: Option<&Path>,
+) -> Result<EcdsaSigningKey, CryptoError> {
+    match pem_file {
+        Some(path) => {
+            debug!("importing {role} P-256 key from {}", path.display());
+            read_private_key_ecdsa(path)
+        }
+        None => {
+            debug!("generating {role} P-256 key pair");
+            Ok(generate_ecdsa_key_pair().0)
+        }
+    }
+}
 
 // Where `did rotate` and `did deactivate` read the DID log from, and where the
 // log with the new entry goes.

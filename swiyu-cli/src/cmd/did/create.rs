@@ -12,13 +12,10 @@ use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 
 use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 
-use super::version_time;
+use super::{new_ecdsa_key, new_eddsa_key, version_time};
 use crate::cmd::{RegistryArgsError, require_registry_credentials};
-use crate::crypto::{
-    CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
-    read_private_key_eddsa,
-};
-use crate::keystore::{KeyStore, KeyStoreError, StagedKeys};
+use crate::crypto::CryptoError;
+use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, SwiyuError};
 
 pub struct CreateArgs {
@@ -307,47 +304,13 @@ fn url_to_did_components(url: &str) -> Result<(String, Option<String>), CreateEr
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
-    // Authorized key (Ed25519)
-    let authorized_signing = match &args.authorized_key {
-        Some(path) => {
-            debug!("importing authorized Ed25519 key from {}", path.display());
-            let key = read_private_key_eddsa(path).map_err(CreateError::AuthorizedKey)?;
-            debug!("derived authorized public key");
-            key
-        }
-        None => {
-            debug!("generating authorized Ed25519 key pair");
-            generate_eddsa_key_pair().0
-        }
-    };
-
-    // Authentication key (P-256)
-    let authentication_signing = match &args.authentication_key {
-        Some(path) => {
-            debug!("importing authentication P-256 key from {}", path.display());
-            let key = read_private_key_ecdsa(path).map_err(CreateError::AuthenticationKey)?;
-            debug!("derived authentication public key");
-            key
-        }
-        None => {
-            debug!("generating authentication P-256 key pair");
-            generate_ecdsa_key_pair().0
-        }
-    };
-
-    // Assertion key (P-256)
-    let assertion_signing = match &args.assertion_key {
-        Some(path) => {
-            debug!("importing assertion P-256 key from {}", path.display());
-            let key = read_private_key_ecdsa(path).map_err(CreateError::AssertionKey)?;
-            debug!("derived assertion public key");
-            key
-        }
-        None => {
-            debug!("generating assertion P-256 key pair");
-            generate_ecdsa_key_pair().0
-        }
-    };
+    let authorized_signing = new_eddsa_key(KeyRole::Authorized, args.authorized_key.as_deref())
+        .map_err(CreateError::AuthorizedKey)?;
+    let authentication_signing =
+        new_ecdsa_key(KeyRole::Authentication, args.authentication_key.as_deref())
+            .map_err(CreateError::AuthenticationKey)?;
+    let assertion_signing = new_ecdsa_key(KeyRole::Assertion, args.assertion_key.as_deref())
+        .map_err(CreateError::AssertionKey)?;
 
     // authentication and assertion must be different keys
     if args.authentication_key.is_some()

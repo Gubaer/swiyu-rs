@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tracing::debug;
@@ -7,11 +7,8 @@ use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
 use swiyu_core::didlog::DIDLogEntry;
 
-use super::{LogUpdate, LogUpdateArgs, LogUpdateError, version_time};
-use crate::crypto::{
-    CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
-    read_private_key_eddsa,
-};
+use super::{LogUpdate, LogUpdateArgs, LogUpdateError, new_ecdsa_key, new_eddsa_key, version_time};
+use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +177,15 @@ enum Action {
     Import(PathBuf),
 }
 
+impl Action {
+    fn pem_file(&self) -> Option<&Path> {
+        match self {
+            Action::Import(path) => Some(path),
+            Action::Keep | Action::Generate => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Plan {
     authorized: Action,
@@ -247,45 +253,30 @@ fn plan_rotation(args: &RotateArgs) -> Result<Plan, RotateError> {
 fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<StagedKeys, RotateError> {
     let authorized = match &plan.authorized {
         Action::Keep => entry.load_eddsa(KeyRole::Authorized, Some(version))?,
-        Action::Generate => {
-            debug!("generating new authorized Ed25519 key pair");
-            generate_eddsa_key_pair().0
-        }
-        Action::Import(p) => {
-            debug!("importing authorized Ed25519 key from {}", p.display());
-            read_private_key_eddsa(p).map_err(|source| RotateError::KeyImport {
+        action => new_eddsa_key(KeyRole::Authorized, action.pem_file()).map_err(|source| {
+            RotateError::KeyImport {
                 role: KeyRole::Authorized,
                 source,
-            })?
-        }
+            }
+        })?,
     };
     let authentication = match &plan.authentication {
         Action::Keep => entry.load_ecdsa(KeyRole::Authentication, Some(version))?,
-        Action::Generate => {
-            debug!("generating new authentication P-256 key pair");
-            generate_ecdsa_key_pair().0
-        }
-        Action::Import(p) => {
-            debug!("importing authentication P-256 key from {}", p.display());
-            read_private_key_ecdsa(p).map_err(|source| RotateError::KeyImport {
+        action => new_ecdsa_key(KeyRole::Authentication, action.pem_file()).map_err(|source| {
+            RotateError::KeyImport {
                 role: KeyRole::Authentication,
                 source,
-            })?
-        }
+            }
+        })?,
     };
     let assertion = match &plan.assertion {
         Action::Keep => entry.load_ecdsa(KeyRole::Assertion, Some(version))?,
-        Action::Generate => {
-            debug!("generating new assertion P-256 key pair");
-            generate_ecdsa_key_pair().0
-        }
-        Action::Import(p) => {
-            debug!("importing assertion P-256 key from {}", p.display());
-            read_private_key_ecdsa(p).map_err(|source| RotateError::KeyImport {
+        action => new_ecdsa_key(KeyRole::Assertion, action.pem_file()).map_err(|source| {
+            RotateError::KeyImport {
                 role: KeyRole::Assertion,
                 source,
-            })?
-        }
+            }
+        })?,
     };
     Ok(StagedKeys::from_parts(
         authorized,
@@ -301,7 +292,6 @@ mod tests {
     use crate::cmd::did::{CreateArgs, cmd_create};
     use serde_json::{Value, json};
     use std::fs;
-    use std::path::Path;
     use std::str::FromStr;
     use swiyu_core::did::DID;
 
