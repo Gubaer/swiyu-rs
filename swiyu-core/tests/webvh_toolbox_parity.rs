@@ -8,10 +8,13 @@
 //! requires the same SCID, the same entry hash and the same entry body. The
 //! proof itself is covered by the verifier tests in `didlog::verify`.
 
+use std::str::FromStr;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 
+use swiyu_core::did::DID;
 use swiyu_core::diddoc::public_keys::P256PublicKey;
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::{set_version_id, strip_proof_slot};
@@ -45,7 +48,7 @@ fn rebuild_preliminary_entry(fixture: &Value) -> Value {
     let version_time = fixture["versionTime"].as_str().unwrap();
     let entry = DIDLogEntry::new_genesis(
         update_key,
-        DID_PLACEHOLDER,
+        &DID::from_str(DID_PLACEHOLDER).unwrap(),
         &p256_key_of(fixture, 0),
         &p256_key_of(fixture, 1),
         version_time,

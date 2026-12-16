@@ -137,9 +137,11 @@ pub fn finish_update_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::did::DID;
     use crate::diddoc::public_keys::P256PublicKey;
     use crate::didlog::eddsa_jcs_2022_hash;
     use ed25519_dalek::Verifier;
+    use std::str::FromStr;
 
     fn signing_key() -> SigningKey {
         SigningKey::from_bytes(&[7u8; 32])
@@ -184,7 +186,7 @@ mod tests {
     fn finish_genesis_entry_substitutes_the_scid_everywhere() {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
-            "did:webvh:{SCID}:example.com",
+            &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
             &P256PublicKey {
                 x: [1; 32],
                 y: [2; 32],

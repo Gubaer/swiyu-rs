@@ -175,7 +175,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     let assertion = staged.assertion_key_coords();
     let key_ids = rotated_key_ids(last.did_doc(), &plan)?;
     let new_did_doc = DIDDoc::new_with_key_ids(
-        &did.to_string(),
+        &did,
         &authentication,
         &assertion,
         &key_ids.authentication,

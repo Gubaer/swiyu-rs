@@ -198,7 +198,7 @@ impl DIDLogEntry {
     /// converting from whatever keystore shape they use.
     pub fn new_genesis(
         authorized_multikey: &str,
-        did_placeholder: &str,
+        did_placeholder: &DID,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
         now: &str,
@@ -679,7 +679,7 @@ mod tests {
     fn new_genesis_carries_scid_placeholder() {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
-            "did:webvh:{SCID}:example.com",
+            &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
             &fixture_p256(),
             &fixture_p256(),
             "2026-05-03T12:00:00Z",
@@ -692,7 +692,7 @@ mod tests {
 
     fn fixture_did_doc() -> DIDDoc {
         DIDDoc::new_genesis(
-            "did:webvh:abc:example.com",
+            &DID::from_str("did:webvh:abc:example.com").unwrap(),
             &fixture_p256(),
             &fixture_p256(),
         )

@@ -140,14 +140,13 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 
     // --- placeholder DID (scid = None → displays as {SCID}) ---
     let did_placeholder = DID::try_new(None, domain.clone(), path.clone())?;
-    let did_placeholder_str = did_placeholder.to_string();
-    debug!("DID placeholder: {}", did_placeholder_str);
+    debug!("DID placeholder: {did_placeholder}");
 
     // --- genesis log entry (with {SCID} placeholders, no proof slot yet) ---
     let now = version_time(None);
     let entry_template = DIDLogEntry::new_genesis(
         &authorized_multikey,
-        &did_placeholder_str,
+        &did_placeholder,
         &staged.authentication_key_coords(),
         &staged.assertion_key_coords(),
         &now,

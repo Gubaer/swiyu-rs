@@ -7,6 +7,8 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::did::DID;
+
 pub type DIDDocResult<T> = Result<T, DIDDocError>;
 
 /// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
@@ -187,7 +189,7 @@ impl DIDDoc {
     /// Swiss profile: the document of [`Self::new_with_key_ids`] with the
     /// verification methods `#auth-key-01` and `#assert-key-01`.
     pub fn new_genesis(
-        did: &str,
+        did: &DID,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
     ) -> Self {
@@ -209,7 +211,7 @@ impl DIDDoc {
     /// The authorized (update) key is not part of the document; it lives in
     /// `parameters.updateKeys` of the DID log entry.
     pub fn new_with_key_ids(
-        did: &str,
+        did: &DID,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
         authentication_key_id: &str,
@@ -799,7 +801,7 @@ mod tests {
 
     #[test]
     fn new_genesis_follows_the_swiss_profile() {
-        let did = "did:webvh:QmScid:example.com";
+        let did = &DID::from_str("did:webvh:QmScid:example.com").unwrap();
         let doc = DIDDoc::new_genesis(did, &fixture_p256(), &fixture_p256());
         let value = Value::from(doc);
 
@@ -863,13 +865,13 @@ mod tests {
 
     #[test]
     fn new_genesis_embeds_did_and_two_verification_methods() {
-        let did = "did:webvh:abc:example.com";
+        let did = &DID::from_str("did:webvh:abc:example.com").unwrap();
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
         let doc = DIDDoc::new_genesis(did, &auth, &assertion);
 
-        assert_eq!(doc.id(), did);
+        assert_eq!(doc.id(), did.to_string());
         assert_eq!(doc.verification_method().len(), 2);
         let ids: Vec<&str> = doc.verification_method().iter().map(|vm| vm.id()).collect();
         assert!(ids.contains(&format!("{did}#auth-key-01").as_str()));
@@ -878,7 +880,7 @@ mod tests {
 
     #[test]
     fn new_genesis_does_not_embed_authorized_key() {
-        let did = "did:webvh:abc:example.com";
+        let did = &DID::from_str("did:webvh:abc:example.com").unwrap();
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
@@ -893,7 +895,7 @@ mod tests {
 
     #[test]
     fn new_genesis_uses_p256_jwk_for_both_keys() {
-        let did = "did:webvh:abc:example.com";
+        let did = &DID::from_str("did:webvh:abc:example.com").unwrap();
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
