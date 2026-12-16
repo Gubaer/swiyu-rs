@@ -11,12 +11,12 @@ use reqwest::blocking::Client;
 /// realistic response sizes (DID logs in the hundreds of KB; trust statements
 /// and status lists in the tens of KB) but tight enough to keep a misbehaving
 /// server from streaming the process to death.
-pub(crate) const MAX_BYTES: usize = 1024 * 1024;
+const MAX_BYTES: usize = 1024 * 1024;
 
 /// Maximum number of characters from a non-2xx response body to include in the
 /// error message. Keeps error output readable when servers return long HTML
 /// error pages.
-pub(crate) const FETCH_BODY_SNIPPET: usize = 200;
+const FETCH_BODY_SNIPPET: usize = 200;
 
 /// Outcome of a successful fetch. Whether `NotFound` is treated as an error or
 /// as "absent" is the caller's call — the trust registry uses absent semantics
