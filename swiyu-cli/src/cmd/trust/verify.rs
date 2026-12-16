@@ -3,6 +3,7 @@ use std::str::FromStr;
 
 use chrono::Utc;
 use serde_json::Value;
+use swiyu_core::key_id::VerificationMethodId;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDoc;
@@ -22,7 +23,7 @@ pub use super::TrustError as VerifyError;
 pub struct VerifyArgs {
     pub did: String,
     pub trust_registry_url: Option<String>,
-    pub trust_issuer: Option<String>,
+    pub trust_issuer: Option<DID>,
 }
 
 #[derive(Debug)]
@@ -37,12 +38,11 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
     let expected_issuer = args.trust_issuer.ok_or(TrustError::TrustIssuerMissing)?;
     let did = resolve_did(store, &args.did)?;
-    let did_str = did.to_string();
 
     let jwts = super::fetch_statements(&base_url, &did)?;
 
     if jwts.is_empty() {
-        print_header(&did_str, &expected_issuer);
+        print_header(&did, &expected_issuer);
         println!();
         println!("Verdict: 0 trusted statements out of 0 — entity is untrusted.");
         return Ok(VerifyOutcome::Untrusted);
@@ -50,7 +50,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
 
     let statements = super::parse_statements(&jwts)?;
 
-    let mut ctx = VerifyContext::new(expected_issuer, did_str.clone());
+    let mut ctx = VerifyContext::new(expected_issuer, did);
     let now = Utc::now().timestamp().max(0) as u64;
 
     let mut reports = Vec::with_capacity(statements.len());
@@ -58,7 +58,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
         reports.push(verify_one(statement, now, &mut ctx)?);
     }
 
-    print_header(&did_str, &ctx.expected_issuer);
+    print_header(&ctx.subject, &ctx.expected_issuer);
     for (i, r) in reports.iter().enumerate() {
         println!();
         print_report(i + 1, r);
@@ -90,13 +90,13 @@ struct VerifyContext {
     /// The SWIYU trust statement issuer (from `--trust-issuer` /
     /// `SWIYU_TRUST_ISSUER_DID`). The DID in every statement's `kid` must equal
     /// this, and the status list a statement points to must be signed by it.
-    expected_issuer: String,
+    expected_issuer: DID,
     /// The DID being verified; every statement's `sub` must equal it.
-    subject: String,
-    /// Cache of issuer DID documents, keyed by DID string. Populated on first reference;
+    subject: DID,
+    /// Cache of issuer DID documents, keyed by DID. Populated on first reference;
     /// re-used for both the trust-statement signature check and the status-list signature
     /// check (which both resolve their `kid` against the issuer DID's verification methods).
-    issuer_docs: HashMap<String, DIDDoc>,
+    issuer_docs: HashMap<DID, DIDDoc>,
     /// Cache of decoded, signature-verified status lists, keyed by URL. Parsing
     /// (decompression, slot-width validation) is done by `StatusList::try_from`;
     /// signature verification is done locally before insertion.
@@ -104,7 +104,7 @@ struct VerifyContext {
 }
 
 impl VerifyContext {
-    fn new(expected_issuer: String, subject: String) -> Self {
+    fn new(expected_issuer: DID, subject: DID) -> Self {
         Self {
             expected_issuer,
             subject,
@@ -193,7 +193,7 @@ fn verify_one<'s>(
     })
 }
 
-fn check_issuer(statement: &IdentityTrustStatement, expected_issuer: &str) -> Check {
+fn check_issuer(statement: &IdentityTrustStatement, expected_issuer: &DID) -> Check {
     if statement.issuer() == expected_issuer {
         Check::Ok("matches expected issuer".into())
     } else {
@@ -204,8 +204,8 @@ fn check_issuer(statement: &IdentityTrustStatement, expected_issuer: &str) -> Ch
     }
 }
 
-fn check_subject(statement: &IdentityTrustStatement, subject: &str) -> Check {
-    if statement.sub == subject {
+fn check_subject(statement: &IdentityTrustStatement, subject: &DID) -> Check {
+    if statement.sub == *subject {
         Check::Ok("matches the verified DID".into())
     } else {
         Check::Fail(format!("{} (not the verified DID)", statement.sub))
@@ -269,40 +269,34 @@ fn check_status(
 }
 
 fn load_issuer_doc<'a>(
-    iss_did: &str,
-    cache: &'a mut HashMap<String, DIDDoc>,
+    issuer: &DID,
+    cache: &'a mut HashMap<DID, DIDDoc>,
 ) -> Result<&'a DIDDoc, VerifyError> {
-    if !cache.contains_key(iss_did) {
-        let did = DID::from_str(iss_did).map_err(|e| VerifyError::IssuerResolution {
-            iss: iss_did.to_string(),
-            reason: e.to_string(),
-        })?;
+    if !cache.contains_key(issuer) {
         // The issuer's DID document supplies the key the trust statement is
         // checked against, so its log must pass hash-chain and proof checks.
-        let log = PersistedDIDLog::load(DIDLogSource::Did(did))
-            .map_err(|e| VerifyError::IssuerResolution {
-                iss: iss_did.to_string(),
-                reason: e.to_string(),
+        let log = PersistedDIDLog::load(DIDLogSource::Did(issuer.clone()))
+            .map_err(|source| VerifyError::IssuerResolution {
+                issuer: Box::new(issuer.clone()),
+                source: Box::new(source),
             })?
             .log;
         let doc = log
             .did_doc()?
-            .ok_or_else(|| VerifyError::IssuerResolution {
-                iss: iss_did.to_string(),
-                reason: "log is empty".into(),
-            })?;
-        cache.insert(iss_did.to_string(), doc);
+            .ok_or_else(|| VerifyError::IssuerLogEmpty(Box::new(issuer.clone())))?;
+        cache.insert(issuer.clone(), doc);
     }
-    Ok(cache.get(iss_did).expect("just inserted"))
+    // Inserted above if it was missing.
+    Ok(cache.get(issuer).expect("the issuer is cached"))
 }
 
 #[derive(Debug, thiserror::Error)]
 enum IssuerKeyError {
     #[error("no verification method with id '{0}'")]
-    MethodMissing(String),
+    MethodMissing(Box<VerificationMethodId>),
     #[error("cannot read the key of verification method '{kid}': {source}")]
     Key {
-        kid: String,
+        kid: Box<VerificationMethodId>,
         #[source]
         source: JwsVerifyError,
     },
@@ -310,12 +304,15 @@ enum IssuerKeyError {
     NotEs256(&'static str),
 }
 
-fn find_verifying_key(doc: &DIDDoc, kid: &str) -> Result<VerifyingKey, IssuerKeyError> {
+fn find_verifying_key(
+    doc: &DIDDoc,
+    kid: &VerificationMethodId,
+) -> Result<VerifyingKey, IssuerKeyError> {
     let method = doc
-        .verification_method_by_id(kid)
-        .ok_or_else(|| IssuerKeyError::MethodMissing(kid.to_string()))?;
+        .verification_method_by_id(&kid.to_string())
+        .ok_or_else(|| IssuerKeyError::MethodMissing(Box::new(kid.clone())))?;
     let key = VerifyingKey::try_from(method).map_err(|source| IssuerKeyError::Key {
-        kid: kid.to_string(),
+        kid: Box::new(kid.clone()),
         source,
     })?;
     if key.alg() != "ES256" {
@@ -377,26 +374,24 @@ fn parse_and_verify_status_list(
             reason: "missing 'kid' in header".into(),
         }
     })?;
-    let kid_did =
-        kid.split_once('#')
-            .map(|(d, _)| d)
-            .ok_or_else(|| VerifyError::StatusListMalformed {
-                url: url.to_string(),
-                reason: format!("kid '{kid}' has no fragment"),
-            })?;
-    if kid_did != ctx.expected_issuer {
+    let kid =
+        VerificationMethodId::from_str(kid).map_err(|error| VerifyError::StatusListMalformed {
+            url: url.to_string(),
+            reason: format!("kid '{kid}' is invalid: {error}"),
+        })?;
+    if kid.did != ctx.expected_issuer {
         return Err(VerifyError::StatusListMalformed {
             url: url.to_string(),
             reason: format!(
-                "kid's DID '{kid_did}' does not match expected issuer '{}'",
-                ctx.expected_issuer
+                "kid's DID '{}' does not match expected issuer '{}'",
+                kid.did, ctx.expected_issuer
             ),
         });
     }
 
     // Verify signature.
-    let doc = load_issuer_doc(kid_did, &mut ctx.issuer_docs)?;
-    let vk = find_verifying_key(doc, kid).map_err(|error| VerifyError::StatusListMalformed {
+    let doc = load_issuer_doc(&kid.did, &mut ctx.issuer_docs)?;
+    let vk = find_verifying_key(doc, &kid).map_err(|error| VerifyError::StatusListMalformed {
         url: url.to_string(),
         reason: format!("issuer key resolution: {error}"),
     })?;
@@ -416,7 +411,7 @@ fn parse_and_verify_status_list(
 
 // ── Output ───────────────────────────────────────────────────────────────────
 
-fn print_header(did: &str, expected_issuer: &str) {
+fn print_header(did: &DID, expected_issuer: &DID) {
     println!("Trust statements for {did}");
     println!("Expected issuer:    {expected_issuer}");
 }
@@ -468,6 +463,10 @@ mod tests {
     const SUBJECT: &str = "did:webvh:QmSubject:actor.example.com";
     const ISSUER: &str = "did:webvh:QmIssuer:trust.example.com";
 
+    fn did(text: &str) -> DID {
+        DID::from_str(text).unwrap()
+    }
+
     fn statement(payload_overrides: serde_json::Value) -> IdentityTrustStatement {
         build_identity_statement_jwt(SUBJECT, payload_overrides)
             .parse()
@@ -507,9 +506,9 @@ mod tests {
     #[test]
     fn issuer_is_taken_from_the_kid() {
         let statement = statement(json!({}));
-        assert!(check_issuer(&statement, ISSUER).passed());
+        assert!(check_issuer(&statement, &did(ISSUER)).passed());
         assert!(matches!(
-            check_issuer(&statement, "did:webvh:QmOther:trust.example.com"),
+            check_issuer(&statement, &did("did:webvh:QmOther:trust.example.com")),
             Check::Fail(_)
         ));
     }
@@ -517,9 +516,9 @@ mod tests {
     #[test]
     fn statement_about_another_did_fails_the_subject_check() {
         let statement = statement(json!({}));
-        assert!(check_subject(&statement, SUBJECT).passed());
+        assert!(check_subject(&statement, &did(SUBJECT)).passed());
         assert!(matches!(
-            check_subject(&statement, "did:webvh:QmOther:actor.example.com"),
+            check_subject(&statement, &did("did:webvh:QmOther:actor.example.com")),
             Check::Fail(_)
         ));
     }
@@ -529,8 +528,7 @@ mod tests {
     #[test]
     fn foreign_issuer_is_untrusted_without_fetching_anything() {
         let statement = statement(json!({ "exp": 4_000_000_000u64 }));
-        let mut ctx =
-            VerifyContext::new("did:webvh:QmOther:trust.example.com".into(), SUBJECT.into());
+        let mut ctx = VerifyContext::new(did("did:webvh:QmOther:trust.example.com"), did(SUBJECT));
         let report = verify_one(&statement, 1_800_000_000, &mut ctx).unwrap();
 
         assert!(!report.verdict);

@@ -15,10 +15,9 @@
 
 use std::str::FromStr;
 
-use swiyu_core::did::DID;
-use swiyu_core::diddoc::{DIDDoc, PublicKey};
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::VerifyingKey;
+use swiyu_core::key_id::VerificationMethodId;
 use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId};
 
 const STATEMENT: &str = include_str!("fixtures/identity_trust_statement.jwt");
@@ -31,34 +30,28 @@ fn statement() -> IdentityTrustStatement {
         .expect("the fixture is a valid identity trust statement")
 }
 
-fn issuer_key(kid: &str) -> VerifyingKey {
-    let did = DID::from_str(ISSUER).unwrap();
+fn issuer_key(kid: &VerificationMethodId) -> VerifyingKey {
     let log = DIDLog::from_str(ISSUER_LOG).unwrap();
-    log.verify(&did).expect("the issuer's DID log verifies");
-    let document = DIDDoc::try_from(log.entries().last().unwrap().did_doc()).unwrap();
+    log.verify(&kid.did).expect("the issuer's DID log verifies");
+    let document = log.did_doc().unwrap().unwrap();
     let method = document
-        .verification_method()
-        .iter()
-        .find(|method| method.id() == kid)
+        .verification_method_by_id(&kid.to_string())
         .expect("the issuer's DID document lists the statement's kid");
-    let PublicKey::Jwk(jwk) = method.public_key() else {
-        panic!("the issuer key is a JWK");
-    };
-    VerifyingKey::try_from(jwk.as_ref()).unwrap()
+    VerifyingKey::try_from(method).unwrap()
 }
 
 #[test]
 fn real_statement_is_parsed() {
     let statement = statement();
 
-    assert_eq!(statement.issuer(), ISSUER);
+    assert_eq!(statement.issuer().to_string(), ISSUER);
     assert_eq!(
-        statement.kid,
+        statement.kid.to_string(),
         format!("{ISSUER}#trust-statement-issuer-int-prod-assertion-01")
     );
     assert_eq!(statement.profile_version, "swiss-profile-trust:1.0.0");
     assert_eq!(
-        statement.sub,
+        statement.sub.to_string(),
         "did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1"
     );
     assert_eq!(statement.jti, "4c2026fb-954d-4c29-ae02-d030bd35e5e8");

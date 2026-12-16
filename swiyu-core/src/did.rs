@@ -9,7 +9,7 @@ const PREFIX: &str = "did:webvh:";
 /// Infrastructure for the Swiss E-ID.
 ///
 /// [did-webvh-v1-0]: https://identity.foundation/didwebvh/v1.0/
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DID {
     /// The Self-Certifying Identifier (SCID) component of the DID, if present.
     scid: Option<String>,

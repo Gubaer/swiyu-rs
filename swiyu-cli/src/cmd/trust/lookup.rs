@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use swiyu_core::did::DID;
 use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::cmd::{iso8601, resolve_did};
@@ -27,14 +28,12 @@ pub fn cmd_lookup(store: &KeyStore, args: LookupArgs) -> Result<LookupOutcome, L
         .trust_registry_url
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
     let did = resolve_did(store, &args.did)?;
-    let did_str = did.to_string();
-
     let jwts = super::fetch_statements(&base_url, &did)?;
-    process_statements(&did_str, jwts, args.raw)
+    process_statements(&did, jwts, args.raw)
 }
 
 fn process_statements(
-    did: &str,
+    did: &DID,
     jwts: Vec<String>,
     raw: bool,
 ) -> Result<LookupOutcome, LookupError> {
@@ -59,7 +58,7 @@ fn process_statements(
     Ok(LookupOutcome::Found)
 }
 
-fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_did: &str) -> String {
+fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_did: &DID) -> String {
     // Writing to a String cannot fail.
     let mut text = String::new();
     let _ = writeln!(
@@ -69,7 +68,7 @@ fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_di
     );
     let _ = writeln!(text, "  issuer:            {}", statement.issuer());
     let _ = writeln!(text, "  signing key:       {}", statement.kid);
-    if statement.sub == requested_did {
+    if statement.sub == *requested_did {
         let _ = writeln!(text, "  subject:           {}", statement.sub);
     } else {
         let _ = writeln!(
@@ -113,8 +112,13 @@ mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
+    use std::str::FromStr;
 
     const SUBJECT: &str = "did:webvh:QmSubject:actor.example.com";
+
+    fn subject() -> DID {
+        DID::from_str(SUBJECT).unwrap()
+    }
 
     fn statement(payload_overrides: serde_json::Value) -> IdentityTrustStatement {
         build_identity_statement_jwt(SUBJECT, payload_overrides)
@@ -124,21 +128,22 @@ mod tests {
 
     #[test]
     fn no_statements_is_reported_as_such() {
-        let outcome = process_statements(SUBJECT, Vec::new(), false).unwrap();
+        let outcome = process_statements(&subject(), Vec::new(), false).unwrap();
         assert!(matches!(outcome, LookupOutcome::NoStatements));
     }
 
     #[test]
     fn a_statement_is_found() {
         let jwt = build_identity_statement_jwt(SUBJECT, json!({}));
-        let outcome = process_statements(SUBJECT, vec![jwt], false).unwrap();
+        let outcome = process_statements(&subject(), vec![jwt], false).unwrap();
         assert!(matches!(outcome, LookupOutcome::Found));
     }
 
     #[test]
     fn a_malformed_statement_names_its_position() {
         let good = build_identity_statement_jwt(SUBJECT, json!({}));
-        let error = process_statements(SUBJECT, vec![good, "not.a.jwt".into()], false).unwrap_err();
+        let error =
+            process_statements(&subject(), vec![good, "not.a.jwt".into()], false).unwrap_err();
         assert!(matches!(error, TrustError::IdentityStatement { n: 2, .. }));
     }
 
@@ -146,7 +151,7 @@ mod tests {
     fn a_trust_protocol_1_statement_is_rejected_with_a_clear_message() {
         let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"vc+sd-jwt","alg":"ES256"}"#);
         let v1 = format!("{header}.e30.c2ln~");
-        let error = process_statements(SUBJECT, vec![v1], false).unwrap_err();
+        let error = process_statements(&subject(), vec![v1], false).unwrap_err();
         assert!(error.to_string().contains("Trust Protocol 1.0"));
     }
 
@@ -167,7 +172,7 @@ mod tests {
             "is_state_actor": true,
             "registry_ids": [{ "type": "UID", "value": "CHE-123.456.789" }],
         }));
-        let text = describe_statement(1, &statement, SUBJECT);
+        let text = describe_statement(1, &statement, &subject());
 
         assert!(text.starts_with("#1  identity trust statement (swiss-profile-trust:1.0.0)\n"));
         assert!(text.contains("  issuer:            did:webvh:QmIssuer:trust.example.com\n"));
@@ -182,7 +187,11 @@ mod tests {
     #[test]
     fn description_flags_a_statement_about_another_did() {
         let statement = statement(json!({}));
-        let text = describe_statement(1, &statement, "did:webvh:QmOther:other.example.com");
+        let text = describe_statement(
+            1,
+            &statement,
+            &DID::from_str("did:webvh:QmOther:other.example.com").unwrap(),
+        );
         assert!(text.contains("(not the requested DID)"));
     }
 }

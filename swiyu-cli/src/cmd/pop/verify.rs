@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use chrono::Utc;
 use serde_json::Value;
-use swiyu_core::key_id::{KeyId, KeyIdError};
+use swiyu_core::key_id::{KeyId, KeyIdError, VerificationMethodId};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
@@ -284,7 +284,7 @@ fn resolve_context(
                 iss_constraint: None,
             })
         }
-        KeyId::Method { did: kid_did, .. } if log_flag => {
+        KeyId::Method(VerificationMethodId { did: kid_did, .. }) if log_flag => {
             let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
                 store,
                 args.did.clone(),
@@ -307,10 +307,10 @@ fn resolve_context(
                 iss_constraint: Some(kid_did.clone()),
             })
         }
-        KeyId::Method {
+        KeyId::Method(VerificationMethodId {
             did: kid_did,
             fragment,
-        } => {
+        }) => {
             let key = resolve_via_keystore(store, kid_did, fragment, kid)?;
             Ok(Context {
                 key,

@@ -4,16 +4,16 @@ pub mod verify;
 
 use std::cmp::Reverse;
 
-use swiyu_core::did::{DID, DIDError};
+use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::statuslist::StatusListError;
 use swiyu_core::truststatement::{IdentityTrustStatement, IdentityTrustStatementError};
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::trust::TrustRegistryClient;
 
+use crate::cmd::didlog::LogError;
 use crate::cmd::http::FetchError;
 use crate::cmd::{ResolveError, block_on};
-use crate::keystore::KeyStoreError;
 
 #[cfg(test)]
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -32,8 +32,14 @@ pub enum TrustError {
         #[source]
         source: IdentityTrustStatementError,
     },
-    #[error("cannot resolve issuer DID log for '{iss}': {reason}")]
-    IssuerResolution { iss: String, reason: String },
+    #[error("cannot resolve the DID log of issuer '{issuer}': {source}")]
+    IssuerResolution {
+        issuer: Box<DID>,
+        #[source]
+        source: Box<LogError>,
+    },
+    #[error("the DID log of issuer '{0}' is empty")]
+    IssuerLogEmpty(Box<DID>),
     #[error("status list at '{url}' is malformed: {reason}")]
     StatusListMalformed { url: String, reason: String },
     #[error("status list signature verification failed")]
@@ -47,11 +53,7 @@ pub enum TrustError {
     #[error(transparent)]
     Resolve(#[from] ResolveError),
     #[error(transparent)]
-    Did(#[from] DIDError),
-    #[error(transparent)]
     DidDoc(#[from] DIDDocError),
-    #[error(transparent)]
-    KeyStore(#[from] KeyStoreError),
 }
 
 /// Fetches the identity trust statements for `did` from the registry at `base_url`,

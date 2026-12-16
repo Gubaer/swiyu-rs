@@ -15,7 +15,9 @@ use std::str::FromStr;
 
 use serde_json::{Map, Value};
 
+use crate::did::{DID, DIDError};
 use crate::jws::{self, CompactJws, CompactJwsError};
+use crate::key_id::{KeyIdError, VerificationMethodId};
 use crate::statuslist::{StatusListError, StatusListPointer};
 
 /// JWT header `typ` of an identity trust statement.
@@ -38,8 +40,16 @@ pub enum IdentityTrustStatementError {
     UnsupportedProfileVersion(String),
     /// The header `alg` is not ES256.
     UnsupportedAlg(String),
-    /// The header `kid` has no `#fragment`, so it names no key.
-    KidWithoutFragment(String),
+    /// The header `kid` is not `<issuer DID>#<key id>`.
+    InvalidKid {
+        kid: String,
+        source: KeyIdError,
+    },
+    /// The `sub` claim is not a `did:webvh` DID.
+    InvalidSubject {
+        sub: String,
+        source: DIDError,
+    },
     MissingHeaderField(&'static str),
     MissingClaim(String),
     WrongClaimType(String),
@@ -65,7 +75,8 @@ impl fmt::Display for IdentityTrustStatementError {
             Self::UnsupportedAlg(alg) => {
                 write!(f, "alg '{alg}' is not supported (expected {SUPPORTED_ALG})")
             }
-            Self::KidWithoutFragment(kid) => write!(f, "kid '{kid}' has no '#' fragment"),
+            Self::InvalidKid { kid, source } => write!(f, "kid '{kid}' is invalid: {source}"),
+            Self::InvalidSubject { sub, source } => write!(f, "sub '{sub}' is invalid: {source}"),
             Self::MissingHeaderField(name) => write!(f, "missing '{name}' in header"),
             Self::MissingClaim(name) => write!(f, "missing claim '{name}'"),
             Self::WrongClaimType(name) => write!(f, "claim '{name}' has the wrong type"),
@@ -79,6 +90,8 @@ impl Error for IdentityTrustStatementError {
         match self {
             Self::Jws(error) => Some(error),
             Self::StatusListPointer(error) => Some(error),
+            Self::InvalidKid { source, .. } => Some(source),
+            Self::InvalidSubject { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -115,10 +128,10 @@ pub struct RegistryId {
 pub struct IdentityTrustStatement {
     /// Verification method that signed the statement:
     /// `<issuer DID>#<key id>`.
-    pub kid: String,
+    pub kid: VerificationMethodId,
     pub profile_version: String,
     /// The DID the statement is about.
-    pub sub: String,
+    pub sub: DID,
     /// Unique id of the statement.
     pub jti: String,
     /// Issued at, Unix seconds.
@@ -145,12 +158,8 @@ pub struct IdentityTrustStatement {
 
 impl IdentityTrustStatement {
     /// The DID of the issuer: the `kid` without its `#fragment`.
-    pub fn issuer(&self) -> &str {
-        match self.kid.split_once('#') {
-            Some((did, _)) => did,
-            // Parsing rejects a kid without a fragment.
-            None => &self.kid,
-        }
+    pub fn issuer(&self) -> &DID {
+        &self.kid.did
     }
 }
 
@@ -180,7 +189,7 @@ impl FromStr for IdentityTrustStatement {
         Ok(Self {
             kid: header_fields.kid,
             profile_version: header_fields.profile_version,
-            sub: required_string(&payload, "sub")?,
+            sub: subject(&payload)?,
             jti: required_string(&payload, "jti")?,
             iat: required_u64(&payload, "iat")?,
             nbf: optional_u64(&payload, "nbf")?,
@@ -197,7 +206,7 @@ impl FromStr for IdentityTrustStatement {
 }
 
 struct HeaderFields {
-    kid: String,
+    kid: VerificationMethodId,
     profile_version: String,
 }
 
@@ -217,9 +226,8 @@ fn check_header(header: &Map<String, Value>) -> Result<HeaderFields, IdentityTru
         return Err(IdentityTrustStatementError::UnsupportedAlg(alg));
     }
     let kid = header_string(header, "kid")?;
-    if !kid.contains('#') {
-        return Err(IdentityTrustStatementError::KidWithoutFragment(kid));
-    }
+    let kid = VerificationMethodId::from_str(&kid)
+        .map_err(|source| IdentityTrustStatementError::InvalidKid { kid, source })?;
     Ok(HeaderFields {
         kid,
         profile_version,
@@ -259,6 +267,12 @@ fn required_string(
         .as_str()
         .map(String::from)
         .ok_or_else(|| wrong_type(name))
+}
+
+fn subject(payload: &Map<String, Value>) -> Result<DID, IdentityTrustStatementError> {
+    let sub = required_string(payload, "sub")?;
+    DID::from_str(&sub)
+        .map_err(|source| IdentityTrustStatementError::InvalidSubject { sub, source })
 }
 
 fn required_u64(
@@ -383,10 +397,10 @@ mod tests {
     fn all_claims_are_parsed() {
         let statement = parse(&header(), &payload()).unwrap();
 
-        assert_eq!(statement.issuer(), ISSUER);
-        assert_eq!(statement.kid, format!("{ISSUER}#assert-key-01"));
+        assert_eq!(statement.issuer().to_string(), ISSUER);
+        assert_eq!(statement.kid.to_string(), format!("{ISSUER}#assert-key-01"));
         assert_eq!(statement.profile_version, "swiss-profile-trust:1.0.0");
-        assert_eq!(statement.sub, SUBJECT);
+        assert_eq!(statement.sub.to_string(), SUBJECT);
         assert_eq!(statement.jti, "07f289d5-8b1f-4604-bf72-53bdcb71ee05");
         assert_eq!(statement.iat, 1690360968);
         assert_eq!(statement.nbf, Some(1690360968));
@@ -527,7 +541,17 @@ mod tests {
         header["kid"] = json!(ISSUER);
         assert!(matches!(
             parse(&header, &payload()),
-            Err(IdentityTrustStatementError::KidWithoutFragment(_))
+            Err(IdentityTrustStatementError::InvalidKid { .. })
+        ));
+    }
+
+    #[test]
+    fn sub_must_be_a_did() {
+        let mut payload = payload();
+        payload["sub"] = json!("not a DID");
+        assert!(matches!(
+            parse(&header(), &payload),
+            Err(IdentityTrustStatementError::InvalidSubject { .. })
         ));
     }
 

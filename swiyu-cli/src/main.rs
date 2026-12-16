@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use swiyu_core::did::DID;
 
 // The key store and crypto core live in the library crate. Re-importing them
 // here puts `keystore` and `crypto` in the crate root so the `cmd` submodules
@@ -295,7 +296,7 @@ enum TrustCommand {
         trust_registry_url: Option<String>,
         /// DID of the SWIYU trust statement issuer. Every statement must be signed by it (the DID in its `kid`), and so must the status list the statement points to.
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
-        trust_issuer: Option<String>,
+        trust_issuer: Option<DID>,
     },
     /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign a proof of possession per DID with its assertion key, and submit them all in one request. The application itself is still submitted in the portal.
     Onboard {
