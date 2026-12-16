@@ -89,7 +89,7 @@ pub fn finish_genesis_entry(entry: DIDLogEntry, signing_key: &SigningKey) -> (Va
     (value, scid)
 }
 
-fn replace_in_strings(value: &mut Value, from: &str, to: &str) {
+pub(crate) fn replace_in_strings(value: &mut Value, from: &str, to: &str) {
     match value {
         Value::String(text) => {
             if text.contains(from) {

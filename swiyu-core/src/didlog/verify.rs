@@ -21,10 +21,11 @@ use serde_json::Value;
 
 use crate::did::{DID, SCID_PLACEHOLDER};
 use crate::diddoc::public_keys::PublicKeyMultibase;
+use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof_slot};
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
-use crate::didlog::{DIDLog, DIDLogEntry, eddsa_jcs_2022_hash};
+use crate::didlog::{DIDLog, DIDLogEntry};
 use crate::key_id::KeyId;
-use crate::multibase::decode_base58btc;
+use crate::proof::DataIntegrityProof;
 
 #[derive(Debug)]
 pub enum DIDLogVerifyError {
@@ -242,7 +243,9 @@ fn verify_entry(
         })?;
 
     let previous_version_id = prev_version_id.unwrap_or(claimed_scid);
-    let hashing_entry_value = entry_for_hashing(i, entry, previous_version_id)?;
+    let proof_document = entry_without_proof(entry);
+    let mut hashing_entry_value = proof_document.clone();
+    set_version_id(&mut hashing_entry_value, previous_version_id);
 
     let derived_hash = derive_entry_hash(&hashing_entry_value);
     if derived_hash != actual_hash {
@@ -255,16 +258,9 @@ fn verify_entry(
 
     // Genesis only: re-derive SCID from the preliminary form.
     if i == 0 {
-        let s = serde_json::to_string(&hashing_entry_value).map_err(|e| MalformedEntry {
-            entry: i,
-            message: format!("serialize for SCID re-derivation: {e}"),
-        })?;
-        let prelim_str = s.replace(claimed_scid, SCID_PLACEHOLDER);
-        let prelim: Value = serde_json::from_str(&prelim_str).map_err(|e| MalformedEntry {
-            entry: i,
-            message: format!("re-parse preliminary form: {e}"),
-        })?;
-        let derived_scid = derive_scid(&prelim);
+        let mut preliminary_entry = hashing_entry_value;
+        replace_in_strings(&mut preliminary_entry, claimed_scid, SCID_PLACEHOLDER);
+        let derived_scid = derive_scid(&preliminary_entry);
         if derived_scid != claimed_scid {
             return Err(ScidMismatch {
                 derived: derived_scid,
@@ -273,36 +269,17 @@ fn verify_entry(
         }
     }
 
-    let proof_document = entry_without_proof(i, entry)?;
     verify_proof(i, entry, &proof_document, auth_keys)?;
 
     Ok(())
 }
 
-/// The entry in the form its entryHash is computed over: without proof, and
-/// with `versionId` replaced by the previous entry's `versionId` (for the
-/// genesis entry: the bare SCID).
-fn entry_for_hashing(
-    i: usize,
-    entry: &DIDLogEntry,
-    previous_version_id: &str,
-) -> Result<Value, DIDLogVerifyError> {
-    let mut hashing_entry = entry_without_proof(i, entry)?;
-    hashing_entry["versionId"] = Value::String(previous_version_id.to_string());
-    Ok(hashing_entry)
-}
-
-/// The entry without its `proof` field, as signed by the proof.
-fn entry_without_proof(i: usize, entry: &DIDLogEntry) -> Result<Value, DIDLogVerifyError> {
+// The entry without its `proof` field: what the proof signs, and, with the
+// previous `versionId`, what the entry hash is computed over.
+fn entry_without_proof(entry: &DIDLogEntry) -> Value {
     let mut entry_json = Value::from(entry.clone());
-    let object = entry_json
-        .as_object_mut()
-        .ok_or_else(|| DIDLogVerifyError::MalformedEntry {
-            entry: i,
-            message: "entry is not a JSON object".into(),
-        })?;
-    object.remove("proof");
-    Ok(entry_json)
+    strip_proof_slot(&mut entry_json);
+    entry_json
 }
 
 fn verify_proof(
@@ -317,68 +294,48 @@ fn verify_proof(
     if proofs.is_empty() {
         return Err(MissingProof(i));
     }
-    let proof = &proofs[0];
-    let proof_obj = proof.as_object().ok_or_else(|| MalformedProof {
+    let proof = DataIntegrityProof::try_from(&proofs[0]).map_err(|error| MalformedProof {
         entry: i,
-        message: "proof is not an object".into(),
+        message: error.to_string(),
     })?;
 
-    let vm = proof_obj
-        .get("verificationMethod")
-        .and_then(Value::as_str)
-        .ok_or_else(|| MalformedProof {
-            entry: i,
-            message: "verificationMethod missing or not a string".into(),
-        })?;
-    let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(vm) else {
+    let verification_method = &proof.config.verification_method;
+    let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(verification_method) else {
         return Err(MalformedProof {
             entry: i,
-            message: format!("verificationMethod '{vm}' is not did:key:<mk>#<mk>"),
+            message: format!("verificationMethod '{verification_method}' is not did:key:<mk>#<mk>"),
         });
     };
 
     if !auth_keys.contains(&multikey) {
         return Err(ProofKeyNotAuthorized {
             entry: i,
-            verification_method: vm.to_string(),
+            verification_method: verification_method.clone(),
             multikey,
         });
     }
 
-    let vk = PublicKeyMultibase::from_str(&multikey)
+    let verifying_key = PublicKeyMultibase::from_str(&multikey)
         .and_then(|multibase| VerifyingKey::try_from(&multibase))
         .map_err(|e| MalformedProof {
             entry: i,
             message: e.to_string(),
         })?;
 
-    let mut config = proof_obj.clone();
-    config.remove("proofValue");
-    let config_value = Value::Object(config);
-
-    let hash_data = eddsa_jcs_2022_hash(document, &config_value);
-
-    let proof_value_str = proof_obj
-        .get("proofValue")
-        .and_then(Value::as_str)
-        .ok_or_else(|| MalformedProof {
-            entry: i,
-            message: "proofValue missing or not a string".into(),
-        })?;
-    let pv_bytes = decode_base58btc(proof_value_str).map_err(|e| MalformedProof {
+    let signature_bytes = proof.decode_signature().map_err(|error| MalformedProof {
         entry: i,
-        message: format!("proofValue: {e}"),
+        message: error.to_string(),
     })?;
-    if pv_bytes.len() != 64 {
-        return Err(MalformedProof {
-            entry: i,
-            message: format!("proofValue must decode to 64 bytes, got {}", pv_bytes.len()),
-        });
-    }
-    let sig_bytes: [u8; 64] = pv_bytes.try_into().expect("checked length above");
-    let signature = Signature::from_bytes(&sig_bytes);
+    let signature = Signature::from_slice(&signature_bytes).map_err(|_| MalformedProof {
+        entry: i,
+        message: format!(
+            "proofValue must decode to 64 bytes, got {}",
+            signature_bytes.len()
+        ),
+    })?;
 
-    vk.verify(&hash_data, &signature)
+    verifying_key
+        .verify(&proof.config.signing_input(document), &signature)
         .map_err(|_| SignatureInvalid(i))?;
 
     Ok(())
