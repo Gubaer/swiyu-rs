@@ -7,9 +7,7 @@ use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use crate::cmd::did::rotate::{
-    build_updated_log, compute_version_time, extract_registry_identifier,
-};
+use super::{build_updated_log, extract_registry_identifier, version_time};
 use crate::cmd::didlog::{LogError, load_log};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 
@@ -122,7 +120,7 @@ pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), Deac
     let prev_authorized = entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
 
     // --- new versionTime ---
-    let new_version_time = compute_version_time(&prev_version_time);
+    let new_version_time = version_time(Some(&prev_version_time));
 
     // --- entry: signed by the current authorized key ---
     let deactivation_entry =

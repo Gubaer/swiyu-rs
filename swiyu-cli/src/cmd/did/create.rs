@@ -9,6 +9,7 @@ use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 
 use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 
+use super::version_time;
 use crate::crypto::{CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair};
 use crate::keystore::{KeyStore, KeyStoreError, StagedKeys};
 
@@ -135,7 +136,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     debug!("DID placeholder: {}", did_placeholder_str);
 
     // --- genesis log entry (with {SCID} placeholders, no proof slot yet) ---
-    let now = now_iso8601();
+    let now = version_time(None);
     let entry_template = DIDLogEntry::new_genesis(
         &authorized_multikey,
         &did_placeholder_str,
@@ -360,14 +361,6 @@ fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
         authentication_signing,
         assertion_signing,
     ))
-}
-
-fn now_iso8601() -> String {
-    // Backdate by a few seconds so a small client/server clock skew doesn't push
-    // versionTime past the registry's "now" (the SWIYU registry rejects entries
-    // whose versionTime is not strictly in the past).
-    (chrono::Utc::now() - chrono::Duration::seconds(5))
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 #[cfg(test)]

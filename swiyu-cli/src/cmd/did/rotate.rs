@@ -10,7 +10,8 @@ use swiyu_core::diddoc::{DIDDoc, VerificationMethodOrRef};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
-use crate::cmd::didlog::{LoadedLog, LogError, load_log};
+use super::{build_updated_log, extract_registry_identifier, version_time};
+use crate::cmd::didlog::{LogError, load_log};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
@@ -159,7 +160,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     debug!("authorized rotated: {}", authorized_rotated);
 
     // --- versionTime: max(now − 5s, prev + 1s), ISO-8601 UTC ---
-    let new_version_time = compute_version_time(&prev_version_time);
+    let new_version_time = version_time(Some(&prev_version_time));
     debug!("new versionTime: {}", new_version_time);
 
     // --- new DID document, with the rotated roles' key ids counted up ---
@@ -309,14 +310,6 @@ fn next_key_id(key_id: &str) -> String {
     format!("{key_id}-02")
 }
 
-/// Extracts the trailing path segment of a DID (the SWIYU registry's `<uuid>`).
-pub(super) fn extract_registry_identifier(did: &DID) -> Option<String> {
-    did.path()
-        .and_then(|p| p.rsplit(':').next())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 // ---------------------------------------------------------------------------
 // Rotation planning
 
@@ -437,38 +430,6 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
     ))
 }
 
-pub(super) fn compute_version_time(prev_version_time: &str) -> String {
-    // Backdate by 5 s to absorb client clock skew, but never earlier than (prev + 1 s).
-    let now = chrono::Utc::now() - chrono::Duration::seconds(5);
-    let prev = chrono::DateTime::parse_from_rfc3339(prev_version_time)
-        .ok()
-        .map(|dt| dt.with_timezone(&chrono::Utc));
-    let candidate = match prev {
-        Some(p) => {
-            let bumped = p + chrono::Duration::seconds(1);
-            if bumped > now { bumped } else { now }
-        }
-        None => now,
-    };
-    candidate.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-}
-
-// ---------------------------------------------------------------------------
-// Writing
-
-pub(super) fn build_updated_log(loaded: &LoadedLog, new_line: &str) -> String {
-    let mut updated = String::new();
-    for line in &loaded.raw_lines {
-        updated.push_str(line);
-        updated.push('\n');
-    }
-    updated.push_str(new_line);
-    if !new_line.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,16 +495,6 @@ mod tests {
             Action::Import(p) => assert_eq!(p, PathBuf::from("/some/path.pem")),
             other => panic!("expected Import, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn compute_version_time_clamps_to_after_previous() {
-        // "2099-01-01T00:00:00Z" is comfortably in the future, so the clamp must take effect.
-        let prev = "2099-01-01T00:00:00Z";
-        let new = compute_version_time(prev);
-        let new_dt = chrono::DateTime::parse_from_rfc3339(&new).unwrap();
-        let prev_dt = chrono::DateTime::parse_from_rfc3339(prev).unwrap();
-        assert!(new_dt > prev_dt);
     }
 
     #[test]
