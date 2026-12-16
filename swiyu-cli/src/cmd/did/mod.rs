@@ -8,7 +8,7 @@ pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 
-use crate::cmd::didlog::LoadedLog;
+use crate::cmd::didlog::PersistedDIDLog;
 
 // versionTime for a new log entry. Backdated by 5 s so a small client/server
 // clock skew doesn't push it past the registry's "now" (the SWIYU registry
@@ -29,7 +29,7 @@ fn version_time(previous: Option<&str>) -> String {
     candidate.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn build_updated_log(loaded: &LoadedLog, new_line: &str) -> String {
+fn build_updated_log(loaded: &PersistedDIDLog, new_line: &str) -> String {
     let mut updated = String::new();
     for line in &loaded.raw_lines {
         updated.push_str(line);

@@ -81,7 +81,7 @@ pub struct EntryArgs {
 }
 
 pub fn cmd_list(store: &KeyStore, args: ListArgs) -> Result<(), LogError> {
-    let loaded = load_log(store, args.did, args.input)?;
+    let loaded = PersistedDIDLog::load(store, args.did, args.input)?;
     print_list(store, &loaded.log)
 }
 
@@ -92,7 +92,7 @@ pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
     if args.force && args.out.is_none() {
         return Err(LogError::ForceWithoutOut);
     }
-    let loaded = load_log(store, args.did, args.input)?;
+    let loaded = PersistedDIDLog::load(store, args.did, args.input)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     write_show(&loaded, format, args.out.as_deref(), args.force)
 }
@@ -105,7 +105,7 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
         return Err(LogError::ForceWithoutOut);
     }
     let selector = parse_selector(args.at.as_deref().unwrap_or("latest"))?;
-    let loaded = load_log(store, args.did, args.input)?;
+    let loaded = PersistedDIDLog::load(store, args.did, args.input)?;
     let idx = resolve_selector(selector, &loaded.log)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     write_entry(&loaded, idx, format, args.out.as_deref(), args.force)
@@ -114,43 +114,49 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
 // ---------------------------------------------------------------------------
 // Loading
 
-pub(crate) struct LoadedLog {
+pub(crate) struct PersistedDIDLog {
+    // The entries exactly as persisted. Serialising `log` again would sort the keys
+    // and normalise whitespace, which changes the bytes of logs written by
+    // other tools (e.g. the DID Toolbox). Appending a new entry and the `--raw`
+    // output must keep the existing lines unchanged.
     pub(crate) raw_lines: Vec<String>,
     pub(crate) log: DIDLog,
     /// Local source path, if the log was read from disk. `None` when fetched via HTTPS.
     pub(crate) source_path: Option<PathBuf>,
 }
 
-pub(crate) fn load_log(
-    store: &KeyStore,
-    did: Option<String>,
-    input: Option<PathBuf>,
-) -> Result<LoadedLog, LogError> {
-    if did.is_some() && input.is_some() {
-        return Err(LogError::AmbiguousSource);
+impl PersistedDIDLog {
+    pub(crate) fn load(
+        store: &KeyStore,
+        did: Option<String>,
+        input: Option<PathBuf>,
+    ) -> Result<Self, LogError> {
+        if did.is_some() && input.is_some() {
+            return Err(LogError::AmbiguousSource);
+        }
+        let (text, source_path, target_did) = match did {
+            Some(target) => {
+                let resolved = crate::cmd::resolve_did(store, &target)?;
+                (fetch_log_text(&resolved)?, None, Some(resolved))
+            }
+            None => {
+                let path = input.unwrap_or_else(|| PathBuf::from(DEFAULT_INPUT));
+                debug!("reading DID log from {}", path.display());
+                let text = fs::read_to_string(&path).map_err(|source| LogError::ReadInput {
+                    path: path.clone(),
+                    source,
+                })?;
+                (text, Some(path), None)
+            }
+        };
+        let raw_lines = collect_raw_lines(&text);
+        let log = parse_and_verify(&text, target_did.as_ref())?;
+        Ok(Self {
+            raw_lines,
+            log,
+            source_path,
+        })
     }
-    let (text, source_path, target_did) = match did {
-        Some(target) => {
-            let resolved = crate::cmd::resolve_did(store, &target)?;
-            (fetch_log_text(&resolved)?, None, Some(resolved))
-        }
-        None => {
-            let path = input.unwrap_or_else(|| PathBuf::from(DEFAULT_INPUT));
-            debug!("reading DID log from {}", path.display());
-            let text = fs::read_to_string(&path).map_err(|source| LogError::ReadInput {
-                path: path.clone(),
-                source,
-            })?;
-            (text, Some(path), None)
-        }
-    };
-    let raw_lines = collect_raw_lines(&text);
-    let log = parse_and_verify(&text, target_did.as_ref())?;
-    Ok(LoadedLog {
-        raw_lines,
-        log,
-        source_path,
-    })
 }
 
 pub(crate) fn fetch_verified_log(did: &DID) -> Result<DIDLog, LogError> {
@@ -349,7 +355,7 @@ fn keystore_hash_for(store: &KeyStore, did: &str) -> Option<String> {
 }
 
 fn write_show(
-    loaded: &LoadedLog,
+    loaded: &PersistedDIDLog,
     format: Format,
     out: Option<&Path>,
     force: bool,
@@ -359,7 +365,7 @@ fn write_show(
 }
 
 fn write_entry(
-    loaded: &LoadedLog,
+    loaded: &PersistedDIDLog,
     index: usize,
     format: Format,
     out: Option<&Path>,
@@ -369,7 +375,7 @@ fn write_entry(
     write_body(&body, out, force, format)
 }
 
-fn render_show(loaded: &LoadedLog, format: Format) -> String {
+fn render_show(loaded: &PersistedDIDLog, format: Format) -> String {
     match format {
         Format::Raw => {
             let mut s = loaded.raw_lines.join("\n");
@@ -394,7 +400,7 @@ fn render_show(loaded: &LoadedLog, format: Format) -> String {
     }
 }
 
-fn render_entry(loaded: &LoadedLog, index: usize, format: Format) -> String {
+fn render_entry(loaded: &PersistedDIDLog, index: usize, format: Format) -> String {
     match format {
         Format::Raw => {
             let mut s = loaded.raw_lines[index].clone();

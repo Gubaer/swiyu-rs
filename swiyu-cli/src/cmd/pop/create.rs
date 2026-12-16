@@ -14,7 +14,7 @@ use swiyu_core::diddoc::{
 };
 use swiyu_core::didlog::DIDLog;
 
-use crate::cmd::didlog::{LogError, load_log};
+use crate::cmd::didlog::{LogError, PersistedDIDLog};
 use crate::cmd::{ResolveError, resolve_entry};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 
@@ -193,8 +193,8 @@ fn resolve_role(
 
     let did = entry.did().to_string();
     let loaded = match input {
-        Some(path) => load_log(store, None, Some(path.to_path_buf()))?,
-        None => load_log(store, Some(did.clone()), None)?,
+        Some(path) => PersistedDIDLog::load(store, None, Some(path.to_path_buf()))?,
+        None => PersistedDIDLog::load(store, Some(did.clone()), None)?,
     };
     let log_did = loaded.log.did().ok_or(CreatePopError::EmptyLog)?;
     if log_did != did {
