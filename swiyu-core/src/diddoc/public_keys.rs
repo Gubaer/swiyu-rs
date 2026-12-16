@@ -541,7 +541,11 @@ impl From<PublicKeyJWK> for Value {
 /// use swiyu_core::diddoc::{PublicKeyJWK, DIDDocError};
 /// use serde_json::json;
 ///
-/// let v = json!({ "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" });
+/// let v = json!({
+///     "kty": "OKP",
+///     "crv": "Ed25519",
+///     "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+/// });
 /// let jwk = PublicKeyJWK::try_from(&v).unwrap();
 /// assert_eq!(jwk.kty(), "OKP");
 /// assert_eq!(jwk.crv(), Some("Ed25519"));

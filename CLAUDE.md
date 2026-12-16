@@ -98,6 +98,8 @@ Write code for human readers first. A future engineer should be able to understa
 
 Write comments only when the *why* is not obvious from the code itself. Do not restate what the code does. Do not write module-level or function-level doc comments unless the item is part of a public API intended for external consumers.
 
+Comments of every kind (`//`, `///`, `//!`, including a `//` comment trailing code) are wrapped so that no line, indentation included, exceeds 100 characters — the same limit rustfmt applies to code. rustfmt does not wrap comments, so wrap them by hand. Code inside a doc comment is split like ordinary code rather than broken mid-expression. The clap help texts in `main.rs` are doc comments too; clap joins consecutive lines into one paragraph, so wrapping does not change `--help`.
+
 Test files (under `tests/` and `examples/`) may carry a module-level `//!` header that describes the test scope, setup, and what's mocked vs real — this is the file's only documentation surface for human readers orienting themselves. Keep it short and focused on context a newcomer needs (which middleware is exercised, which boundaries are mocked, what each test seeds). Do not write `///` doc comments on private test fixtures or helper fns.
 
 ## Testing

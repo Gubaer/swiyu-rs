@@ -66,14 +66,17 @@ enum Command {
 
 #[derive(Subcommand)]
 enum DidCommand {
-    /// Create a new DID via the SWIYU identifier registry, generate key pairs, write the initial DID log, and (unless --no-publish) publish the log to the registry.
+    /// Create a new DID via the SWIYU identifier registry, generate key pairs, write the initial
+    /// DID log, and (unless --no-publish) publish the log to the registry.
     Create {
         #[command(flatten)]
         registry: SwiyuRegistryArgs,
-        /// ID of the identifier entry (DID space) to use. Default: the oldest entry that holds no DID yet.
+        /// ID of the identifier entry (DID space) to use. Default: the oldest entry that holds no
+        /// DID yet.
         #[arg(long, conflicts_with = "allocate")]
         entry_id: Option<String>,
-        /// Create a new identifier entry instead of using an existing one. Each new entry counts against the business partner's DID quota.
+        /// Create a new identifier entry instead of using an existing one. Each new entry counts
+        /// against the business partner's DID quota.
         #[arg(long)]
         allocate: bool,
         /// Path to write the initial DID log (default: did.jsonl in the current directory).
@@ -82,7 +85,8 @@ enum DidCommand {
         /// Existing Ed25519 private key to use for the authorized role (PEM). Generated if omitted.
         #[arg(long)]
         authorized_key: Option<PathBuf>,
-        /// Existing P-256 private key to use for the authentication role (PEM). Generated if omitted.
+        /// Existing P-256 private key to use for the authentication role (PEM). Generated if
+        /// omitted.
         #[arg(long)]
         authentication_key: Option<PathBuf>,
         /// Existing P-256 private key to use for the assertion role (PEM). Generated if omitted.
@@ -93,7 +97,8 @@ enum DidCommand {
     Rotate {
         #[command(flatten)]
         source: DidOrInputArgs,
-        /// Generate fresh keys for the named role(s). Repeatable. Values: authorized, authentication, assertion, all.
+        /// Generate fresh keys for the named role(s). Repeatable. Values: authorized,
+        /// authentication, assertion, all.
         #[arg(long, value_enum)]
         role: Vec<cmd::did::RotateRole>,
         /// Existing Ed25519 private key to install as the new authorized key (PEM).
@@ -105,7 +110,9 @@ enum DidCommand {
         /// Existing P-256 private key to install as the new assertion key (PEM).
         #[arg(long)]
         assertion_key: Option<PathBuf>,
-        /// Write the full updated log to this file. With --input or the default `did.jsonl`, the source file is updated in place if --out is omitted; with --did the new log is not written locally unless --out is given (persistence is via registry publish).
+        /// Write the full updated log to this file. With --input or the default `did.jsonl`, the
+        /// source file is updated in place if --out is omitted; with --did the new log is not
+        /// written locally unless --out is given (persistence is via registry publish).
         #[arg(long)]
         out: Option<PathBuf>,
         /// Allow `--out` to overwrite an existing file.
@@ -118,7 +125,9 @@ enum DidCommand {
     Deactivate {
         #[command(flatten)]
         source: DidOrInputArgs,
-        /// Write the full updated log to this file. With --input or the default `did.jsonl`, the source file is updated in place if --out is omitted; with --did the new log is not written locally unless --out is given (persistence is via registry publish).
+        /// Write the full updated log to this file. With --input or the default `did.jsonl`, the
+        /// source file is updated in place if --out is omitted; with --did the new log is not
+        /// written locally unless --out is given (persistence is via registry publish).
         #[arg(long)]
         out: Option<PathBuf>,
         /// Allow `--out` to overwrite an existing file.
@@ -136,16 +145,19 @@ enum PopCommand {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
         did: DIDTarget,
-        /// Local DID log to take the key id (`kid`) from. Default: fetch the DID's published log over HTTPS. Not needed for --role authorized.
+        /// Local DID log to take the key id (`kid`) from. Default: fetch the DID's published log
+        /// over HTTPS. Not needed for --role authorized.
         #[arg(long)]
         input: Option<PathBuf>,
         /// Which key to sign the PoP with.
         #[arg(long, value_enum, default_value = "assertion")]
         role: Role,
-        /// Nonce embedded in the JWT. If omitted, a 128-bit random nonce is generated and printed to stderr.
+        /// Nonce embedded in the JWT. If omitted, a 128-bit random nonce is generated and printed
+        /// to stderr.
         #[arg(long)]
         nonce: Option<String>,
-        /// Validity in seconds from now, at least 1. The default of 24 hours matches the PoPs the DID Toolbox creates for the SWIYU Trust Registry.
+        /// Validity in seconds from now, at least 1. The default of 24 hours matches the PoPs the
+        /// DID Toolbox creates for the SWIYU Trust Registry.
         #[arg(long, default_value = "86400")]
         ttl: NonZeroU64,
         /// Snapshot version (defaults to latest).
@@ -273,11 +285,14 @@ enum TrustCommand {
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
-        /// DID of the SWIYU trust statement issuer. Every statement must be signed by it (the DID in its `kid`), and so must the status list the statement points to.
+        /// DID of the SWIYU trust statement issuer. Every statement must be signed by it (the DID
+        /// in its `kid`), and so must the status list the statement points to.
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
         trust_issuer: Option<DID>,
     },
-    /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign a proof of possession per DID with its assertion key, and submit them all in one request. The application itself is still submitted in the portal.
+    /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign
+    /// a proof of possession per DID with its assertion key, and submit them all in one request.
+    /// The application itself is still submitted in the portal.
     Onboard {
         /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
