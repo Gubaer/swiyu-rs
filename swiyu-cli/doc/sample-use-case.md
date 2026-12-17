@@ -437,7 +437,7 @@ Keystore version: 2
 Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/6184dbd8-bfe7-408f-a547-e5732e147c6f/did.jsonl
 ```
 
-`swiyu-cli` reads the DID log (`did.jsonl` in the current directory, or `--input`), generates new key pairs, appends a new entry signed with the current authorized key, and publishes the updated log. The new entry is still signed with the old update key (`did:key:z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA`) and names the new one in `parameters.updateKeys` (`z6MkjpfWUHmM5U1LFZMouPsBD3ezb3ELQcYoKGA89LA9XVJ9`); from now on, only the new update key can append entries. The authentication and assertion keys get new key ids with the number counted up (`#auth-key-02`, `#assert-key-02`).
+With `--did`, `swiyu-cli` fetches the published DID log from the Identifier Registry (without `--did`, it reads `did.jsonl` in the current directory, or the file given with `--input`). It generates new key pairs, appends a new entry signed with the current authorized key, and publishes the updated log. The new entry is still signed with the old update key (`did:key:z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA`) and names the new one in `parameters.updateKeys` (`z6MkjpfWUHmM5U1LFZMouPsBD3ezb3ELQcYoKGA89LA9XVJ9`); from now on, only the new update key can append entries. The authentication and assertion keys get new key ids with the number counted up (`#auth-key-02`, `#assert-key-02`).
 
 There are now two sets of key pairs for this DID in the `swiyu-cli` keystore:
 
@@ -479,10 +479,17 @@ The rotation does not affect the trust onboarding: the identity trust statement 
 
 A DID can be deactivated when it is no longer in use. The DID log still exists in the Identifier Registry, but a final entry marks the DID as deactivated.
 
-To keep the DID of kacon gmbh that we have just registered in the Trust Registry, the example in this section uses a second DID of kacon gmbh, created with `swiyu-cli did create` only for this purpose.
+To keep the DID of kacon gmbh that we have just registered in the Trust Registry, the example in this section uses a second DID of kacon gmbh, created only for this purpose. The DID space that came with the swiyu profile already holds the first DID, so `--allocate` creates a new DID space for it; like every new DID space, it counts against the business partner's DID quota. `did create` overwrites an existing log file without asking, so `--out` writes the second DID's log to its own file and keeps `did.jsonl` of the first DID:
+
+```bash
+# create a second DID in a new DID space
+swiyu-cli did create --allocate --out did-to-deactivate.jsonl
+```
+
+The output has the same form as for the first DID; the DID used below is `did:webvh:QmNQGrcKEmYNMfW7ZtdTiGg75yEskBfb3kwh9NgKBGzFat:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:67851597-cc4a-499c-97f6-a9562f967e09`.
 
 > [!NOTE]
-> The Identifier Registry of the Sandbox (Public Beta) currently rejects the upload of the deactivation entry for `did:webvh` DIDs with HTTP 400 `invalid DID document: Document has been deactivated.` This also happens with logs produced by the official DID Toolbox (2.3.2), so it is an issue on the registry side. Until it is fixed, `did deactivate` fails at the publish step against the Sandbox.
+> The Identifier Registry of the Sandbox (Public Beta) currently rejects the upload of the deactivation entry for `did:webvh` DIDs with HTTP 400 `invalid DID document: Document has been deactivated.` This also happens with logs produced by the official DID Toolbox (2.3.2), so it is an issue on the registry side. Until it is fixed, `did deactivate` fails at the publish step against the Sandbox. With `--did` there is no local log file, so `swiyu-cli` saves the log with the deactivation entry as `did-pending-<N>.jsonl` in the current directory and names the file in the error message. `swiyu-cli` has no separate upload command yet, so a retry has to upload that file by hand.
 
 ```bash
 # deactivate the DID
@@ -497,7 +504,7 @@ swiyu-cli didlog list \
     --did did:webvh:QmNQGrcKEmYNMfW7ZtdTiGg75yEskBfb3kwh9NgKBGzFat:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:67851597-cc4a-499c-97f6-a9562f967e09
 ```
 
-The log then has a third entry with `DEACTIVATED  yes`, confirming the DID is deactivated.
+The log then has a second entry, after the genesis entry, with `DEACTIVATED  yes`, confirming the DID is deactivated.
 
 ## Appendix
 
