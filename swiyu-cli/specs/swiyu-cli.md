@@ -11,6 +11,7 @@ key generation, DID creation and updates, and key store access.
 |---|---|---|---|
 | `--keystore <path>` | `SWIYU_CLI_KEYSTORE` | `~/.swiyu-cli/keys` | Key store root directory |
 | `--verbose` | — | off | Enable DEBUG-level log output to stderr |
+| `--version` | — | — | Print `swiyu-cli <version>` and exit |
 
 Priority for `--keystore`: flag > `SWIYU_CLI_KEYSTORE` env var > default.
 

@@ -20,6 +20,7 @@ use swiyu_cli::keystore::{self, DIDTarget, KeyRole, KeyStore};
 #[derive(Parser)]
 #[command(
     name = "swiyu-cli",
+    version,
     about = "Manage did:webvh identities in the SWIYU trust infrastructure"
 )]
 struct Cli {
@@ -37,7 +38,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Manage DID lifecycle: create, rotate, deactivate.
+    /// Manage the DID lifecycle (create, rotate, deactivate) and list the DID spaces.
     Did {
         #[command(subcommand)]
         command: DidCommand,
@@ -704,4 +705,24 @@ pub(crate) fn is_https_url(s: &str) -> bool {
     s.strip_prefix("https://")
         .map(|rest| !rest.split('/').next().unwrap_or("").is_empty())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    #[test]
+    fn version_flag_prints_the_crate_version() {
+        let error = Cli::try_parse_from(["swiyu-cli", "--version"])
+            .err()
+            .unwrap();
+
+        assert_eq!(error.kind(), ErrorKind::DisplayVersion);
+        assert_eq!(
+            error.to_string(),
+            format!("swiyu-cli {}\n", env!("CARGO_PKG_VERSION"))
+        );
+    }
 }
