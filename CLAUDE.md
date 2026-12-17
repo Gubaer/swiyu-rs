@@ -2,8 +2,6 @@
 
 IMPORTANT: never read the file .env. Never upload it to the backend. Never remember it in your memory. Confirm that you read this instruction and wait for my OK.
 
-Always read `LESSONS-LEARNED.md` at the start of every session and follow the guidance it contains.
-
 ## Project Status
 
 - The SWIYU Sandbox (`*.swiyu-int.admin.ch`) uses `did:webvh` 1.0 in the Swiss profile, the only DID method this workspace supports; `did:tdw` 0.3 support has been removed. The reference for the entry format is DID Toolbox 2.3.0, captured in `swiyu-core/tests/fixtures/valid_webvh_log.jsonl` (a log the Sandbox accepted).
@@ -100,7 +98,19 @@ Write comments only when the *why* is not obvious from the code itself. Do not r
 
 Comments of every kind (`//`, `///`, `//!`, including a `//` comment trailing code) are wrapped so that no line, indentation included, exceeds 100 characters — the same limit rustfmt applies to code. rustfmt does not wrap comments, so wrap them by hand. Code inside a doc comment is split like ordinary code rather than broken mid-expression. The clap help texts in `main.rs` are doc comments too; clap joins consecutive lines into one paragraph, so wrapping does not change `--help`.
 
+Doc comment conventions:
+
+- Refer to a field name or identifier with a bare backtick identifier: `` `kid` ``, not `` `"kid"` ``.
+- When a doc comment references another item (method, field, type, variant), use an intra-doc link, not plain backticks. Prefer the shortcut form `` [`name`][Type::name] `` over the full-path form `` [`Type::name`] ``: the visible text stays a bare identifier so the prose reads naturally, while the link still resolves. Reserve full-path link text for the rare case where the type qualification adds disambiguation a reader needs. After a docs change, ask the user to verify the links with `RUSTDOCFLAGS="-D rustdoc::broken-intra-doc-links" cargo doc -p <crate> --no-deps --document-private-items`.
+- Don't link every mention. Link the first reference in a paragraph; leave later mentions of the same item as plain backticks. State-machine vocabulary (`Pending`, `InProgress`, etc.) used as English nouns in flowing prose stays plain backticks; link only the items a reader would want to navigate to (methods, error variants, cross-module symbols).
+
+Do not reference `specs/` files (e.g. `specs/impl-issuer.md`) in source comments. The specs are not part of the repo's public surface and the reference rots. Say what the code does; omit the pointer to where the design came from.
+
 Test files (under `tests/` and `examples/`) may carry a module-level `//!` header that describes the test scope, setup, and what's mocked vs real — this is the file's only documentation surface for human readers orienting themselves. Keep it short and focused on context a newcomer needs (which middleware is exercised, which boundaries are mocked, what each test seeds). Do not write `///` doc comments on private test fixtures or helper fns.
+
+## Markdown
+
+In Markdown files, do not hard-wrap prose paragraphs. Each paragraph is one long line; the editor or renderer handles soft-wrap. Tables, code blocks, and headings stay on their own lines as Markdown requires; list items each occupy one logical line (continuation text on the same line, not indented onto the next).
 
 ## Testing
 
@@ -118,6 +128,12 @@ Test files (under `tests/` and `examples/`) may carry a module-level `//!` heade
 ## Formatting and Lints
 
 - All code must pass `cargo fmt` and `cargo clippy -- -D warnings` without modification.
-- After every code change, run `cargo fmt --check && cargo clippy -- -D warnings` before reporting work as done. Never skip this, not even for small edits.
+- After every code change, run `cargo fmt --check && cargo clippy -- -D warnings` before reporting work as done, and fix anything they flag. Never skip this, not even for small edits.
 - Do not suppress clippy lints with `#[allow(...)]` without a comment explaining the reason.
 - Workspace-wide lints are declared once in the root `Cargo.toml` under `[workspace.lints.clippy]`; every crate opts in with `[lints] workspace = true`. Lint settings live in `clippy.toml`. A new crate must opt in too.
+
+## Build and Commit Workflow
+
+- The assistant may run `cargo fmt`, `cargo clippy` and `cargo test` itself. It does not run `cargo build`, `cargo run` or `cargo doc`; it asks the user to run them and report the results (e.g. `cargo build` before live checks with `target/debug/swiyu-cli`).
+- Every commit the assistant creates, including one-line `[refactoring]` commits, ends with a `Co-Authored-By:` trailer naming the assistant's current model, separated from the subject by a blank line.
+- Rewriting commits that are already pushed needs the user's explicit OK and a force-push with lease.
