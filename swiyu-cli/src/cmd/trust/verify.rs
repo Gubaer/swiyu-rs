@@ -6,6 +6,7 @@ use swiyu_core::key_id::VerificationMethodId;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDoc;
+use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{ALG_ES256, CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
@@ -48,6 +49,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     }
 
     let statements = super::parse_statements(&jwts)?;
+    let did_status_check = check_did_status(&did);
 
     let mut context = VerifyContext::new(expected_issuer, did);
     let now = unix_time::now();
@@ -58,6 +60,11 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     }
 
     print_header(&context.subject, &context.expected_issuer);
+    println!(
+        "DID status:         {} {}",
+        did_status_check.marker(),
+        did_status_check.message()
+    );
     for (index, report) in reports.iter().enumerate() {
         println!();
         print_report(index + 1, report);
@@ -65,6 +72,15 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     println!();
     let trusted_count = reports.iter().filter(|report| report.verdict).count();
     let total = reports.len();
+    // A valid trust statement does not make a deactivated DID usable.
+    if !did_status_check.passed() {
+        println!(
+            "Verdict: {trusted_count} trusted statement{} out of {total}, but the DID is not \
+             active — entity is untrusted.",
+            if trusted_count == 1 { "" } else { "s" }
+        );
+        return Ok(VerifyOutcome::Untrusted);
+    }
     if trusted_count > 0 {
         println!(
             "Verdict: {trusted_count} trusted statement{} out of {total} — entity is trusted.",
@@ -180,6 +196,27 @@ fn verify_one<'s>(
         status_check,
         verdict,
     })
+}
+
+// The log must also pass the hash-chain and proof checks, so a tampered or unreachable log
+// fails the check as well.
+fn check_did_status(subject: &DID) -> Check {
+    match PersistedDIDLog::load(DIDLogSource::Did(subject.clone())) {
+        Ok(persisted) => did_status(&persisted.log),
+        Err(error) => Check::Fail(format!("cannot load the DID log: {error}")),
+    }
+}
+
+fn did_status(log: &DIDLog) -> Check {
+    match log.entries().last() {
+        None => Check::Fail("the DID log is empty".into()),
+        Some(latest) if latest.is_deactivation() => Check::Fail(format!(
+            "deactivated (versionId {}, {})",
+            latest.version_id(),
+            latest.version_time()
+        )),
+        Some(latest) => Check::Ok(format!("active (latest versionId {})", latest.version_id())),
+    }
 }
 
 fn check_issuer(statement: &IdentityTrustStatement, expected_issuer: &DID) -> Check {
@@ -472,6 +509,56 @@ mod tests {
         build_identity_statement_jwt(SUBJECT, payload_overrides)
             .parse()
             .unwrap()
+    }
+
+    // Only the fields `did_status` reads matter; proofs are not verified here.
+    fn log_line(version_id: &str, parameters: serde_json::Value) -> String {
+        json!({
+            "versionId": version_id,
+            "versionTime": "2026-12-17T11:01:51Z",
+            "parameters": parameters,
+            "state": { "id": SUBJECT },
+            "proof": []
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn did_status_is_ok_while_the_latest_entry_does_not_deactivate() {
+        let log = DIDLog::from_str(&log_line("1-QmGenesis", json!({}))).unwrap();
+
+        let check = did_status(&log);
+
+        assert!(check.passed(), "{check:?}");
+        assert_eq!(check.message(), "active (latest versionId 1-QmGenesis)");
+    }
+
+    #[test]
+    fn did_status_fails_for_a_deactivated_did() {
+        let text = format!(
+            "{}\n{}\n",
+            log_line("1-QmGenesis", json!({})),
+            log_line(
+                "2-QmDeactivation",
+                json!({ "deactivated": true, "updateKeys": [] })
+            )
+        );
+        let log = DIDLog::from_str(&text).unwrap();
+
+        let check = did_status(&log);
+
+        assert!(!check.passed());
+        assert_eq!(
+            check.message(),
+            "deactivated (versionId 2-QmDeactivation, 2026-12-17T11:01:51Z)"
+        );
+    }
+
+    #[test]
+    fn did_status_fails_for_an_empty_log() {
+        let log = DIDLog::from_str("").unwrap();
+
+        assert!(!did_status(&log).passed());
     }
 
     fn window(not_before: Option<u64>, expires: u64) -> IdentityTrustStatement {

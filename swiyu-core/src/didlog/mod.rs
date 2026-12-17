@@ -253,6 +253,11 @@ impl DIDLogEntry {
         &self.version_id
     }
 
+    /// Whether this entry deactivates the DID (`parameters.deactivated` is `true`).
+    pub fn is_deactivation(&self) -> bool {
+        self.parameters.deactivated() == Some(true)
+    }
+
     pub fn version_time(&self) -> &str {
         &self.version_time
     }

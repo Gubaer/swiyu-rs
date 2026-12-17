@@ -958,9 +958,9 @@ swiyu-cli trust verify --did <did-or-hash>
                      [--trust-issuer <did>]
 ```
 
-Fetches the identity trust statements for a DID and runs full verification on each: issuer, subject, signature, freshness, revocation. Reports a per-statement verdict and an overall trust verdict for the DID.
+Fetches the identity trust statements for a DID and runs full verification on each: issuer, subject, signature, freshness, revocation. It also checks that the DID itself is still active. Reports a per-statement verdict and an overall trust verdict for the DID.
 
-The overall verdict is **trusted** iff at least one statement passes all checks — matching the question "is this entity currently vouched-for by SWIYU right now?".
+The overall verdict is **trusted** iff the DID is active and at least one statement passes all checks — matching the question "is this entity currently vouched-for by SWIYU right now?".
 
 #### Flags
 
@@ -988,7 +988,11 @@ Each statement is verified independently. The five checks (in order):
 
 A statement is **trusted** iff all five checks pass.
 
-The overall command verdict is **trusted** iff at least one statement is trusted.
+#### DID status
+
+Independently of the statements, `trust verify` fetches the DID log of the verified DID from the identifier registry and verifies it (hash chain and proofs). The check fails if the log cannot be loaded or does not verify, if it is empty, or if its latest entry deactivates the DID (`parameters.deactivated: true`). SWIYU does not revoke a trust statement when its subject DID is deactivated, so without this check a deactivated DID would still be reported as trusted. The check runs only if the registry returned at least one statement; without statements, the verdict is untrusted anyway.
+
+The overall command verdict is **trusted** iff the DID status check passes and at least one statement is trusted.
 
 #### Status-list value semantics
 
@@ -1008,6 +1012,7 @@ For 1-bit entries (legacy fallback): `0` = valid, `1` = revoked.
 ```
 Trust statements for did:webvh:QmdPxn…:5f8a3c95-…
 Expected issuer:    did:webvh:QmdVPc…:4c131dc4-…
+DID status:         [ok]   active (latest versionId 1-QmT8Gx…)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
   iat (issued at):    2026-12-02T11:09:09Z
@@ -1021,6 +1026,14 @@ Expected issuer:    did:webvh:QmdVPc…:4c131dc4-…
   verdict:            [ok]    trusted
 
 Verdict: 1 trusted statement out of 1 — entity is trusted.
+```
+
+For a deactivated DID, the `DID status` line fails and the final line becomes:
+
+```
+DID status:         [fail] deactivated (versionId 3-QmV2rK…, 2026-12-17T11:01:51Z)
+…
+Verdict: 1 trusted statement out of 1, but the DID is not active — entity is untrusted.
 ```
 
 Failure example (issuer mismatch):
@@ -1187,7 +1200,7 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: status-list signature invalid | 2 | `error: status list signature verification failed` |
 | `trust verify`: status-list bitstring decompression failed | 2 | `error: status list at '<url>' bitstring decompression failed: <reason>` |
 | `trust verify`: `idx` out of range in bitstring | 2 | `error: status list idx <n> exceeds bitstring length` |
-| `trust verify`: zero trusted statements | 1 | (none — verdict line on stdout) |
+| `trust verify`: zero trusted statements, or the DID is not active | 1 | (none — verdict line on stdout) |
 | JWT expired                            | 1         | `error: JWT expired at <iso8601> (<delta> ago)`                |
 | `iat` further than 60s in the future   | 1         | `error: JWT has iat in the future (<delta> ahead)`             |
 | `--nonce` mismatch                     | 1         | `error: payload.nonce '<actual>' does not match expected '<expected>'` |

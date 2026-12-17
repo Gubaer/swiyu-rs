@@ -16,7 +16,7 @@ pub enum DeactivateError {
 pub fn cmd_deactivate(store: &KeyStore, args: LogUpdateArgs) -> Result<(), DeactivateError> {
     let update = LogUpdate::prepare(store, args)?;
     let last = update.last_entry();
-    if last.parameters().deactivated() == Some(true) {
+    if last.is_deactivation() {
         return Err(DeactivateError::AlreadyDeactivated);
     }
 

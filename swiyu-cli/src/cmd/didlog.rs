@@ -339,11 +339,7 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
     )
     .map_err(LogError::WriteStdout)?;
     for entry in entries {
-        let deactivated = if entry.parameters().deactivated() == Some(true) {
-            "yes"
-        } else {
-            "no"
-        };
+        let deactivated = if entry.is_deactivation() { "yes" } else { "no" };
         writeln!(
             out,
             "{vid:<vid_w$}  {vt:<vt_w$}  {d}",
