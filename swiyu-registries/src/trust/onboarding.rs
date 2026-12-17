@@ -18,7 +18,9 @@ const STATUS_UNSUBMITTED: &str = "UNSUBMITTED";
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProofOfPossessionChallenge {
-    pub did: DID,
+    /// Kept as a string so one DID of another method does not break the whole
+    /// list.
+    pub did: String,
     pub nonce: String,
     /// `NOT_SUPPLIED` until a proof is accepted, then `VALID`. Kept as a
     /// string so an unknown status does not break the call.
@@ -57,9 +59,10 @@ impl TrustOnboardingSubmission {
 
     /// Whether the registry accepted a proof of possession for `did`.
     pub fn accepted_proof_for(&self, did: &DID) -> bool {
+        let did = did.to_string();
         self.proof_of_possessions
             .iter()
-            .any(|result| result.did == *did && result.is_valid())
+            .any(|result| result.did == did && result.is_valid())
     }
 }
 
@@ -269,7 +272,7 @@ mod tests {
 
     fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
         ProofOfPossessionChallenge {
-            did: did.parse().unwrap(),
+            did: did.into(),
             nonce: "nonce".into(),
             status: status.into(),
             verified_at: None,
@@ -294,20 +297,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_challenge_with_an_invalid_did_is_a_json_error() {
+    async fn a_did_of_another_method_does_not_break_the_list() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(PROOF_OF_POSSESSIONS_PATH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
-                { "did": "not-a-did", "nonce": "n", "status": "NOT_SUPPLIED" }
+                { "did": "did:tdw:Qm1:example.com", "nonce": "n1", "status": "VALID" },
+                { "did": "did:webvh:Qm2:example.com", "nonce": "n2", "status": "NOT_SUPPLIED" }
             ])))
             .mount(&server)
             .await;
 
-        let error = client(&server)
+        let challenges = client(&server)
             .fetch_onboarding_challenges(&token())
             .await
-            .unwrap_err();
-        assert!(matches!(error, RegistryError::Json { .. }), "{error:?}");
+            .unwrap();
+        assert_eq!(challenges[0].did, "did:tdw:Qm1:example.com");
+        assert_eq!(challenges[1].did, "did:webvh:Qm2:example.com");
     }
 }

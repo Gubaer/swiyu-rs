@@ -20,6 +20,29 @@ pub enum OutputError {
     WriteStdout(#[source] io::Error),
 }
 
+// Finds the errors `write_output` would run into, without changing `path`. For commands that take
+// an irreversible step before they have the content to write.
+pub(crate) fn check_output(path: &Path, force: bool) -> Result<(), OutputError> {
+    if path.exists() && !force {
+        return Err(OutputError::FileExists {
+            path: path.to_path_buf(),
+        });
+    }
+    let opened = if path.exists() {
+        fs::OpenOptions::new().write(true).open(path)
+    } else {
+        let directory = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        tempfile::tempfile_in(directory)
+    };
+    opened.map(drop).map_err(|source| OutputError::WriteFile {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 pub(crate) fn write_output(
     content: &str,
     out: Option<&Path>,

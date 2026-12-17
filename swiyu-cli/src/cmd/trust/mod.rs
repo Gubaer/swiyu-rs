@@ -36,6 +36,12 @@ pub enum TrustError {
         #[source]
         source: IdentityTrustStatementError,
     },
+    #[error("cannot load the DID log of '{did}': {source}")]
+    SubjectResolution {
+        did: Box<DID>,
+        #[source]
+        source: Box<LogError>,
+    },
     #[error("cannot resolve the DID log of issuer '{issuer}': {source}")]
     IssuerResolution {
         issuer: Box<DID>,

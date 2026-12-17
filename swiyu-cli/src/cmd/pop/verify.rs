@@ -351,11 +351,11 @@ fn human_duration(total_seconds: u64) -> String {
     let minutes = (total_seconds % 3600) / 60;
     let seconds = total_seconds % 60;
     if hours > 0 {
-        format!("{hours}hours {minutes}minutes")
+        format!("{hours}h {minutes}m")
     } else if minutes > 0 {
-        format!("{minutes}minutes {seconds}seconds")
+        format!("{minutes}m {seconds}s")
     } else {
-        format!("{seconds}seconds")
+        format!("{seconds}s")
     }
 }
 
@@ -776,6 +776,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, VerifyPopError::NoJwt));
+    }
+
+    #[test]
+    fn human_duration_shows_the_two_largest_units() {
+        assert_eq!(human_duration(4320), "1h 12m");
+        assert_eq!(human_duration(3570), "59m 30s");
+        assert_eq!(human_duration(5), "5s");
     }
 
     #[test]

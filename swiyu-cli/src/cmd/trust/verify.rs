@@ -11,7 +11,7 @@ use swiyu_core::jws::{ALG_ES256, CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 
-use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
+use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::http::{FetchOutcome, fetch_text};
 use crate::keystore::{DIDTarget, KeyStore};
 use crate::unix_time;
@@ -49,7 +49,8 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     }
 
     let statements = super::parse_statements(&jwts)?;
-    let did_status_check = check_did_status(&did);
+    let subject_log = PersistedDIDLog::load(DIDLogSource::Did(did.clone()));
+    let did_status_check = check_did_status(&did, subject_log)?;
 
     let mut context = VerifyContext::new(expected_issuer, did);
     let now = unix_time::now();
@@ -198,12 +199,21 @@ fn verify_one<'s>(
     })
 }
 
-// The log must also pass the hash-chain and proof checks, so a tampered or unreachable log
-// fails the check as well.
-fn check_did_status(subject: &DID) -> Check {
-    match PersistedDIDLog::load(DIDLogSource::Did(subject.clone())) {
-        Ok(persisted) => did_status(&persisted.log),
-        Err(error) => Check::Fail(format!("cannot load the DID log: {error}")),
+// A log that was received but is invalid says something about the DID and fails the check. A log
+// that could not be fetched says nothing about it, so that is an error instead of a verdict.
+fn check_did_status(
+    subject: &DID,
+    subject_log: Result<PersistedDIDLog, LogError>,
+) -> Result<Check, VerifyError> {
+    match subject_log {
+        Ok(persisted) => Ok(did_status(&persisted.log)),
+        Err(error @ (LogError::LogParse(_) | LogError::Verification(_))) => {
+            Ok(Check::Fail(error.to_string()))
+        }
+        Err(source) => Err(VerifyError::SubjectResolution {
+            did: Box::new(subject.clone()),
+            source: Box::new(source),
+        }),
     }
 }
 
@@ -493,7 +503,9 @@ fn print_check(label: &str, check: &Check) {
 mod tests {
     use super::super::build_identity_statement_jwt;
     use super::*;
+    use crate::cmd::http::FetchError;
     use serde_json::json;
+    use swiyu_core::didlog::verify::DIDLogVerifyError;
 
     // Bitstring slot-reading is exhaustively covered by `swiyu_core::statuslist`'s
     // unit tests; we don't duplicate that surface here.
@@ -552,6 +564,31 @@ mod tests {
             check.message(),
             "deactivated (versionId 2-QmDeactivation, 2026-12-17T11:01:51Z)"
         );
+    }
+
+    #[test]
+    fn a_did_log_that_cannot_be_fetched_is_an_error_not_a_verdict() {
+        let unavailable = LogError::Fetch(FetchError::HttpStatus {
+            url: "https://actor.example.com/did.jsonl".into(),
+            status: 503,
+            body: String::new(),
+        });
+
+        let result = check_did_status(&did(SUBJECT), Err(unavailable));
+
+        assert!(
+            matches!(result, Err(VerifyError::SubjectResolution { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn a_did_log_that_does_not_verify_fails_the_check() {
+        let invalid = LogError::Verification(DIDLogVerifyError::SignatureInvalid(0));
+
+        let check = check_did_status(&did(SUBJECT), Err(invalid)).unwrap();
+
+        assert!(!check.passed());
     }
 
     #[test]

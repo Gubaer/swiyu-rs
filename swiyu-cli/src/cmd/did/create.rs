@@ -91,14 +91,10 @@ fn holds_did(did: &Option<String>) -> String {
 }
 
 pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError> {
-    // Checked before anything else, because allocating an identifier entry counts against the
-    // business partner's DID quota and cannot be undone.
-    if args.out.exists() && !args.force {
-        return Err(OutputError::FileExists {
-            path: args.out.clone(),
-        }
-        .into());
-    }
+    // Everything that can fail locally comes first, because allocating an identifier entry counts
+    // against the business partner's DID quota and cannot be undone.
+    file::check_output(&args.out, args.force)?;
+    let staged = prepare_keys(&args)?;
 
     // --- the DID log URL: an identifier entry of the registry, or fixed ---
     let (url, registry_entry) = match &args.log_url {
@@ -124,8 +120,6 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
         }
     };
 
-    // --- assemble key pairs ---
-    let staged = prepare_keys(&args)?;
     let authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
     debug!("authorized multikey: {}", authorized_multikey);
 
@@ -313,22 +307,54 @@ mod tests {
         }
     }
 
+    // The registry URL cannot be reached: a test that gets a local error with these arguments
+    // shows that the command stopped before it allocated an identifier entry.
+    fn allocating_args(out: PathBuf) -> CreateArgs {
+        CreateArgs {
+            log_url: None,
+            partner_id: Some("2b8e9049-1505-49a7-bcc1-a2bc73a987b8".into()),
+            registry_url: Some("https://identifier-reg.invalid".into()),
+            allocate: true,
+            ..offline_args(out, false)
+        }
+    }
+
+    #[test]
+    fn unusable_key_file_is_refused_before_the_registry_is_contacted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let args = CreateArgs {
+            authorized_key: Some(directory.path().join("missing.pem")),
+            ..allocating_args(directory.path().join("did.jsonl"))
+        };
+
+        let error = cmd_create(&store, args).unwrap_err();
+
+        assert!(matches!(error, CreateError::AuthorizedKey(_)), "{error:?}");
+    }
+
+    #[test]
+    fn missing_output_directory_is_refused_before_the_registry_is_contacted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("missing").join("did.jsonl");
+
+        let error = cmd_create(&store, allocating_args(log_path)).unwrap_err();
+
+        assert!(
+            matches!(error, CreateError::Output(OutputError::WriteFile { .. })),
+            "{error:?}"
+        );
+    }
+
     #[test]
     fn existing_log_file_is_refused_before_the_registry_is_contacted() {
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
         let log_path = directory.path().join("did.jsonl");
         fs::write(&log_path, "previous log\n").unwrap();
-        // The registry URL cannot be reached: an error other than `FileExists` would mean the
-        // command went on to allocate an identifier entry.
-        let args = CreateArgs {
-            log_url: None,
-            partner_id: Some("2b8e9049-1505-49a7-bcc1-a2bc73a987b8".into()),
-            registry_url: Some("https://identifier-reg.invalid".into()),
-            ..offline_args(log_path.clone(), false)
-        };
 
-        let error = cmd_create(&store, args).unwrap_err();
+        let error = cmd_create(&store, allocating_args(log_path.clone())).unwrap_err();
 
         assert!(
             matches!(error, CreateError::Output(OutputError::FileExists { .. })),

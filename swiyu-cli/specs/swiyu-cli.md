@@ -331,8 +331,8 @@ The `Published to registry:` line is omitted when `--no-publish` is given.
 
 #### What `did create` does internally
 
-1. Lists the business partner's identifier entries and picks the oldest one with status `NOT_INITIALIZED` (or the one named by `--entry-id`); with `--allocate`, POSTs to create a new one instead. The entry's `identifierRegistryUrl` becomes the DID's URL.
-2. Generates or reads the three private keys; derives the public keys.
+1. Checks that `--out` can be written, and generates or reads the three private keys. Both come before the first registry call, so a mistake in the arguments does not cost a DID space.
+2. Lists the business partner's identifier entries and picks the oldest one with status `NOT_INITIALIZED` (or the one named by `--entry-id`); with `--allocate`, POSTs to create a new one instead. The entry's `identifierRegistryUrl` becomes the DID's URL.
 3. Builds the genesis DID document from the public keys and the URL.
 4. Derives the SCID and constructs the full DID.
 5. Writes the initial DID log entry to `--out`.
@@ -1019,7 +1019,7 @@ A statement is **trusted** iff all five checks pass.
 
 #### DID status
 
-Independently of the statements, `trust verify` fetches the DID log of the verified DID from the identifier registry and verifies it (hash chain and proofs). The check fails if the log cannot be loaded or does not verify, if it is empty, or if its latest entry deactivates the DID (`parameters.deactivated: true`). SWIYU does not revoke a trust statement when its subject DID is deactivated, so without this check a deactivated DID would still be reported as trusted. The check runs only if the registry returned at least one statement; without statements, the verdict is untrusted anyway.
+Independently of the statements, `trust verify` fetches the DID log of the verified DID from the identifier registry and verifies it (hash chain and proofs). The check fails if the log does not verify, if it is empty, or if its latest entry deactivates the DID (`parameters.deactivated: true`). SWIYU does not revoke a trust statement when its subject DID is deactivated, so without this check a deactivated DID would still be reported as trusted. If the log cannot be fetched (e.g. the registry is unavailable), the command fails with exit code 2 instead of giving a verdict. The check runs only if the registry returned at least one statement; without statements, the verdict is untrusted anyway.
 
 The overall command verdict is **trusted** iff the DID status check passes and at least one statement is trusted.
 
@@ -1223,6 +1223,7 @@ code. No stack traces or internal details are shown to the user.
 | `trust lookup`: response is not a paged list of JWT strings, or has more than 50 pages | 2 | `error: could not decode registry response: <reason>` |
 | `trust lookup`: trust statement is malformed | 2 | `error: trust statement #<n> is malformed: <reason>` |
 | `trust verify`: `--trust-issuer` and `SWIYU_TRUST_ISSUER_DID` both unset | 2 | `error: --trust-issuer or SWIYU_TRUST_ISSUER_DID is required` |
+| `trust verify`: cannot fetch the DID log of the verified DID | 2 | `error: cannot load the DID log of '<did>': <reason>` |
 | `trust verify`: cannot resolve issuer DID log | 2 | `error: cannot resolve issuer DID log for '<did>': <reason>` |
 | `trust verify`: status-list HTTPS fetch failed | 2 | `error: cannot fetch status list '<url>': <reason>` |
 | `trust verify`: status-list JWT malformed | 2 | `error: status list at '<url>' is malformed: <reason>` |

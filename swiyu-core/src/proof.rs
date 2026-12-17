@@ -216,7 +216,10 @@ impl TryFrom<&Value> for DataIntegrityProof {
     }
 }
 
-fn string_field(obj: &Map<String, Value>, field: &'static str) -> Result<String, ProofError> {
+pub(crate) fn string_field(
+    obj: &Map<String, Value>,
+    field: &'static str,
+) -> Result<String, ProofError> {
     obj.get(field)
         .ok_or(ProofError::MissingField(field))?
         .as_str()

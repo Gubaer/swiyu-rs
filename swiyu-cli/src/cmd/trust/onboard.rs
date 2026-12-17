@@ -1,6 +1,7 @@
 use std::num::NonZeroU64;
+use std::str::FromStr;
 
-use swiyu_core::did::DID;
+use swiyu_core::did::{DID, DIDError};
 use swiyu_registries::trust::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
 
 use crate::cmd::pop::{PopJwtError, create_pop_jwt};
@@ -25,6 +26,12 @@ pub enum OnboardError {
         "no key store entry for {0}; the proofs of possession must be submitted together, so none were sent"
     )]
     KeysMissing(String),
+    #[error("the trust onboarding submission lists '{did}', which swiyu-cli cannot use: {source}")]
+    Did {
+        did: String,
+        #[source]
+        source: DIDError,
+    },
     #[error("cannot create the proof of possession for {did}: {source}")]
     Pop {
         did: Box<DID>,
@@ -69,7 +76,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
             args.ttl,
         )
         .map_err(|source| OnboardError::Pop {
-            did: Box::new(challenge.did.clone()),
+            did: Box::new(entry.did().clone()),
             source: Box::new(source),
         })?;
         proofs_of_possession.push(jwt);
@@ -92,9 +99,9 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
     print_submission_status(&submission);
 
     let mut rejected = Vec::new();
-    for (challenge, _) in &pending {
-        if !submission.accepted_proof_for(&challenge.did) {
-            rejected.push(challenge.did.to_string());
+    for (_, entry) in &pending {
+        if !submission.accepted_proof_for(entry.did()) {
+            rejected.push(entry.did().to_string());
         }
     }
     if rejected.is_empty() {
@@ -104,7 +111,8 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
     }
 }
 
-// Fails if any challenge has no key store entry, before a single proof is created.
+// Fails if any pending challenge has an unusable DID or no key store entry, before a single proof
+// is created.
 fn pending_with_keys<'a>(
     store: &KeyStore,
     challenges: &'a [ProofOfPossessionChallenge],
@@ -115,9 +123,13 @@ fn pending_with_keys<'a>(
         if challenge.is_valid() {
             continue;
         }
-        match store.lookup(&challenge.did)? {
+        let did = DID::from_str(&challenge.did).map_err(|source| OnboardError::Did {
+            did: challenge.did.clone(),
+            source,
+        })?;
+        match store.lookup(&did)? {
             Some(entry) => pending.push((challenge, entry)),
-            None => missing.push(challenge.did.to_string()),
+            None => missing.push(challenge.did.clone()),
         }
     }
     if !missing.is_empty() {
@@ -150,14 +162,12 @@ fn print_submission_status(submission: &TrustOnboardingSubmission) {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
-
     use super::*;
     use crate::keystore::StagedKeys;
 
     fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
         ProofOfPossessionChallenge {
-            did: DID::from_str(did).unwrap(),
+            did: did.to_string(),
             nonce: format!("nonce-for-{did}"),
             status: status.to_string(),
             verified_at: None,
@@ -176,6 +186,7 @@ mod tests {
     const KNOWN: &str = "did:webvh:QmKnown:example.com";
     const ALREADY_VALID: &str = "did:webvh:QmValid:example.com";
     const UNKNOWN: &str = "did:webvh:QmUnknown:example.com";
+    const OTHER_METHOD: &str = "did:tdw:QmOther:example.com";
 
     #[test]
     fn valid_challenges_are_skipped_and_pending_ones_get_their_keys() {
@@ -186,8 +197,24 @@ mod tests {
         ];
         let pending = pending_with_keys(&store, &challenges).unwrap();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].0.did.to_string(), KNOWN);
+        assert_eq!(pending[0].0.did, KNOWN);
         assert_eq!(pending[0].1.did().to_string(), KNOWN);
+    }
+
+    #[test]
+    fn a_did_of_another_method_only_matters_while_its_proof_is_pending() {
+        let (_directory, store) = store_with(KNOWN);
+        let already_valid = [
+            challenge(OTHER_METHOD, "VALID"),
+            challenge(KNOWN, "NOT_SUPPLIED"),
+        ];
+        assert_eq!(pending_with_keys(&store, &already_valid).unwrap().len(), 1);
+
+        let still_pending = [challenge(OTHER_METHOD, "NOT_SUPPLIED")];
+        match pending_with_keys(&store, &still_pending) {
+            Err(OnboardError::Did { did, .. }) => assert_eq!(did, OTHER_METHOD),
+            _ => panic!("expected Did"),
+        }
     }
 
     #[test]

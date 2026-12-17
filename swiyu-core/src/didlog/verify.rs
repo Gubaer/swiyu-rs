@@ -24,7 +24,8 @@ use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof
 use crate::didlog::scid::{derive_entry_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry};
 use crate::key_id::KeyId;
-use crate::proof::{DataIntegrityProof, ProofError};
+use crate::multibase::decode_base58btc;
+use crate::proof::{self, Cryptosuite, ProofError, eddsa_jcs_2022_hash};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DIDLogVerifyError {
@@ -251,13 +252,21 @@ fn verify_proof(
     if proofs.is_empty() {
         return Err(MissingProof(entry_index));
     }
-    let proof = DataIntegrityProof::try_from(&proofs[0]).map_err(|source| InvalidProof {
+    let invalid_proof = |source| InvalidProof {
         entry: entry_index,
         source,
+    };
+    let proof = proofs[0].as_object().ok_or_else(|| MalformedProof {
+        entry: entry_index,
+        message: "proof is not a JSON object".into(),
     })?;
+    // Other cryptosuites are signed over a different hash.
+    let cryptosuite = proof::string_field(proof, "cryptosuite").map_err(invalid_proof)?;
+    Cryptosuite::from_str(&cryptosuite).map_err(invalid_proof)?;
 
-    let verification_method = &proof.config.verification_method;
-    let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(verification_method) else {
+    let verification_method =
+        proof::string_field(proof, "verificationMethod").map_err(invalid_proof)?;
+    let Ok(KeyId::DidKey(multikey)) = KeyId::from_str(&verification_method) else {
         return Err(MalformedProof {
             entry: entry_index,
             message: format!("verificationMethod '{verification_method}' is not did:key:<mk>#<mk>"),
@@ -267,7 +276,7 @@ fn verify_proof(
     if !auth_keys.contains(&multikey) {
         return Err(ProofKeyNotAuthorized {
             entry: entry_index,
-            verification_method: verification_method.clone(),
+            verification_method,
             multikey,
         });
     }
@@ -279,10 +288,9 @@ fn verify_proof(
             source,
         })?;
 
-    let signature_bytes = proof.decode_signature().map_err(|source| InvalidProof {
-        entry: entry_index,
-        source,
-    })?;
+    let proof_value = proof::string_field(proof, "proofValue").map_err(invalid_proof)?;
+    let signature_bytes = decode_base58btc(&proof_value)
+        .map_err(|source| invalid_proof(ProofError::InvalidProofValue(source)))?;
     let signature = Signature::from_slice(&signature_bytes).map_err(|_| MalformedProof {
         entry: entry_index,
         message: format!(
@@ -291,8 +299,13 @@ fn verify_proof(
         ),
     })?;
 
+    // The signature covers the proof as received, including fields this crate does not model
+    // (e.g. `expires`), so the config must not be rebuilt from a typed proof.
+    let mut proof_config = proof.clone();
+    proof_config.remove("proofValue");
+    let signing_input = eddsa_jcs_2022_hash(document, &Value::Object(proof_config));
     verifying_key
-        .verify(&proof.config.signing_input(document), &signature)
+        .verify(&signing_input, &signature)
         .map_err(|_| SignatureInvalid(entry_index))?;
 
     Ok(())
@@ -300,7 +313,13 @@ fn verify_proof(
 
 #[cfg(test)]
 mod tests {
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+
     use super::*;
+    use crate::diddoc::public_keys::{P256PublicKey, ed25519_verifying_key_to_multikey};
+    use crate::didlog::entry_edits::finish_genesis_entry;
+    use crate::multibase::encode_base58btc;
 
     // A 2-entry log (genesis plus one rotation of all keys) created by
     // swiyu-cli and accepted by the SWIYU Sandbox (Public Beta). DID logs are
@@ -457,6 +476,60 @@ mod tests {
         let log = DIDLog::from_str(&entry.to_string()).unwrap();
         assert!(matches!(
             log.verify(&toolbox_did()),
+            Err(DIDLogVerifyError::SignatureInvalid(0))
+        ));
+    }
+
+    // A genesis entry whose proof has the Data Integrity fields another tool may write: the
+    // optional `expires` is present, the optional `created` is not.
+    fn genesis_entry_with_optional_proof_fields() -> (Value, DID) {
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
+        let placeholder = DID::from_str("did:webvh:{SCID}:example.com").unwrap();
+        let entry = DIDLogEntry::new_genesis(
+            &multikey,
+            &placeholder,
+            &P256PublicKey {
+                x: [1; 32],
+                y: [2; 32],
+            },
+            &P256PublicKey {
+                x: [3; 32],
+                y: [4; 32],
+            },
+            "2026-05-04T09:00:00Z",
+        );
+        let (mut entry, scid) = finish_genesis_entry(entry, &signing_key);
+        strip_proof_slot(&mut entry);
+
+        let mut proof = json!({
+            "type": "DataIntegrityProof",
+            "cryptosuite": "eddsa-jcs-2022",
+            "verificationMethod": format!("did:key:{multikey}#{multikey}"),
+            "proofPurpose": "assertionMethod",
+            "expires": "2030-01-01T00:00:00Z"
+        });
+        let signature = signing_key.sign(&eddsa_jcs_2022_hash(&entry, &proof));
+        proof["proofValue"] = json!(encode_base58btc(&signature.to_bytes()));
+        entry["proof"] = json!([proof]);
+        (entry, placeholder.with_scid(scid))
+    }
+
+    #[test]
+    fn verifies_a_proof_with_optional_fields() {
+        let (entry, did) = genesis_entry_with_optional_proof_fields();
+        let log = DIDLog::from_str(&entry.to_string()).unwrap();
+        log.verify(&did)
+            .expect("the signature covers the proof as received");
+    }
+
+    #[test]
+    fn tampered_optional_proof_field_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["proof"][0]["expires"] = json!("2040-01-01T00:00:00Z");
+        let log = DIDLog::from_str(&entry.to_string()).unwrap();
+        assert!(matches!(
+            log.verify(&did),
             Err(DIDLogVerifyError::SignatureInvalid(0))
         ));
     }
