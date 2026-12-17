@@ -71,6 +71,7 @@ mod tests {
                 allocate: false,
                 no_publish: false,
                 out: log_path.to_path_buf(),
+                force: false,
                 authorized_key: None,
                 authentication_key: None,
                 assertion_key: None,

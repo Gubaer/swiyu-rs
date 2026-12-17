@@ -82,6 +82,9 @@ enum DidCommand {
         /// Path to write the initial DID log (default: did.jsonl in the current directory).
         #[arg(long, default_value = "did.jsonl")]
         out: PathBuf,
+        /// Allow `--out` to overwrite an existing file.
+        #[arg(long)]
+        force: bool,
         /// Existing Ed25519 private key to use for the authorized role (PEM). Generated if omitted.
         #[arg(long)]
         authorized_key: Option<PathBuf>,
@@ -400,6 +403,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 entry_id,
                 allocate,
                 out,
+                force,
                 authorized_key,
                 authentication_key,
                 assertion_key,
@@ -413,6 +417,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     allocate,
                     no_publish,
                     out,
+                    force,
                     authorized_key,
                     authentication_key,
                     assertion_key,

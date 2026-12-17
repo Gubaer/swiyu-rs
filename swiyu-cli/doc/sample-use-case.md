@@ -479,7 +479,7 @@ The rotation does not affect the trust onboarding: the identity trust statement 
 
 A DID can be deactivated when it is no longer in use. The DID log still exists in the Identifier Registry, but a final entry marks the DID as deactivated.
 
-To keep the DID of kacon gmbh that we have just registered in the Trust Registry, the example in this section uses a second DID of kacon gmbh, created only for this purpose. The DID space that came with the swiyu profile already holds the first DID, so `--allocate` creates a new DID space for it; like every new DID space, it counts against the business partner's DID quota. `did create` overwrites an existing log file without asking, so `--out` writes the second DID's log to its own file and keeps `did.jsonl` of the first DID:
+To keep the DID of kacon gmbh that we have just registered in the Trust Registry, the example in this section uses a second DID of kacon gmbh, created only for this purpose. The DID space that came with the swiyu profile already holds the first DID, so `--allocate` creates a new DID space for it; like every new DID space, it counts against the business partner's DID quota. `did create` refuses to overwrite an existing log file (unless given `--force`), and `did.jsonl` already holds the log of the first DID, so `--out` writes the second DID's log to its own file:
 
 ```bash
 # create a second DID in a new DID space

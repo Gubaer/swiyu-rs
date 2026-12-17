@@ -96,6 +96,7 @@ mod tests {
                 allocate: false,
                 no_publish: false,
                 out: log_path.clone(),
+                force: false,
                 authorized_key: None,
                 authentication_key: None,
                 assertion_key: None,

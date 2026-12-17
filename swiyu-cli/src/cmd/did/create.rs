@@ -1,6 +1,4 @@
 use std::cmp::Ordering;
-use std::fs;
-use std::io;
 use std::path::PathBuf;
 
 use tracing::debug;
@@ -15,6 +13,7 @@ use swiyu_registries::identifier::{Allocation, IdentifierEntry};
 use super::{
     RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials, version_time,
 };
+use crate::cmd::file::{self, OutputError};
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, SwiyuError};
@@ -31,6 +30,7 @@ pub struct CreateArgs {
     pub allocate: bool,
     pub no_publish: bool,
     pub out: PathBuf,
+    pub force: bool,
     pub authorized_key: Option<PathBuf>,
     pub authentication_key: Option<PathBuf>,
     pub assertion_key: Option<PathBuf>,
@@ -72,12 +72,8 @@ pub enum CreateError {
         source: SwiyuError,
         path: PathBuf,
     },
-    #[error("cannot write '{}': {source}", path.display())]
-    WriteLog {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Output(#[from] OutputError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
@@ -96,6 +92,15 @@ fn holds_did(did: &Option<String>) -> String {
 }
 
 pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError> {
+    // Checked before anything else, because allocating an identifier entry counts against the
+    // business partner's DID quota and cannot be undone.
+    if args.out.exists() && !args.force {
+        return Err(OutputError::FileExists {
+            path: args.out.clone(),
+        }
+        .into());
+    }
+
     // --- the DID log URL: an identifier entry of the registry, or fixed ---
     let (url, registry_entry) = match &args.log_url {
         Some(log_url) => (log_url.clone(), None),
@@ -149,10 +154,7 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 
     // --- write DID log ---
     let line = serde_json::to_string(&entry_value)? + "\n";
-    fs::write(&args.out, &line).map_err(|source| CreateError::WriteLog {
-        path: args.out.clone(),
-        source,
-    })?;
+    file::write_output(&line, Some(&args.out), args.force)?;
     debug!("wrote DID log to {}", args.out.display());
 
     // --- commit keys to key store ---
@@ -284,6 +286,8 @@ fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use serde_json::Value;
 
@@ -298,6 +302,63 @@ mod tests {
         }
     }
 
+    fn offline_args(out: PathBuf, force: bool) -> CreateArgs {
+        CreateArgs {
+            log_url: Some(
+                "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
+                    .into(),
+            ),
+            partner_id: None,
+            registry_url: None,
+            entry_id: None,
+            allocate: false,
+            no_publish: false,
+            out,
+            force,
+            authorized_key: None,
+            authentication_key: None,
+            assertion_key: None,
+        }
+    }
+
+    #[test]
+    fn existing_log_file_is_refused_before_the_registry_is_contacted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        fs::write(&log_path, "previous log\n").unwrap();
+        // The registry URL cannot be reached: an error other than `FileExists` would mean the
+        // command went on to allocate an identifier entry.
+        let args = CreateArgs {
+            log_url: None,
+            partner_id: Some("2b8e9049-1505-49a7-bcc1-a2bc73a987b8".into()),
+            registry_url: Some("https://identifier-reg.invalid".into()),
+            ..offline_args(log_path.clone(), false)
+        };
+
+        let error = cmd_create(&store, args).unwrap_err();
+
+        assert!(
+            matches!(error, CreateError::Output(OutputError::FileExists { .. })),
+            "{error:?}"
+        );
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), "previous log\n");
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn force_overwrites_an_existing_log_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        fs::write(&log_path, "previous log\n").unwrap();
+
+        cmd_create(&store, offline_args(log_path.clone(), true)).unwrap();
+
+        let text = fs::read_to_string(&log_path).unwrap();
+        assert!(text.contains("did:webvh:"), "{text}");
+    }
+
     #[test]
     fn webvh_create_produces_a_swiss_profile_log_that_verifies() {
         use std::str::FromStr;
@@ -307,25 +368,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
         let log_path = directory.path().join("did.jsonl");
-        cmd_create(
-            &store,
-            CreateArgs {
-                log_url: Some(
-                    "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
-                        .into(),
-                ),
-                partner_id: None,
-                registry_url: None,
-                entry_id: None,
-                allocate: false,
-                no_publish: false,
-                out: log_path.clone(),
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-            },
-        )
-        .unwrap();
+        cmd_create(&store, offline_args(log_path.clone(), false)).unwrap();
 
         let text = fs::read_to_string(&log_path).unwrap();
         let entry: Value = serde_json::from_str(text.trim()).unwrap();
