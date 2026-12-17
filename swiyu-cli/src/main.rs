@@ -139,6 +139,11 @@ enum DidCommand {
         #[command(flatten)]
         registry: SwiyuRegistryArgs,
     },
+    /// List the DID spaces (identifier entries) of the business partner and the DIDs they hold.
+    Spaces {
+        #[command(flatten)]
+        registry: IdentifierRegistryArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -193,12 +198,20 @@ enum PopCommand {
 }
 
 /// Shared `--no-publish`, `--partner-id`, `--registry-url` options for the
-/// subcommands that interact with the SWIYU identifier registry.
+/// subcommands that publish to the SWIYU identifier registry.
 #[derive(Args)]
 struct SwiyuRegistryArgs {
     /// Skip the registry update; produce only the local files.
     #[arg(long)]
     no_publish: bool,
+    #[command(flatten)]
+    registry: IdentifierRegistryArgs,
+}
+
+/// Shared `--partner-id`, `--registry-url` options for the subcommands that
+/// interact with the SWIYU identifier registry.
+#[derive(Args)]
+struct IdentifierRegistryArgs {
     /// SWIYU business partner ID (overrides SWIYU_PARTNER_ID).
     #[arg(long, env = "SWIYU_PARTNER_ID", value_parser = parse_partner_id)]
     partner_id: Option<String>,
@@ -397,8 +410,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 registry:
                     SwiyuRegistryArgs {
                         no_publish,
-                        partner_id,
-                        registry_url,
+                        registry:
+                            IdentifierRegistryArgs {
+                                partner_id,
+                                registry_url,
+                            },
                     },
                 entry_id,
                 allocate,
@@ -435,8 +451,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 registry:
                     SwiyuRegistryArgs {
                         no_publish,
-                        partner_id,
-                        registry_url,
+                        registry:
+                            IdentifierRegistryArgs {
+                                partner_id,
+                                registry_url,
+                            },
                     },
             } => cmd::did::cmd_rotate(
                 &store,
@@ -464,8 +483,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 registry:
                     SwiyuRegistryArgs {
                         no_publish,
-                        partner_id,
-                        registry_url,
+                        registry:
+                            IdentifierRegistryArgs {
+                                partner_id,
+                                registry_url,
+                            },
                     },
             } => cmd::did::cmd_deactivate(
                 &store,
@@ -480,6 +502,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 },
             )
             .map_err(|e| e.into()),
+            DidCommand::Spaces {
+                registry:
+                    IdentifierRegistryArgs {
+                        partner_id,
+                        registry_url,
+                    },
+            } => cmd::did::cmd_spaces(partner_id, registry_url).map_err(|e| e.into()),
         },
         Command::Didlog { command } => match command {
             DidlogCommand::List {

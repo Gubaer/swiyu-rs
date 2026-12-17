@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use tracing::debug;
@@ -243,14 +242,7 @@ fn choose_identifier_entry(
                 .into_iter()
                 .filter(IdentifierEntry::is_not_initialized)
                 .collect();
-            // ISO-8601 timestamps sort chronologically as strings; entries
-            // without a timestamp go last.
-            not_initialized.sort_by(|left, right| match (&left.created_at, &right.created_at) {
-                (Some(left), Some(right)) => left.cmp(right),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            });
+            not_initialized.sort_by(IdentifierEntry::cmp_by_creation);
             match not_initialized.into_iter().next() {
                 Some(entry) => entry,
                 None => return Err(CreateError::NoUninitializedIdentifierEntry),

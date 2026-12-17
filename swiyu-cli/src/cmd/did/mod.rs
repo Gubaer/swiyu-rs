@@ -1,10 +1,12 @@
 pub mod create;
 pub mod deactivate;
 pub mod rotate;
+pub mod spaces;
 
 pub use create::{CreateArgs, cmd_create};
 pub use deactivate::cmd_deactivate;
 pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
+pub use spaces::cmd_spaces;
 
 use std::path::{Path, PathBuf};
 

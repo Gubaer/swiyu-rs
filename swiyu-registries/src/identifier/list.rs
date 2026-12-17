@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
@@ -33,6 +35,18 @@ impl IdentifierEntry {
     /// Whether no DID log has been uploaded to this entry yet.
     pub fn is_not_initialized(&self) -> bool {
         self.status == STATUS_NOT_INITIALIZED
+    }
+
+    /// Orders entries by creation time, oldest first; entries without a
+    /// timestamp come last.
+    pub fn cmp_by_creation(&self, other: &Self) -> Ordering {
+        // ISO-8601 timestamps sort chronologically as strings.
+        match (&self.created_at, &other.created_at) {
+            (Some(left), Some(right)) => left.cmp(right),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
     }
 }
 
@@ -121,6 +135,28 @@ mod tests {
 
     fn token() -> AccessToken {
         AccessToken::new("test-token".to_string())
+    }
+
+    #[test]
+    fn creation_order_puts_the_oldest_first_and_entries_without_timestamp_last() {
+        let entry = |id: &str, created_at: Option<&str>| IdentifierEntry {
+            id: id.to_string(),
+            status: STATUS_NOT_INITIALIZED.to_string(),
+            did: None,
+            description: None,
+            identifier_registry_url: String::new(),
+            created_at: created_at.map(str::to_string),
+        };
+        let mut entries = [
+            entry("undated", None),
+            entry("newer", Some("2026-12-17T09:00:00Z")),
+            entry("older", Some("2026-12-14T12:30:00Z")),
+        ];
+
+        entries.sort_by(IdentifierEntry::cmp_by_creation);
+
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["older", "newer", "undated"]);
     }
 
     fn entry_json(id: &str, status: &str, did: Option<&str>) -> serde_json::Value {
