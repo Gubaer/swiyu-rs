@@ -19,7 +19,9 @@ pub struct IdentifierEntry {
     /// The entry's UUID, used as the path segment for
     /// [`IdentifierRegistryClient::publish_log_entry`].
     pub id: String,
-    /// `NOT_INITIALIZED` until a DID log is uploaded, then `INITIALIZED`.
+    /// `NOT_INITIALIZED` until a DID log is uploaded, then `INITIALIZED`;
+    /// `USER_DEACTIVATED` once the DID is deactivated. A deactivated DID keeps
+    /// its entry, so the entry cannot take a new DID.
     /// Kept as a string so an unknown future status does not break listing.
     pub status: String,
     /// The DID published in this entry; `None` while no log is uploaded.

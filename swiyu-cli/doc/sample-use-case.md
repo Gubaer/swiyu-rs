@@ -70,10 +70,10 @@ The portal labels below are those of the German user interface; an English trans
    * Fill in *Angaben zur Organisation* (organisation): Swiss UID (optional, but needed later to become a verified issuer), name of the organisation, street and number, postcode, city and country.
    * Fill in *Kontakt* (contact person): first names, last names, phone (format `+41…`), email and correspondence language.
    * Confirm that the data is correct, accept the terms of use and the privacy policy, and click **Profil anlegen und weiter** (create profile and continue). This creates the swiyu profile.
-5. Step *Übergabe an Entwicklung* (handover to development): the page *Grundlegende technische Einrichtung* (basic technical setup) asks how to set up the profile's first DID. Select **Einrichtung selbst vornehmen** (do the setup yourself). The page then lists the setup steps (subscribe to the SWIYU APIs, create a DID log, upload it) and the parameters you need: the Identifier Registry API URL (labelled *API-URL Base Registry*) and the Business Partner ID. In this tutorial, `swiyu-cli` creates and uploads the DID log. Don't rely on the portal for the DID spaces: right after the profile is created, the Identifier Registry already holds one empty DID space for it, but the portal shows no DID space ID here, and the profile overview reports *NaN freie DID-Spaces verfügbar*.
+5. Step *Übergabe an Entwicklung* (handover to development): the page *Grundlegende technische Einrichtung* (basic technical setup) asks how to set up the profile's first DID. Select **Einrichtung selbst vornehmen** (do the setup yourself). The page then lists the setup steps (subscribe to the SWIYU APIs, create a DID log, upload it) and the parameters you need: the Identifier Registry API URL (labelled *API-URL Base Registry*) and the Business Partner ID. In this tutorial, `swiyu-cli` creates and uploads the DID log. Don't rely on the portal for the DID spaces: right after the profile is created, the Identifier Registry already holds one empty DID space for it, but the portal shows no DID space ID here, and the profile overview reports *NaN freie DID-Spaces verfügbar*. `swiyu-cli did spaces` shows the DID spaces as the registry has them (see [Create a DID for kacon gmbh](#create-a-did-for-kacon-gmbh)).
 6. Click **Weiter**. The page *Registrierung abgeschlossen* (registration complete) confirms that the swiyu profile with its Business Partner ID has been created. Click **Zur Administrationsübersicht** (to the admin overview).
 
-The admin overview now lists the new swiyu profile kacon gmbh with its Business Partner ID (e.g. `72350229-c764-46d5-995b-e0f4ad932640`) and the status *Nicht verifiziert* (not verified). The status changes to *Verifiziert* (verified) after the trust onboarding further below. Write down the Business Partner ID, we will use it in later steps. It is also shown in the top-right corner of the API self-service portal.
+The admin overview now lists the new swiyu profile kacon gmbh with its Business Partner ID (e.g. `ffcc6286-46fd-4a13-97b5-d7392d74dcca`) and the status *Nicht verifiziert* (not verified). The status changes to *Verifiziert* (verified) after the trust onboarding further below. Write down the Business Partner ID, we will use it in later steps. It is also shown in the top-right corner of the API self-service portal.
 
 ## Get API keys to access the SWIYU APIs
 
@@ -85,10 +85,10 @@ Follow section 2 *Subscribe to Swiyu Trust Infrastructure APIs* of the cookbook 
 * edit `.env` and fill in `SWIYU_PARTNER_ID` and the credentials `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, and `SWIYU_BOOTSTRAP_REFRESH_TOKEN` from the previous steps (the names follow the SWIYU onboarding cookbook; `.env.example` explains the API-specific sets that override them)
 * the URLs of the Sandbox (Public Beta) — `SWIYU_TOKEN_URL`, the identifier and trust registry URLs — and the DID of the SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID`) are already filled in
 
-If you work with `direnv`, it automatically populates environment variables from `.env`. Otherwise, source `.env` manually:
+If you work with `direnv`, it automatically populates environment variables from `.env`. Otherwise, load `.env` manually. `.env` sets plain shell variables; `set -a` exports them, so that `swiyu-cli` sees them:
 
 ```bash
-source .env
+set -a; source .env; set +a
 ```
 
 ## Create a DID for kacon gmbh
@@ -96,6 +96,24 @@ source .env
 We have to create a DID that we can bind to the business partner kacon gmbh. The Sandbox (Public Beta) uses `did:webvh` 1.0 in the Swiss profile, which is what `swiyu-cli did create` produces.
 
 The DID is published into a DID space of the business partner. The Identifier Registry creates one empty DID space together with the swiyu profile, so no extra step is needed for the first DID: `swiyu-cli did create` uses the oldest DID space that holds no DID yet (or the one given with `--entry-id`). For further DIDs, `swiyu-cli did create --allocate` creates a new DID space first; each new DID space counts against the business partner's DID quota.
+
+Let's check that the new swiyu profile came with an empty DID space:
+
+```bash
+# list the DID spaces of the business partner
+swiyu-cli did spaces
+```
+
+Output:
+
+```
+DID-SPACE                             STATUS           CREATED                      DID
+17d4baef-47ac-4193-913d-f8a36ec901e3  NOT_INITIALIZED  2026-12-17T10:21:57.979604Z  -
+
+1 of 1 DID space(s) hold no DID yet (NOT_INITIALIZED); `did create` uses the oldest of them.
+```
+
+A DID space is `NOT_INITIALIZED` until a DID log is uploaded to it, and `INITIALIZED` from then on; once the DID is deactivated, it becomes `USER_DEACTIVATED` (see [Deactivating a DID](#deactivating-a-did)). Each DID space holds exactly one DID: its ID becomes the last segment of the DID.
 
 ```bash
 # create a new DID in the DID space that came with the swiyu profile
@@ -105,13 +123,13 @@ swiyu-cli did create
 Output:
 
 ```
-Generated DID: did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+Generated DID: did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 Saved DID log entry: did.jsonl
-Keystore hash: 07c6f591e47c
-Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/6184dbd8-bfe7-408f-a547-e5732e147c6f
+Keystore hash: 2dfda5c58926
+Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
-The last path segment of the DID, `6184dbd8-bfe7-408f-a547-e5732e147c6f`, is the ID of the DID space the DID was published into.
+The last path segment of the DID, `17d4baef-47ac-4193-913d-f8a36ec901e3`, is the ID of the DID space the DID was published into.
 
 Three key pairs are associated with the generated DID. `swiyu-cli` generated them and stored them in the `swiyu-cli` keystore (`~/.swiyu-cli/keys` by default; override with `--keystore` or `SWIYU_CLI_KEYSTORE`). You can look them up:
 
@@ -126,14 +144,14 @@ swiyu-cli key list
 Output (shortened to the entry for our DID):
 
 ```
-07c6f591e47c  did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+2dfda5c58926  did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 ```bash
 # show the public keys associated with the DID
-swiyu-cli key show --did 07c6f591e47c
+swiyu-cli key show --did 2dfda5c58926
 # or:
-swiyu-cli key show --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+swiyu-cli key show --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 This lists the three public keys associated with the DID:
@@ -141,109 +159,109 @@ This lists the three public keys associated with the DID:
 ```
 # authorized
 -----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEASbwqFQDHYP1KHTAh77w4xREU19mbAZvWxsG46WVE5/8=
+MCowBQYDK2VwAyEAmVHQpNxPOW7usBKHWFFF6hvaCy40oPMtJNyMCptqAAY=
 -----END PUBLIC KEY-----
 
 # authentication
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQgKPEtOCzHaoamBZjtwXxnu4w84z
-jcA4NNsW08OGSme/zam7bXisUXEYS039Do0ScEDKb2hZ9lQMJcCVNO67ug==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAErlUQ3H8gL+S0tXEgu4HrOFSrU6Pn
+QZMf+7PU+6dyELRWai18pIV3+GAPbHzxeKV/Xv49DURCgOGerL5GkQPx0A==
 -----END PUBLIC KEY-----
 
 # assertion
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEs7MzmrSfBFZJ6rpi5sqahuvfmK/I
-zwx2n0V479R5kUA6eDayczhE9xvlKR6PTtLsbMKEu+dfjOGQYTTwyPb9EQ==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEYJxac+VJQjMF/+d7JJuM8HLC1Gb
+4RGLzHeCIM7XBTz9U9/uXD4VwFBpxqH+E5Zpnuayhvc5oiIM+JmyzWB+MQ==
 -----END PUBLIC KEY-----
 ```
 
 The DID is also registered in the SWIYU Identifier Registry. `swiyu-cli` created a DID log for the DID and populated it with a genesis entry. We can fetch the DID log from the Identifier Registry:
 
 ```bash
-swiyu-cli didlog list --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+swiyu-cli didlog list --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 Output:
 
 ```
-DID:            did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
-Keystore hash:  07c6f591e47c
+DID:            did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Keystore hash:  2dfda5c58926
 
 VERSION-ID                                        VERSION-TIME          DEACTIVATED
-1-QmT8GxaY3TSTNRZ7vMirrJaLhtHyABZCSAdaKBXfEuaGC3  2026-12-14T12:36:10Z  no
+1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu  2026-12-17T10:43:46Z  no
 ```
 
-There is currently only the initial DID log entry for our DID. The line `Keystore hash:  07c6f591e47c` tells us that our `swiyu-cli` keystore manages the key pairs for this DID under that hash.
+There is currently only the initial DID log entry for our DID. The line `Keystore hash:  2dfda5c58926` tells us that our `swiyu-cli` keystore manages the key pairs for this DID under that hash.
 
 Let's have a closer look at the first DID log entry:
 
 ```bash
 # show the first entry in the DID log for this DID
 swiyu-cli didlog entry \
-    --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f \
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3 \
     --at 1
 ```
 
-Output:
+Output (after the header line `# entry 1 — 1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu`):
 
 ```json
 {
   "parameters": {
     "method": "did:webvh:1.0",
     "portable": false,
-    "scid": "QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc",
+    "scid": "QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d",
     "updateKeys": [
-      "z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA"
+      "z6MkpmknF39gGYJyNv8JTJF513ZnUwak9BX6HveJkicV9GwF"
     ]
   },
   "proof": [
     {
-      "created": "2026-12-14T12:36:10Z",
+      "created": "2026-12-17T10:43:46Z",
       "cryptosuite": "eddsa-jcs-2022",
       "proofPurpose": "assertionMethod",
-      "proofValue": "z4VDM1ah6VZAqfwpzgs6axbA8VvTyTcFgjjXp8Z7JchB1VLKzgEQ3rBdsfy39ttiWX4bfSkkFVM5FnSWiLuDT3FmZ",
+      "proofValue": "z3EXG5jzLGehwvgdmQEvAnjDEweZVPbTEPEBadFaRiTVQCjYrPJgagLaT98A6zGennPCM7a6ababGxWjJNMoWCB9E",
       "type": "DataIntegrityProof",
-      "verificationMethod": "did:key:z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA#z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA"
+      "verificationMethod": "did:key:z6MkpmknF39gGYJyNv8JTJF513ZnUwak9BX6HveJkicV9GwF#z6MkpmknF39gGYJyNv8JTJF513ZnUwak9BX6HveJkicV9GwF"
     }
   ],
   "state": {
     "assertionMethod": [
-      "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f#assert-key-01"
+      "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3#assert-key-01"
     ],
     "authentication": [
-      "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f#auth-key-01"
+      "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3#auth-key-01"
     ],
-    "id": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f",
+    "id": "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3",
     "profile_version": "swiss-profile-anchor:1.0.0",
     "verificationMethod": [
       {
-        "controller": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f",
-        "id": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f#auth-key-01",
+        "controller": "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3",
+        "id": "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3#auth-key-01",
         "publicKeyJwk": {
           "crv": "P-256",
           "kid": "auth-key-01",
           "kty": "EC",
-          "x": "QgKPEtOCzHaoamBZjtwXxnu4w84zjcA4NNsW08OGSmc",
-          "y": "v82pu214rFFxGEtN_Q6NEnBAym9oWfZUDCXAlTTuu7o"
+          "x": "rlUQ3H8gL-S0tXEgu4HrOFSrU6PnQZMf-7PU-6dyELQ",
+          "y": "VmotfKSFd_hgD2x88Xilf17-PQ1EQoDhnqy-RpED8dA"
         },
         "type": "JsonWebKey2020"
       },
       {
-        "controller": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f",
-        "id": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f#assert-key-01",
+        "controller": "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3",
+        "id": "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3#assert-key-01",
         "publicKeyJwk": {
           "crv": "P-256",
           "kid": "assert-key-01",
           "kty": "EC",
-          "x": "s7MzmrSfBFZJ6rpi5sqahuvfmK_Izwx2n0V479R5kUA",
-          "y": "Ong2snM4RPcb5Skej07S7GzChLvnX4zhkGE08Mj2_RE"
+          "x": "EYJxac-VJQjMF_-d7JJuM8HLC1Gb4RGLzHeCIM7XBTw",
+          "y": "_VPf7lw-FcBQacah_hOWaZ7msob3OaIiDPiZss1gfjE"
         },
         "type": "JsonWebKey2020"
       }
     ]
   },
-  "versionId": "1-QmT8GxaY3TSTNRZ7vMirrJaLhtHyABZCSAdaKBXfEuaGC3",
-  "versionTime": "2026-12-14T12:36:10Z"
+  "versionId": "1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu",
+  "versionTime": "2026-12-17T10:43:46Z"
 }
 ```
 
@@ -254,7 +272,7 @@ The three public keys we previously found in the `swiyu-cli` keystore are also p
 * The key with role `authorized` is the update key in `parameters.updateKeys`, and the one referenced by the proof's `verificationMethod`:
 
 ```json
-"verificationMethod": "did:key:z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA#z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA"
+"verificationMethod": "did:key:z6MkpmknF39gGYJyNv8JTJF513ZnUwak9BX6HveJkicV9GwF#z6MkpmknF39gGYJyNv8JTJF513ZnUwak9BX6HveJkicV9GwF"
 ```
 
 * The key with role `authentication`:
@@ -264,8 +282,8 @@ The three public keys we previously found in the `swiyu-cli` keystore are also p
   "crv": "P-256",
   "kid": "auth-key-01",
   "kty": "EC",
-  "x": "QgKPEtOCzHaoamBZjtwXxnu4w84zjcA4NNsW08OGSmc",
-  "y": "v82pu214rFFxGEtN_Q6NEnBAym9oWfZUDCXAlTTuu7o"
+  "x": "rlUQ3H8gL-S0tXEgu4HrOFSrU6PnQZMf-7PU-6dyELQ",
+  "y": "VmotfKSFd_hgD2x88Xilf17-PQ1EQoDhnqy-RpED8dA"
 }
 ```
 
@@ -276,8 +294,8 @@ The three public keys we previously found in the `swiyu-cli` keystore are also p
   "crv": "P-256",
   "kid": "assert-key-01",
   "kty": "EC",
-  "x": "s7MzmrSfBFZJ6rpi5sqahuvfmK_Izwx2n0V479R5kUA",
-  "y": "Ong2snM4RPcb5Skej07S7GzChLvnX4zhkGE08Mj2_RE"
+  "x": "EYJxac-VJQjMF_-d7JJuM8HLC1Gb4RGLzHeCIM7XBTw",
+  "y": "_VPf7lw-FcBQacah_hOWaZ7msob3OaIiDPiZss1gfjE"
 }
 ```
 
@@ -285,20 +303,20 @@ The DID log in the SWIYU Identifier Registry is public. Any verifier who knows o
 
 ## Associate the DID with the business partner kacon gmbh
 
-The DID we generated is not yet associated with the business partner kacon gmbh. Neither the DID itself nor the DID's log mentions the name (kacon gmbh) or the **Business Partner ID** (`72350229-c764-46d5-995b-e0f4ad932640`).
+The DID we generated is not yet associated with the business partner kacon gmbh. Neither the DID itself nor the DID's log mentions the name (kacon gmbh) or the **Business Partner ID** (`ffcc6286-46fd-4a13-97b5-d7392d74dcca`).
 
 To bind the DID to the business partner kacon gmbh, SWIYU has to publish an identity trust statement for it in the SWIYU Trust Registry. Before the trust onboarding, there is no such statement:
 
 ```bash
 # look up the SWIYU trust granted to our DID
 swiyu-cli trust lookup \
-    --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
-Output:
+Output (on stderr; the command exits with code 1 when there are no statements):
 
 ```
-No trust statements found for did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+no trust statements found for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 ### Trust onboarding
@@ -325,7 +343,7 @@ Output:
 
 ```
 DIDs in the trust onboarding submission:
-  NOT_SUPPLIED  did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+  NOT_SUPPLIED  did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 Dry run: created 1 proof(s) of possession; nothing was submitted.
 ```
 
@@ -339,10 +357,10 @@ Output:
 
 ```
 DIDs in the trust onboarding submission:
-  NOT_SUPPLIED  did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+  NOT_SUPPLIED  did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 Submitted 1 proof(s) of possession:
-  VALID         did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f (verified 2026-12-14T12:48:49.462689Z)
-Submission ed984ed9-05ed-4228-a262-cb0abad4cd67: UNSUBMITTED
+  VALID         did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3 (verified 2026-12-17T10:58:22.369086Z)
+Submission 2ad25911-2963-44e0-b261-c9a89fa20e13: UNSUBMITTED
 Next step: submit the application in the SWIYU Service Portal. Accepting the proofs of possession does not submit it.
 ```
 
@@ -357,26 +375,26 @@ Once the trust statement is published, `trust lookup` shows it:
 ```bash
 # look up whether the DID is bound to a business partner
 swiyu-cli trust lookup \
-    --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 Output:
 
 ```
-Trust statements for did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+Trust statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
   issuer:            did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
   signing key:       did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01
-  subject:           did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
-  id (jti):          f7c8c304-774e-48f3-9d6b-f24e999f2c59
-  iat (issued at):   2026-12-14T12:59:38Z
-  nbf (not before):  2026-12-14T12:59:38Z
-  exp (expires):     2027-06-14T11:59:38Z
+  subject:           did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+  id (jti):          a0ff1ee0-d3c3-4288-a670-a6c414e8fde3
+  iat (issued at):   2026-12-17T10:59:05Z
+  nbf (not before):  2026-12-17T10:59:05Z
+  exp (expires):     2027-06-17T09:59:05Z
   entity name:       kacon gmbh
   state actor:       no
   registry ids:      UID CHE-325.059.057
-  status:            idx=1817
+  status:            idx=1902
                      https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/0f936480-1083-4dd0-a888-1bc08026234f.jwt
 ```
 
@@ -387,22 +405,23 @@ This DID is bound to the business partner kacon gmbh (Swiss UID CHE-325.059.057)
 ```bash
 # verify the trust statement for a DID
 swiyu-cli trust verify \
-    --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 Output:
 
 ```
-Trust statements for did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+Trust statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 Expected issuer:    did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
+DID status:         [ok]   active (latest versionId 1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
-  iat (issued at):    2026-12-14T12:59:38Z
+  iat (issued at):    2026-12-17T10:59:05Z
   issuer:             [ok]   matches expected issuer
   subject:            [ok]   matches the verified DID
   signature:          [ok]   valid (kid: did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01)
-  freshness:          [ok]   now within nbf..exp (2026-12-14T12:59:38Z..2027-06-14T11:59:38Z)
-  status:             [ok]   valid (idx=1817, bits=2)
+  freshness:          [ok]   now within nbf..exp (2026-12-17T10:59:05Z..2027-06-17T09:59:05Z)
+  status:             [ok]   valid (idx=1902, bits=2)
   entity name:        kacon gmbh
   state actor:        no
   verdict:            [ok]    trusted
@@ -410,7 +429,7 @@ Expected issuer:    did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:ide
 Verdict: 1 trusted statement out of 1 — entity is trusted.
 ```
 
-The output confirms that the trust statement was issued by the expected SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID` from `.env`), is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
+The output confirms that the DID itself is active (its log verifies and does not end with a deactivation), and that the trust statement was issued by the expected SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID` from `.env`), is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
 
 ## Using `swiyu-cli` to manage a DID
 
@@ -423,26 +442,26 @@ To rotate all three key pairs of the DID at once:
 ```bash
 # rotate the key pairs
 swiyu-cli did rotate \
-    --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f \
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3 \
     --role all
 ```
 
 Output:
 
 ```
-Updated DID: did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
-New versionId: 2-QmZARGZy1ZKrs3oLL7aN58itDCZUJXVqP6Eg91SeihxDpo
-Keystore hash: 07c6f591e47c
+Updated DID: did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+New versionId: 2-QmayzFbJrfBBz6QYspQYMNFdA48mo1ot2eu1KzBXxJ4aX1
+Keystore hash: 2dfda5c58926
 Keystore version: 2
-Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/6184dbd8-bfe7-408f-a547-e5732e147c6f/did.jsonl
+Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/17d4baef-47ac-4193-913d-f8a36ec901e3/did.jsonl
 ```
 
-With `--did`, `swiyu-cli` fetches the published DID log from the Identifier Registry (without `--did`, it reads `did.jsonl` in the current directory, or the file given with `--input`). It generates new key pairs, appends a new entry signed with the current authorized key, and publishes the updated log. The new entry is still signed with the old update key (`did:key:z6MkjR6DmXhYnZWL97PrdUJgVH1BLceXAgTbZY8TDoZ9brNA`) and names the new one in `parameters.updateKeys` (`z6MkjpfWUHmM5U1LFZMouPsBD3ezb3ELQcYoKGA89LA9XVJ9`); from now on, only the new update key can append entries. The authentication and assertion keys get new key ids with the number counted up (`#auth-key-02`, `#assert-key-02`).
+With `--did`, `swiyu-cli` fetches the published DID log from the Identifier Registry (without `--did`, it reads `did.jsonl` in the current directory, or the file given with `--input`). It generates new key pairs, appends a new entry signed with the current authorized key, and publishes the updated log. The new entry is still signed with the old update key (`did:key:z6MkpmknF39gGYJyNv8JTJF513ZnUwak9BX6HveJkicV9GwF`) and names the new one in `parameters.updateKeys` (`z6MkuYRvPvKkw5PWUamCeF8XZEEY4zAezK1LFc6PCmcwnH1G`); from now on, only the new update key can append entries. The authentication and assertion keys get new key ids with the number counted up (`#auth-key-02`, `#assert-key-02`).
 
 There are now two sets of key pairs for this DID in the `swiyu-cli` keystore:
 
 ```bash
-swiyu-cli key versions --did 07c6f591e47c
+swiyu-cli key versions --did 2dfda5c58926
 ```
 
 Output:
@@ -459,52 +478,110 @@ The DID log now includes two entries:
 ```bash
 # list the DID log entries for this DID
 swiyu-cli didlog list \
-    --did did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
 Output:
 
 ```
-DID:            did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
-Keystore hash:  07c6f591e47c
+DID:            did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Keystore hash:  2dfda5c58926
 
 VERSION-ID                                        VERSION-TIME          DEACTIVATED
-1-QmT8GxaY3TSTNRZ7vMirrJaLhtHyABZCSAdaKBXfEuaGC3  2026-12-14T12:36:10Z  no
-2-QmZARGZy1ZKrs3oLL7aN58itDCZUJXVqP6Eg91SeihxDpo  2026-12-14T13:15:24Z  no
+1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu  2026-12-17T10:43:46Z  no
+2-QmayzFbJrfBBz6QYspQYMNFdA48mo1ot2eu1KzBXxJ4aX1  2026-12-17T10:59:51Z  no
 ```
 
 The rotation does not affect the trust onboarding: the identity trust statement is about the DID, not about its keys, and `swiyu-cli trust verify` still reports *trusted* after the rotation.
 
 ### Deactivating a DID
 
-A DID can be deactivated when it is no longer in use. The DID log still exists in the Identifier Registry, but a final entry marks the DID as deactivated.
+At the end of its lifecycle, a DID is deactivated. The DID log stays in the Identifier Registry, but a final entry marks the DID as deactivated: it cannot be updated any more, and a deactivation cannot be undone.
 
-To keep the DID of kacon gmbh that we have just registered in the Trust Registry, the example in this section uses a second DID of kacon gmbh, created only for this purpose. The DID space that came with the swiyu profile already holds the first DID, so `--allocate` creates a new DID space for it; like every new DID space, it counts against the business partner's DID quota. `did create` refuses to overwrite an existing log file (unless given `--force`), and `did.jsonl` already holds the log of the first DID, so `--out` writes the second DID's log to its own file:
-
-```bash
-# create a second DID in a new DID space
-swiyu-cli did create --allocate --out did-to-deactivate.jsonl
-```
-
-The output has the same form as for the first DID; the DID used below is `did:webvh:QmNQGrcKEmYNMfW7ZtdTiGg75yEskBfb3kwh9NgKBGzFat:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:67851597-cc4a-499c-97f6-a9562f967e09`.
-
-> [!NOTE]
-> The Identifier Registry of the Sandbox (Public Beta) currently rejects the upload of the deactivation entry for `did:webvh` DIDs with HTTP 400 `invalid DID document: Document has been deactivated.` This also happens with logs produced by the official DID Toolbox (2.3.2), so it is an issue on the registry side. Until it is fixed, `did deactivate` fails at the publish step against the Sandbox. With `--did` there is no local log file, so `swiyu-cli` saves the log with the deactivation entry as `did-pending-<N>.jsonl` in the current directory and names the file in the error message. `swiyu-cli` has no separate upload command yet, so a retry has to upload that file by hand.
+The DID space keeps holding the deactivated DID, so deactivating a DID does not free a DID space for a new one (see the end of this section). In this tutorial we deactivate kacon gmbh's DID as the last step; in practice you would only do this once the DID is no longer used, for example after kacon gmbh has moved to a new DID.
 
 ```bash
 # deactivate the DID
 swiyu-cli did deactivate \
-    --did did:webvh:QmNQGrcKEmYNMfW7ZtdTiGg75yEskBfb3kwh9NgKBGzFat:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:67851597-cc4a-499c-97f6-a9562f967e09
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
-Once the registry accepts the deactivation entry, list the DID log to confirm the deactivation:
+Output:
+
+```
+Deactivated DID: did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+New versionId: 3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF
+Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/17d4baef-47ac-4193-913d-f8a36ec901e3/did.jsonl
+```
+
+As with the rotation, `--did` fetches the published log, appends the new entry signed with the current authorized key, and publishes the result. If the upload fails, `swiyu-cli` saves the log with the deactivation entry as `did-pending-<N>.jsonl` in the current directory and names the file in the error message; `swiyu-cli` has no separate upload command yet, so a retry has to upload that file by hand.
+
+The DID log now has a third entry that deactivates the DID:
 
 ```bash
 swiyu-cli didlog list \
-    --did did:webvh:QmNQGrcKEmYNMfW7ZtdTiGg75yEskBfb3kwh9NgKBGzFat:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:67851597-cc4a-499c-97f6-a9562f967e09
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
 ```
 
-The log then has a second entry, after the genesis entry, with `DEACTIVATED  yes`, confirming the DID is deactivated.
+Output:
+
+```
+DID:            did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Keystore hash:  2dfda5c58926
+
+VERSION-ID                                        VERSION-TIME          DEACTIVATED
+1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu  2026-12-17T10:43:46Z  no
+2-QmayzFbJrfBBz6QYspQYMNFdA48mo1ot2eu1KzBXxJ4aX1  2026-12-17T10:59:51Z  no
+3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF  2026-12-17T11:01:51Z  yes
+```
+
+In the third entry, `parameters.deactivated` is `true` and `parameters.updateKeys` is empty, so nobody can append further entries.
+
+SWIYU does not revoke the identity trust statement when its subject DID is deactivated: the statement is still published, correctly signed and not revoked. A verifier therefore has to check the DID itself, too. `swiyu-cli trust verify` does this in its `DID status` line and reports the deactivated DID as untrusted (exit code 1), although the statement on its own still verifies:
+
+```bash
+swiyu-cli trust verify \
+    --did did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+```
+
+Output:
+
+```
+Trust statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Expected issuer:    did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
+DID status:         [fail] deactivated (versionId 3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF, 2026-12-17T11:01:51Z)
+
+#1  identity trust statement (swiss-profile-trust:1.0.0)
+  iat (issued at):    2026-12-17T10:59:05Z
+  issuer:             [ok]   matches expected issuer
+  subject:            [ok]   matches the verified DID
+  signature:          [ok]   valid (kid: did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01)
+  freshness:          [ok]   now within nbf..exp (2026-12-17T10:59:05Z..2027-06-17T09:59:05Z)
+  status:             [ok]   valid (idx=1902, bits=2)
+  entity name:        kacon gmbh
+  state actor:        no
+  verdict:            [ok]    trusted
+
+Verdict: 1 trusted statement out of 1, but the DID is not active — entity is untrusted.
+```
+
+Finally, the DID space: it now has the status `USER_DEACTIVATED` and still holds the deactivated DID, so it cannot take a new DID. A new DID for kacon gmbh needs a new DID space, created with `swiyu-cli did create --allocate`.
+
+```bash
+swiyu-cli did spaces
+```
+
+Output:
+
+```
+DID-SPACE                             STATUS            CREATED                      DID
+17d4baef-47ac-4193-913d-f8a36ec901e3  USER_DEACTIVATED  2026-12-17T10:21:57.979604Z  did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+
+No DID space is free; `did create --allocate` creates a new one (counts against the DID quota).
+```
+
+> [!NOTE]
+> The SWIYU Service Portal does not reflect the deactivation consistently: it still shows the swiyu profile as verified, because the trust statement for the deactivated DID is not revoked, but reports that no DID is set up. The registry data above is consistent.
 
 ## Appendix
 
@@ -536,12 +613,12 @@ Decoded, header and payload of a PoP for the DID created above look like this (t
 header:
 {
   "alg": "ES256",
-  "kid": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f#assert-key-01"
+  "kid": "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3#assert-key-01"
 }
 
 payload:
 {
-  "iss":   "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f",
+  "iss":   "did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3",
   "iat":   <time of creation, Unix seconds>,
   "exp":   <iat + 86400, i.e. 24 hours later>,
   "nonce": "<the challenge from the Trust Registry>"

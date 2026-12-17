@@ -223,6 +223,7 @@ default) the SWIYU identifier registry.
 | `create` | Create a new DID in an identifier entry and publish its initial log entry. |
 | `rotate` | Append an entry rotating one or more keys. |
 | `deactivate` | Append a final entry marking the DID terminated. |
+| `spaces` | List the business partner's identifier entries (DID spaces) and the DIDs they hold. |
 
 ### `swiyu-cli did create`
 
@@ -539,6 +540,33 @@ If `--did` was used without `--out` and publish fails, the deactivation entry is
 a fallback file `did-pending-<N>.jsonl` in the current directory, where `<N>` is the lowest
 free positive integer. The error message points at this file so the user can retry the upload
 manually.
+
+After a successful deactivation, the registry sets the identifier entry's status to `USER_DEACTIVATED` and keeps the deactivated DID in it. The entry cannot take a new DID; the next DID needs `did create --allocate`.
+
+### `swiyu-cli did spaces`
+
+```
+swiyu-cli did spaces [--partner-id <id>] [--registry-url <url>]
+```
+
+Lists the identifier entries (DID spaces) of the business partner, oldest first, and changes nothing. Authenticates like `did create` and takes the same `--partner-id` and `--registry-url` options (and environment variables); `--no-publish` does not apply.
+
+Each row shows the entry ID, its status, its creation time and the DID it holds (`-` for none). Observed statuses:
+
+| Status | Meaning |
+|---|---|
+| `NOT_INITIALIZED` | Holds no DID yet; `did create` can use it. |
+| `INITIALIZED` | Holds a DID whose log has been uploaded. |
+| `USER_DEACTIVATED` | Holds a DID that has been deactivated; it cannot take a new DID. |
+
+Other statuses are shown as the registry returns them. The last line says how many entries are `NOT_INITIALIZED`, or, if none is, that `did create --allocate` creates a new one.
+
+```
+DID-SPACE                             STATUS            CREATED                      DID
+17d4baef-47ac-4193-913d-f8a36ec901e3  USER_DEACTIVATED  2026-12-17T10:21:57.979604Z  did:webvh:QmSc5u…:17d4baef-…
+
+No DID space is free; `did create --allocate` creates a new one (counts against the DID quota).
+```
 
 ---
 

@@ -69,11 +69,19 @@ fn render_spaces(entries: &[IdentifierEntry]) -> String {
         .iter()
         .filter(|entry| entry.is_not_initialized())
         .count();
-    text.push_str(&format!(
-        "\n{free} of {} DID space(s) hold no DID yet (NOT_INITIALIZED); `did create` uses the \
-         oldest of them.\n",
-        entries.len()
-    ));
+    text.push('\n');
+    if free == 0 {
+        text.push_str(
+            "No DID space is free; `did create --allocate` creates a new one (counts against \
+             the DID quota).\n",
+        );
+    } else {
+        text.push_str(&format!(
+            "{free} of {} DID space(s) hold no DID yet (NOT_INITIALIZED); `did create` uses \
+             the oldest of them.\n",
+            entries.len()
+        ));
+    }
     text
 }
 
@@ -118,8 +126,28 @@ mod tests {
              did:webvh:QmScid:identifier-reg.example:api:v1:did:2b8e9049\n\
              e1                                    NOT_INITIALIZED  -                     -\n\
              \n\
-             1 of 2 DID space(s) hold no DID yet (NOT_INITIALIZED); `did create` uses the \
-             oldest of them.\n"
+             1 of 2 DID space(s) hold no DID yet (NOT_INITIALIZED); `did create` uses \
+             the oldest of them.\n"
+        );
+    }
+
+    #[test]
+    fn points_to_allocate_when_no_space_is_free() {
+        let entries = [entry(
+            "17d4baef-47ac-4193-913d-f8a36ec901e3",
+            "USER_DEACTIVATED",
+            Some("2026-12-17T10:21:57.979604Z"),
+            Some("did:webvh:QmScid:identifier-reg.example:api:v1:did:17d4baef"),
+        )];
+
+        let text = render_spaces(&entries);
+
+        assert!(
+            text.ends_with(
+                "\nNo DID space is free; `did create --allocate` creates a new one (counts \
+                 against the DID quota).\n"
+            ),
+            "{text}"
         );
     }
 
