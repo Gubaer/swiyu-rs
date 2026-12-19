@@ -1,6 +1,7 @@
 //! Verifies a DID log against the chain integrity rules of did:webvh 1.0.
 //!
 //! For every fetched DID log this module:
+//! - requires the method `did:webvh:1.0`,
 //! - re-derives the SCID from the genesis entry's preliminary form and matches
 //!   it against the SCID encoded in the DID,
 //! - re-derives the entryHash for every entry and matches it against the
@@ -23,7 +24,7 @@ use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
 
-use crate::did::{DID, SCID_PLACEHOLDER};
+use crate::did::{DID, METHOD_VERSION, SCID_PLACEHOLDER};
 use crate::diddoc::DIDDocError;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof_slot};
@@ -42,6 +43,10 @@ pub enum DIDLogVerifyError {
     Empty,
     #[error("DID '{did}' has no SCID — cannot verify a did:webvh log against it")]
     DidWithoutScid { did: String },
+    #[error("genesis entry must announce parameters.method")]
+    MissingGenesisMethod,
+    #[error("entry {entry}: method '{method}' is not supported, only '{METHOD_VERSION}' is")]
+    UnsupportedMethod { entry: usize, method: String },
     #[error("genesis SCID mismatch: derived '{derived}', DID claims '{claimed}'")]
     ScidMismatch { derived: String, claimed: String },
     #[error("entry {entry}: DID document id is '{actual}', expected '{expected}'")]
@@ -125,6 +130,9 @@ impl DIDLog {
     /// Verifies a did:webvh 1.0 log against the chain integrity rules of the
     /// spec.
     ///
+    /// The genesis entry must announce the method `did:webvh:1.0`, and no later
+    /// entry may change it.
+    ///
     /// Walks the log start-to-end, re-deriving the genesis SCID from the
     /// preliminary form, the `entryHash` for every entry, and verifying every
     /// entry's `eddsa-jcs-2022` proof signature against the authorized keys in
@@ -177,6 +185,19 @@ impl DIDLog {
             let version_number = (entry_index as u32) + 1;
             if previous_entry.is_some_and(DIDLogEntry::is_deactivation) {
                 return Err(EntryAfterDeactivation(entry_index));
+            }
+
+            // Another method version may hash and sign entries differently, so it is checked first.
+            match entry.parameters().method() {
+                Some(METHOD_VERSION) => {}
+                Some(method) => {
+                    return Err(UnsupportedMethod {
+                        entry: entry_index,
+                        method: method.to_string(),
+                    });
+                }
+                None if entry_index == 0 => return Err(MissingGenesisMethod),
+                None => {}
             }
 
             // Determine which keys are authorized to sign THIS entry's proof.
@@ -1098,6 +1119,40 @@ mod tests {
         assert!(matches!(
             verify_signed_log(genesis, &key, vec![deactivate, reactivate]),
             Err(DIDLogVerifyError::EntryAfterDeactivation(2))
+        ));
+    }
+
+    #[test]
+    fn method_must_be_announced_by_the_genesis_entry() {
+        let key = update_key(1);
+        let mut genesis = unsigned_genesis_entry(&key.multikey);
+        genesis.parameters.method = None;
+        assert!(matches!(
+            verify_signed_log(genesis, &key, vec![]),
+            Err(DIDLogVerifyError::MissingGenesisMethod)
+        ));
+    }
+
+    #[test]
+    fn unsupported_method_is_rejected_in_every_entry() {
+        let key = update_key(1);
+        let mut genesis = unsigned_genesis_entry(&key.multikey);
+        let verify_update_with_method = |method: &str| {
+            let mut parameters = LogParameters::empty();
+            parameters.method = Some(method.into());
+            let update = ("2026-05-05T09:00:00Z".into(), parameters, &key);
+            verify_signed_log(genesis.clone(), &key, vec![update])
+        };
+        verify_update_with_method("did:webvh:1.0").unwrap();
+        assert!(matches!(
+            verify_update_with_method("did:webvh:99.0"),
+            Err(DIDLogVerifyError::UnsupportedMethod { entry: 1, .. })
+        ));
+
+        genesis.parameters.method = Some("did:webvh:0.5".into());
+        assert!(matches!(
+            verify_signed_log(genesis, &key, vec![]),
+            Err(DIDLogVerifyError::UnsupportedMethod { entry: 0, .. })
         ));
     }
 }

@@ -33,9 +33,13 @@ pub enum DIDError {
     MissingSCID,
     #[error("DID is missing the domain component")]
     MissingDomain,
-    #[error("domain must be a '.'-separated sequence of non-empty segments")]
+    #[error(
+        "domain must be a fully qualified domain name of ASCII letters, digits and hyphens, optionally followed by %3A and a port; IP addresses are not allowed"
+    )]
     InvalidDomain,
-    #[error("path must be a ':'-separated list of non-empty segments")]
+    #[error(
+        "path must be a ':'-separated list of non-empty segments of ASCII letters, digits, '.', '-', '_' and percent-encoded characters, without '.', '..', slashes or surrounding whitespace"
+    )]
     InvalidPath,
     #[error("DID log URL must use https://: {0}")]
     LogUrlNotHttps(String),
@@ -45,12 +49,91 @@ pub enum DIDError {
 
 pub type DIDResult<T> = Result<T, DIDError>;
 
+// Splits the domain component at its percent-encoded port separator.
+fn split_port(domain: &str) -> (&str, Option<&str>) {
+    match domain.split_once("%3A").or(domain.split_once("%3a")) {
+        Some((host, port)) => (host, Some(port)),
+        None => (domain, None),
+    }
+}
+
+// Other percent-encoding than that of the port separator is rejected. It is only needed for
+// international names, which have an ASCII form (`xn--…`), and it can hide an IP address.
 fn is_valid_domain(domain: &str) -> bool {
-    !domain.is_empty() && domain.split('.').all(|seg| !seg.is_empty())
+    let (host, port) = split_port(domain);
+    if let Some(port) = port
+        && !is_valid_port(port)
+    {
+        return false;
+    }
+    if host.len() > 253 {
+        return false;
+    }
+    let Some((_, top_level_label)) = host.rsplit_once('.') else {
+        return false;
+    };
+    // URL parsers read a host whose last label is a number, e.g. `127.0.0.1` or `127.0x1`, as an
+    // IP address.
+    top_level_label.starts_with(|c: char| c.is_ascii_alphabetic())
+        && host.split('.').all(is_valid_domain_label)
+}
+
+fn is_valid_port(port: &str) -> bool {
+    port.len() <= 5
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|number| number > 0)
+}
+
+fn is_valid_domain_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-')
 }
 
 fn is_valid_path(path: &str) -> bool {
-    !path.is_empty() && path.split(':').all(|seg| !seg.is_empty())
+    path.split(':').all(|segment| {
+        decode_path_segment(segment).is_some_and(|decoded| {
+            !matches!(decoded.as_str(), "" | "." | "..")
+                && !decoded.contains(['/', '\\', '\0'])
+                && decoded.trim() == decoded
+        })
+    })
+}
+
+// Percent-decodes a path segment once. `None` if it has a character that a DID must not contain,
+// or invalid percent-encoding.
+fn decode_path_segment(segment: &str) -> Option<String> {
+    let mut decoded = Vec::new();
+    let mut bytes = segment.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'%' => {
+                let high = char::from(bytes.next()?).to_digit(16)?;
+                let low = char::from(bytes.next()?).to_digit(16)?;
+                decoded.push((high * 16 + low) as u8);
+            }
+            b'.' | b'-' | b'_' => decoded.push(byte),
+            _ if byte.is_ascii_alphanumeric() => decoded.push(byte),
+            _ => return None,
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+// Percent-encodes everything but the unreserved characters of RFC 3986.
+fn encode_url_segment(segment: &str) -> String {
+    let mut encoded = String::new();
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 impl DID {
@@ -131,14 +214,22 @@ impl DID {
 
     /// HTTPS URL where the DID's `did.jsonl` log is served.
     pub fn log_url(&self) -> String {
-        let host = self.domain.replace("%3A", ":");
+        let mut url = match split_port(&self.domain) {
+            (host, Some(port)) => format!("https://{host}:{port}"),
+            (host, None) => format!("https://{host}"),
+        };
         match &self.path {
-            Some(p) => {
-                let segments = p.replace(':', "/");
-                format!("https://{host}/{segments}/did.jsonl")
+            Some(path) => {
+                for segment in path.split(':') {
+                    let decoded = decode_path_segment(segment).expect("the path is valid");
+                    url.push('/');
+                    url.push_str(&encode_url_segment(&decoded));
+                }
             }
-            None => format!("https://{host}/.well-known/did.jsonl"),
+            None => url.push_str("/.well-known"),
         }
+        url.push_str("/did.jsonl");
+        url
     }
 }
 
@@ -296,6 +387,97 @@ mod tests {
     }
 
     #[test]
+    fn domains_are_accepted_or_rejected() {
+        let longest_label = "a".repeat(63);
+        // Four labels of 61 characters and their dots are 248 characters long.
+        let long_labels = format!("{}.", "a".repeat(61)).repeat(4);
+        for domain in [
+            "x.example.com",
+            "3m.example.com",
+            "Example.COM",
+            "xn--jp-cd2fp15c.xn--fsq.jp",
+            "10.0.0.1.example",
+            "example.com%3A1",
+            "example.com%3a65535",
+            &format!("{longest_label}.com"),
+            &format!("{long_labels}aaaaa"),
+        ] {
+            assert!(
+                DID::try_new(None, domain.into(), None).is_ok(),
+                "{domain:?}"
+            );
+        }
+        for domain in [
+            "",
+            "localhost",
+            "127.0.0.1",
+            "127.0x1",
+            "127%2E0%2E0%2E1",
+            "[::1]",
+            "ex%61mple.com",
+            "user@example.com",
+            "exam_ple.com",
+            "-a.example.com",
+            "a-.example.com",
+            "bücher.example.com",
+            "example.com#x",
+            "example.com/x",
+            "example.com?x",
+            "example.com%3A",
+            "example.com%3A0",
+            "example.com%3A+80",
+            "example.com%3A000080",
+            "example.com%3A65536",
+            "example.com%3A80%3A81",
+            "example.com%3A80%3a81",
+            &format!("a{longest_label}.com"),
+            &format!("{long_labels}aaaaaa"),
+        ] {
+            assert_eq!(
+                DID::try_new(None, domain.into(), None),
+                Err(DIDError::InvalidDomain),
+                "{domain:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn paths_are_accepted_or_rejected() {
+        for path in ["a", "A-b_c.d:2", "...", "%E7%94%A8", "a%20b", "%252E%252E"] {
+            assert!(
+                DID::try_new(None, "example.com".into(), Some(path.into())).is_ok(),
+                "{path:?}"
+            );
+        }
+        for path in [
+            "", "a:", ".", "..", "a:..:b", "%2E", "%2e.", "a%2Fb", "a%5cb", "a%00", "%20a", "a%0A",
+            "a/b", "a?b", "a#b", "a b", "a~b", "用", "%", "%4", "%4g", "%+1", "%FF",
+        ] {
+            assert_eq!(
+                DID::try_new(None, "example.com".into(), Some(path.into())),
+                Err(DIDError::InvalidPath),
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn log_url_normalizes_percent_encoding() {
+        for (did, url) in [
+            (
+                "did:webvh:abc123:example.com%3a8443",
+                "https://example.com:8443/.well-known/did.jsonl",
+            ),
+            (
+                "did:webvh:abc123:example.com:%e7%94%a8:%41b%2Dc%5Fd%2Ee%7e%20%25",
+                "https://example.com/%E7%94%A8/Ab-c_d.e~%20%25/did.jsonl",
+            ),
+        ] {
+            assert_eq!(DID::from_str(did).unwrap().log_url(), url);
+        }
+    }
+
+    #[test]
     fn new_invalid_domain() {
         assert_eq!(
             DID::try_new(None, "example..com".into(), None).unwrap_err(),
@@ -390,6 +572,14 @@ mod tests {
         let did = DID::from_log_url("https://example.com/api/v1/did/abc/").unwrap();
         assert_eq!(did.path(), Some("api:v1:did:abc"));
         assert_eq!(did.scid(), None);
+    }
+
+    #[test]
+    fn from_log_url_rejects_a_query() {
+        assert_eq!(
+            DID::from_log_url("https://example.com/abc?version=1"),
+            Err(DIDError::InvalidPath)
+        );
     }
 
     #[test]

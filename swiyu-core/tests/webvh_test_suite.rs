@@ -2,8 +2,8 @@
 //! valid and invalid DID logs and DIDs written by other implementations. See
 //! `fixtures/didwebvh-test-suite/README.md` for its origin.
 //!
-//! The known deviations are listed here. A test also fails if a listed
-//! deviation disappears, so that the lists stay correct.
+//! The known deviations are listed here. The test also fails if a listed
+//! deviation disappears, so that the list stays correct.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,25 +28,6 @@ const LOG_DEVIATIONS: [&str; 8] = [
     "portable-move/java",
     "portable-move/java-eecc",
     "portable-move/ts",
-];
-
-// Without the prefix `did:webvh:<scid>:`.
-const DID_DEVIATIONS: [&str; 13] = [
-    // Valid, but the URL keeps the lowercase percent-encoding.
-    "xn--jp-cd2fp15c.xn--fsq.jp:%e7%94%a8%e6%88%b7",
-    // Accepted: `DID` checks domain and path only for empty segments.
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
-    "127.0.0.1#x",
-    "127.0.0.1%3a8080",
-    "example.com:..:..:admin",
-    "127%2E0%2E0%2E1",
-    "127%2e0%2e0%2e1",
-    "169%2E254%2E169%2E254",
-    "example.com:%2E%2E:admin",
-    "example.com:%2e%2e:admin",
-    "example.com:a%2Fb",
-    "jp納豆.例.jp",
-    "bücher.example.com",
 ];
 
 fn sorted_directories(parent: &Path) -> Vec<PathBuf> {
@@ -134,10 +115,10 @@ fn dids_are_rejected_or_mapped_to_a_url_as_expected() {
             did_count += 1;
             let url = DID::from_str(did).ok().map(|did| did.log_url());
             if url.as_deref() != expected_url {
-                deviations.push(did.splitn(4, ':').nth(3).unwrap().to_string());
+                deviations.push(did.to_string());
             }
         }
     }
-    assert_eq!(deviations, DID_DEVIATIONS);
+    assert!(deviations.is_empty(), "{deviations:?}");
     assert_eq!(did_count, 17);
 }
