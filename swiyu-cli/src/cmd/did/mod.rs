@@ -466,8 +466,9 @@ mod tests {
     #[test]
     fn log_with_key_pre_rotation_cannot_be_updated() {
         let (_directory, store, log_path) = store_and_log_path();
-        let log =
-            include_str!("../../../../swiyu-core/tests/fixtures/valid_webvh_prerotation_log.jsonl");
+        let log = include_str!(
+            "../../../../swiyu-core/tests/fixtures/didwebvh-test-suite/vectors/pre-rotation-consume/ts/did.jsonl"
+        );
         fs::write(&log_path, log).unwrap();
         assert!(matches!(
             LogUpdate::prepare(&store, local_args(&log_path)),

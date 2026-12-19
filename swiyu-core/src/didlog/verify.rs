@@ -820,14 +820,14 @@ mod tests {
         );
     }
 
-    // Logs with key pre-rotation from the did:webvh test suite
-    // (https://github.com/decentralized-identity/didwebvh-test-suite, Apache-2.0): the vectors
-    // `pre-rotation-consume` and `negative-pre-rotation-omit-updatekeys` of the TypeScript
-    // implementation.
-    const PRE_ROTATION_LOG: &str =
-        include_str!("../../tests/fixtures/valid_webvh_prerotation_log.jsonl");
-    const PRE_ROTATION_LOG_WITHOUT_UPDATE_KEYS: &str =
-        include_str!("../../tests/fixtures/invalid_webvh_prerotation_without_update_keys.jsonl");
+    // `tests/webvh_test_suite.rs` checks all logs of the did:webvh test suite. The tests of single
+    // logs here also check the reason for a rejection.
+    const PRE_ROTATION_LOG: &str = include_str!(
+        "../../tests/fixtures/didwebvh-test-suite/vectors/pre-rotation-consume/ts/did.jsonl"
+    );
+    const PRE_ROTATION_LOG_WITHOUT_UPDATE_KEYS: &str = include_str!(
+        "../../tests/fixtures/didwebvh-test-suite/vectors/negative-pre-rotation-omit-updatekeys/ts/did.jsonl"
+    );
 
     #[test]
     fn verifies_a_pre_rotation_log_of_the_test_suite() {
@@ -988,10 +988,9 @@ mod tests {
         ));
     }
 
-    // The vector `key-rotation` of the Rust implementation in the same test suite. Its genesis
-    // entry leaves out `portable`.
-    const LOG_WITHOUT_PORTABLE: &str =
-        include_str!("../../tests/fixtures/valid_webvh_log_without_portable.jsonl");
+    const LOG_WITHOUT_PORTABLE: &str = include_str!(
+        "../../tests/fixtures/didwebvh-test-suite/vectors/key-rotation/rust/did.jsonl"
+    );
 
     #[test]
     fn verifies_a_log_whose_genesis_entry_leaves_out_portable() {
@@ -1002,10 +1001,9 @@ mod tests {
             .expect("the hash covers the entry as received");
     }
 
-    // The vector `negative-versiontime-non-monotonic` of the TypeScript implementation in the same
-    // test suite.
-    const LOG_WITH_DECREASING_TIMES: &str =
-        include_str!("../../tests/fixtures/invalid_webvh_version_time_not_increasing.jsonl");
+    const LOG_WITH_DECREASING_TIMES: &str = include_str!(
+        "../../tests/fixtures/didwebvh-test-suite/vectors/negative-versiontime-non-monotonic/ts/did.jsonl"
+    );
 
     #[test]
     fn log_of_the_test_suite_with_decreasing_times_is_rejected() {

@@ -455,12 +455,6 @@ impl DIDLog {
         Vec::new()
     }
 
-    /// Consumes the log and returns its owned entries. Mirrors
-    /// `String::into_bytes` / `Vec::into_boxed_slice`. Useful when a
-    /// caller needs `Vec<DIDLogEntry>` rather than the borrow that
-    /// [`Self::entries`] hands out — for example, an HTTP-client
-    /// adapter that parses the JSONL body and surfaces a typed
-    /// entry list to its own callers.
     /// The key hashes the next entry's update keys must match: the
     /// `parameters.nextKeyHashes` of the latest entry that sets them. Not empty
     /// means that key pre-rotation is active.
@@ -473,6 +467,12 @@ impl DIDLog {
         &[]
     }
 
+    /// Consumes the log and returns its owned entries. Mirrors
+    /// `String::into_bytes` / `Vec::into_boxed_slice`. Useful when a
+    /// caller needs `Vec<DIDLogEntry>` rather than the borrow that
+    /// [`Self::entries`] hands out — for example, an HTTP-client
+    /// adapter that parses the JSONL body and surfaces a typed
+    /// entry list to its own callers.
     pub fn into_entries(self) -> Vec<DIDLogEntry> {
         self.entries
     }
