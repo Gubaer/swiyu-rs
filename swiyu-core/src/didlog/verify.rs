@@ -7,7 +7,9 @@
 //!   versionId,
 //! - verifies each entry's `eddsa-jcs-2022` proof signature using the
 //!   authorized keys in `parameters.updateKeys` (carried forward from the
-//!   previous entry unless rotated).
+//!   previous entry unless rotated),
+//! - with key pre-rotation, matches each entry's update keys against the
+//!   `parameters.nextKeyHashes` of the previous entry.
 //!
 //! The entry hash is computed over the entry object without its proof; the
 //! proof signs the whole entry without its proof.
@@ -21,7 +23,7 @@ use crate::did::{DID, SCID_PLACEHOLDER};
 use crate::diddoc::DIDDocError;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof_slot};
-use crate::didlog::scid::{derive_entry_hash, derive_scid};
+use crate::didlog::scid::{derive_entry_hash, derive_key_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry};
 use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
@@ -59,6 +61,15 @@ pub enum DIDLogVerifyError {
     },
     #[error("genesis entry must announce parameters.updateKeys")]
     MissingGenesisUpdateKeys,
+    #[error(
+        "entry {entry}: parameters.{parameter} is missing; it is required because the previous entry commits to its next keys (nextKeyHashes)"
+    )]
+    MissingPreRotationParameter {
+        entry: usize,
+        parameter: &'static str,
+    },
+    #[error("entry {entry}: update key '{multikey}' is not in the previous entry's nextKeyHashes")]
+    UpdateKeyNotCommitted { entry: usize, multikey: String },
     #[error("entry {0}: no data integrity proof")]
     MissingProof(usize),
     #[error("entry {entry}: malformed proof: {message}")]
@@ -99,18 +110,25 @@ impl DIDLog {
     /// `parameters.updateKeys` (carried forward across entries unless rotated).
     /// Stops at the first failure.
     ///
+    /// While key pre-rotation is active, i.e. the previous entry has non-empty
+    /// `parameters.nextKeyHashes`, an entry must state its `updateKeys` and
+    /// `nextKeyHashes` itself, all its update keys must match the previous
+    /// hashes, and it is signed by one of its own update keys.
+    ///
     /// # Errors
     ///
     /// Returns a [`DIDLogVerifyError`] on the first rejection. Notable cases:
     /// [`ScidMismatch`] for a wrong-DID or tampered genesis, [`EntryHashMismatch`]
-    /// for a tampered entry body, [`SignatureInvalid`] for a forged proof, and
-    /// [`ProofKeyNotAuthorized`] if a proof was signed by a key not in the
-    /// carry-forward `parameters.updateKeys`.
+    /// for a tampered entry body, [`SignatureInvalid`] for a forged proof,
+    /// [`ProofKeyNotAuthorized`] if a proof was signed by a key that may not
+    /// sign the entry, and [`UpdateKeyNotCommitted`] if an update key breaks a
+    /// pre-rotation commitment.
     ///
     /// [`ScidMismatch`]: DIDLogVerifyError::ScidMismatch
     /// [`EntryHashMismatch`]: DIDLogVerifyError::EntryHashMismatch
     /// [`SignatureInvalid`]: DIDLogVerifyError::SignatureInvalid
     /// [`ProofKeyNotAuthorized`]: DIDLogVerifyError::ProofKeyNotAuthorized
+    /// [`UpdateKeyNotCommitted`]: DIDLogVerifyError::UpdateKeyNotCommitted
     pub fn verify(&self, did: &DID) -> Result<(), DIDLogVerifyError> {
         use DIDLogVerifyError::*;
 
@@ -125,19 +143,24 @@ impl DIDLog {
         let expected_did = did.to_string();
 
         let mut effective_update_keys: Vec<String> = Vec::new();
+        // Not empty while key pre-rotation is active.
+        let mut committed_key_hashes: Vec<String> = Vec::new();
         let mut prev_version_id: Option<String> = None;
 
         for (entry_index, entry) in entries.iter().enumerate() {
             let version_number = (entry_index as u32) + 1;
 
             // Determine which keys are authorized to sign THIS entry's proof.
-            // Genesis: keys announced in entry 0. Subsequent: previous entry's
-            // effective updateKeys (carried forward unless rotated).
+            // Genesis: keys announced in entry 0. With pre-rotation: the entry's
+            // own keys, which the previous entry committed to. Otherwise: previous
+            // entry's effective updateKeys (carried forward unless rotated).
             let auth_keys: &[String] = if entry_index == 0 {
                 entry
                     .parameters()
                     .update_keys()
                     .ok_or(MissingGenesisUpdateKeys)?
+            } else if !committed_key_hashes.is_empty() {
+                committed_update_keys(entry_index, entry, &committed_key_hashes)?
             } else {
                 &effective_update_keys
             };
@@ -155,11 +178,43 @@ impl DIDLog {
             if let Some(update_keys) = entry.parameters().update_keys() {
                 effective_update_keys = update_keys.to_vec();
             }
+            if let Some(next_key_hashes) = entry.parameters().next_key_hashes() {
+                committed_key_hashes = next_key_hashes.to_vec();
+            }
             prev_version_id = Some(entry.version_id().to_string());
         }
 
         Ok(())
     }
+}
+
+// The update keys of an entry that follows a pre-rotation commitment. The entry that ends
+// pre-rotation with an empty `nextKeyHashes` is still bound by the commitment before it.
+fn committed_update_keys<'entry>(
+    entry_index: usize,
+    entry: &'entry DIDLogEntry,
+    committed_key_hashes: &[String],
+) -> Result<&'entry [String], DIDLogVerifyError> {
+    let missing = |parameter| DIDLogVerifyError::MissingPreRotationParameter {
+        entry: entry_index,
+        parameter,
+    };
+    let parameters = entry.parameters();
+    let update_keys = parameters
+        .update_keys()
+        .ok_or_else(|| missing("updateKeys"))?;
+    if parameters.next_key_hashes().is_none() {
+        return Err(missing("nextKeyHashes"));
+    }
+    for multikey in update_keys {
+        if !committed_key_hashes.contains(&derive_key_hash(multikey)) {
+            return Err(DIDLogVerifyError::UpdateKeyNotCommitted {
+                entry: entry_index,
+                multikey: multikey.clone(),
+            });
+        }
+    }
+    Ok(update_keys)
 }
 
 fn verify_entry(
@@ -318,7 +373,8 @@ mod tests {
 
     use super::*;
     use crate::diddoc::public_keys::{P256PublicKey, ed25519_verifying_key_to_multikey};
-    use crate::didlog::entry_edits::finish_genesis_entry;
+    use crate::didlog::LogParameters;
+    use crate::didlog::entry_edits::{finish_genesis_entry, finish_update_entry};
     use crate::multibase::encode_base58btc;
 
     // A 2-entry log (genesis plus one rotation of all keys) created by
@@ -480,15 +536,14 @@ mod tests {
         ));
     }
 
-    // A genesis entry whose proof has the Data Integrity fields another tool may write: the
-    // optional `expires` is present, the optional `created` is not.
-    fn genesis_entry_with_optional_proof_fields() -> (Value, DID) {
-        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-        let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
-        let placeholder = DID::from_str("did:webvh:{SCID}:example.com").unwrap();
-        let entry = DIDLogEntry::new_genesis(
-            &multikey,
-            &placeholder,
+    fn placeholder_did() -> DID {
+        DID::from_str("did:webvh:{SCID}:example.com").unwrap()
+    }
+
+    fn unsigned_genesis_entry(multikey: &str) -> DIDLogEntry {
+        DIDLogEntry::new_genesis(
+            multikey,
+            &placeholder_did(),
             &P256PublicKey {
                 x: [1; 32],
                 y: [2; 32],
@@ -498,8 +553,16 @@ mod tests {
                 y: [4; 32],
             },
             "2026-05-04T09:00:00Z",
-        );
-        let (mut entry, scid) = finish_genesis_entry(entry, &signing_key);
+        )
+    }
+
+    // A genesis entry whose proof has the Data Integrity fields another tool may write: the
+    // optional `expires` is present, the optional `created` is not.
+    fn genesis_entry_with_optional_proof_fields() -> (Value, DID) {
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
+        let (mut entry, scid) =
+            finish_genesis_entry(unsigned_genesis_entry(&multikey), &signing_key);
         strip_proof_slot(&mut entry);
 
         let mut proof = json!({
@@ -512,7 +575,7 @@ mod tests {
         let signature = signing_key.sign(&eddsa_jcs_2022_hash(&entry, &proof));
         proof["proofValue"] = json!(encode_base58btc(&signature.to_bytes()));
         entry["proof"] = json!([proof]);
-        (entry, placeholder.with_scid(scid))
+        (entry, placeholder_did().with_scid(scid))
     }
 
     #[test]
@@ -689,5 +752,158 @@ mod tests {
             matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
             "got {error:?}"
         );
+    }
+
+    // Logs with key pre-rotation from the did:webvh test suite
+    // (https://github.com/decentralized-identity/didwebvh-test-suite, Apache-2.0): the vectors
+    // `pre-rotation-consume` and `negative-pre-rotation-omit-updatekeys` of the TypeScript
+    // implementation.
+    const PRE_ROTATION_LOG: &str =
+        include_str!("../../tests/fixtures/valid_webvh_prerotation_log.jsonl");
+    const PRE_ROTATION_LOG_WITHOUT_UPDATE_KEYS: &str =
+        include_str!("../../tests/fixtures/invalid_webvh_prerotation_without_update_keys.jsonl");
+
+    #[test]
+    fn verifies_a_pre_rotation_log_of_the_test_suite() {
+        let log = DIDLog::from_str(PRE_ROTATION_LOG).unwrap();
+        assert_eq!(log.entries().len(), 3);
+        let did = log.did().unwrap().unwrap();
+        log.verify(&did).expect("pre-rotation log should verify");
+    }
+
+    #[test]
+    fn pre_rotation_log_of_the_test_suite_without_update_keys_is_rejected() {
+        let log = DIDLog::from_str(PRE_ROTATION_LOG_WITHOUT_UPDATE_KEYS).unwrap();
+        let did = log.did().unwrap().unwrap();
+        assert!(matches!(
+            log.verify(&did),
+            Err(DIDLogVerifyError::MissingPreRotationParameter {
+                entry: 1,
+                parameter: "updateKeys"
+            })
+        ));
+    }
+
+    struct UpdateKey {
+        signing_key: SigningKey,
+        multikey: String,
+    }
+
+    fn update_key(seed: u8) -> UpdateKey {
+        let signing_key = SigningKey::from_bytes(&[seed; 32]);
+        let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
+        UpdateKey {
+            signing_key,
+            multikey,
+        }
+    }
+
+    fn update_parameters(
+        update_keys: Option<&[&UpdateKey]>,
+        next_key_hashes: Option<&[&str]>,
+    ) -> LogParameters {
+        let mut parameters = LogParameters::empty();
+        parameters.update_keys =
+            update_keys.map(|keys| keys.iter().map(|key| key.multikey.clone()).collect());
+        parameters.next_key_hashes =
+            next_key_hashes.map(|hashes| hashes.iter().map(|hash| hash.to_string()).collect());
+        parameters
+    }
+
+    // Verifies a log whose genesis entry is signed by `first` and commits to `committed`, followed
+    // by `updates`: the parameters of each entry and the key that signs it.
+    fn verify_after_commitment(
+        first: &UpdateKey,
+        committed: &UpdateKey,
+        updates: Vec<(LogParameters, &UpdateKey)>,
+    ) -> Result<(), DIDLogVerifyError> {
+        let mut genesis = unsigned_genesis_entry(&first.multikey);
+        genesis.parameters.next_key_hashes = Some(vec![derive_key_hash(&committed.multikey)]);
+        let (genesis, scid) = finish_genesis_entry(genesis, &first.signing_key);
+        let mut version_id = genesis["versionId"].as_str().unwrap().to_string();
+        let mut lines = vec![genesis.to_string()];
+        for (index, (parameters, signer)) in updates.into_iter().enumerate() {
+            let entry = DIDLogEntry::new(
+                version_id,
+                "2026-05-05T09:00:00Z".into(),
+                parameters,
+                genesis["state"].clone(),
+                vec![],
+            );
+            let sequence_number = index as u32 + 2;
+            let (entry, new_version_id) =
+                finish_update_entry(entry, sequence_number, &signer.signing_key);
+            version_id = new_version_id;
+            lines.push(entry.to_string());
+        }
+        let log = DIDLog::from_str(&lines.join("\n")).unwrap();
+        log.verify(&placeholder_did().with_scid(scid))
+    }
+
+    #[test]
+    fn pre_rotation_can_be_ended_by_an_entry_that_keeps_the_commitment() {
+        let (first, second, third) = (update_key(1), update_key(2), update_key(3));
+        let end_pre_rotation = (update_parameters(Some(&[&second]), Some(&[])), &second);
+        // Back to the rules without pre-rotation: the previous key signs, a new key is announced.
+        let plain_rotation = (update_parameters(Some(&[&third]), None), &second);
+        let unchanged_keys = (update_parameters(None, None), &third);
+
+        verify_after_commitment(
+            &first,
+            &second,
+            vec![end_pre_rotation, plain_rotation, unchanged_keys],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn update_key_without_a_commitment_is_rejected() {
+        let (first, second, stranger) = (update_key(1), update_key(2), update_key(3));
+        // A key thief has the current key `first`, but not the committed one.
+        let thief_keeps_the_key = (update_parameters(Some(&[&first]), Some(&[])), &first);
+        let thief_sets_own_key = (update_parameters(Some(&[&stranger]), Some(&[])), &stranger);
+        let additional_key = (
+            update_parameters(Some(&[&second, &stranger]), Some(&[])),
+            &second,
+        );
+        for update in [thief_keeps_the_key, thief_sets_own_key, additional_key] {
+            let result = verify_after_commitment(&first, &second, vec![update]);
+            assert!(
+                matches!(
+                    result,
+                    Err(DIDLogVerifyError::UpdateKeyNotCommitted { entry: 1, .. })
+                ),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_pre_rotation_the_previous_key_cannot_sign() {
+        let (first, second) = (update_key(1), update_key(2));
+        for update_keys in [&[&second][..], &[]] {
+            let update = (update_parameters(Some(update_keys), Some(&[])), &first);
+            let result = verify_after_commitment(&first, &second, vec![update]);
+            assert!(
+                matches!(
+                    result,
+                    Err(DIDLogVerifyError::ProofKeyNotAuthorized { entry: 1, .. })
+                ),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_pre_rotation_next_key_hashes_must_be_stated() {
+        let (first, second) = (update_key(1), update_key(2));
+        let update = (update_parameters(Some(&[&second]), None), &second);
+        assert!(matches!(
+            verify_after_commitment(&first, &second, vec![update]),
+            Err(DIDLogVerifyError::MissingPreRotationParameter {
+                entry: 1,
+                parameter: "nextKeyHashes"
+            })
+        ));
     }
 }

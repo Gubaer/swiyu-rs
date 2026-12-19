@@ -469,6 +469,18 @@ impl DIDLog {
     /// [`Self::entries`] hands out — for example, an HTTP-client
     /// adapter that parses the JSONL body and surfaces a typed
     /// entry list to its own callers.
+    /// The key hashes the next entry's update keys must match: the
+    /// `parameters.nextKeyHashes` of the latest entry that sets them. Not empty
+    /// means that key pre-rotation is active.
+    pub fn next_key_hashes(&self) -> &[String] {
+        for entry in self.entries.iter().rev() {
+            if let Some(hashes) = entry.parameters().next_key_hashes() {
+                return hashes;
+            }
+        }
+        &[]
+    }
+
     pub fn into_entries(self) -> Vec<DIDLogEntry> {
         self.entries
     }
@@ -624,6 +636,20 @@ mod tests {
     #[test]
     fn update_keys_of_an_empty_log_are_empty() {
         assert!(DIDLog::new(Vec::new()).update_keys().is_empty());
+    }
+
+    #[test]
+    fn next_key_hashes_carry_forward_until_an_entry_replaces_them() {
+        let mut lines = vec![
+            log_line(1, json!({"nextKeyHashes": ["QmHash"]})),
+            log_line(2, json!({})),
+        ];
+        let log = DIDLog::from_str(&lines.join("\n")).unwrap();
+        assert_eq!(log.next_key_hashes(), ["QmHash"]);
+
+        lines.push(log_line(3, json!({"nextKeyHashes": []})));
+        let log = DIDLog::from_str(&lines.join("\n")).unwrap();
+        assert!(log.next_key_hashes().is_empty());
     }
 
     fn fixture_p256() -> P256PublicKey {

@@ -467,7 +467,8 @@ key store.
 #### Out of scope for this version
 
 - **Prerotation / `nextKeyHashes`.** did:webvh 1.0 supports pre-committing to a future authorized
-  key. Not implemented yet. When added, `did rotate` will enforce that the new authorized
+  key. `swiyu-cli` verifies logs that use it, but `did rotate` and `did deactivate` refuse to update
+  them. When support is added, `did rotate` will enforce that the new authorized
   multikey hash matches any commitment recorded in the previous entry's `parameters`.
 - **Non-key DID-document updates** (services, additional contexts, etc.) are not supported.
   `did rotate` only rotates the three key roles.

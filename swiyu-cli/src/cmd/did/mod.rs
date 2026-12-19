@@ -129,6 +129,10 @@ pub enum LogUpdateError {
     Load(#[from] LogError),
     #[error("DID log is empty — nothing to update")]
     EmptyLog,
+    #[error(
+        "the DID uses key pre-rotation (nextKeyHashes), which swiyu-cli cannot update yet; update it with the tool that holds the committed keys"
+    )]
+    PreRotationActive,
     #[error("could not extract a DID from the log (the latest DID document has no id)")]
     DidNotInLog,
     #[error("the DID log's DID is invalid: {0}")]
@@ -219,6 +223,9 @@ impl LogUpdate {
         let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
         if loaded.log.entries().is_empty() {
             return Err(LogUpdateError::EmptyLog);
+        }
+        if !loaded.log.next_key_hashes().is_empty() {
+            return Err(LogUpdateError::PreRotationActive);
         }
         let did = loaded.log.did()?.ok_or(LogUpdateError::DidNotInLog)?;
         let publish_target = match registry_credentials {
@@ -443,6 +450,18 @@ mod tests {
         assert!(matches!(
             LogUpdate::prepare(&other_store, local_args(&log_path)),
             Err(LogUpdateError::KeyStoreMiss(_))
+        ));
+    }
+
+    #[test]
+    fn log_with_key_pre_rotation_cannot_be_updated() {
+        let (_directory, store, log_path) = store_and_log_path();
+        let log =
+            include_str!("../../../../swiyu-core/tests/fixtures/valid_webvh_prerotation_log.jsonl");
+        fs::write(&log_path, log).unwrap();
+        assert!(matches!(
+            LogUpdate::prepare(&store, local_args(&log_path)),
+            Err(LogUpdateError::PreRotationActive)
         ));
     }
 }

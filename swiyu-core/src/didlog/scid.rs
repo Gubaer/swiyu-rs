@@ -1,9 +1,11 @@
-//! Derivation of the SCID (Self-Certifying Identifier) and the entry hashes of a did:webvh DID log.
+//! Derivation of the hashes in a did:webvh DID log: the SCID (Self-Certifying Identifier), the
+//! entry hashes and the key hashes of pre-rotation.
 //!
 //! A SCID is a base58btc-encoded multihash derived from the DID's inception log entry. It appears
 //! as the first component after the method in a `did:webvh` DID and binds the DID to its initial
 //! state.
 
+use multihash_codetable::{Code, MultihashDigest};
 use serde_json::Value;
 
 /// Derives the SCID from the preliminary genesis log entry, per the did:webvh 1.0 spec.
@@ -34,15 +36,25 @@ pub fn derive_entry_hash(entry: &Value) -> String {
     hash_log_entry(entry)
 }
 
+/// Derives the hash by which `parameters.nextKeyHashes` commits to an update key, per the
+/// did:webvh 1.0 spec: `base58btc(multihash(SHA-256(multikey)))`, computed over the multikey
+/// string.
+pub fn derive_key_hash(multikey: &str) -> String {
+    base58btc_multihash(multikey.as_bytes())
+}
+
 fn hash_log_entry(value: &Value) -> String {
-    use multihash_codetable::{Code, MultihashDigest};
     // serde_jcs fails only on non-finite numbers, non-UTF-8 keys, or number
     // strings that don't parse as f64. A serde_json::Value can hold none of
     // these unless serde_json's `arbitrary_precision` feature is enabled
     // somewhere in the build, which it is not. So expect() is fine.
     let jcs = serde_jcs::to_vec(value).expect("JSON value is serialisable to JCS");
-    let mh = Code::Sha2_256.digest(&jcs);
-    bs58::encode(mh.to_bytes()).into_string()
+    base58btc_multihash(&jcs)
+}
+
+fn base58btc_multihash(bytes: &[u8]) -> String {
+    let multihash = Code::Sha2_256.digest(bytes);
+    bs58::encode(multihash.to_bytes()).into_string()
 }
 
 #[cfg(test)]
