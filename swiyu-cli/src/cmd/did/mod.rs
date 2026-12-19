@@ -133,6 +133,8 @@ pub enum LogUpdateError {
         "the DID uses key pre-rotation (nextKeyHashes), which swiyu-cli cannot update yet; update it with the tool that holds the committed keys"
     )]
     PreRotationActive,
+    #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
+    AlreadyDeactivated,
     #[error("could not extract a DID from the log (the latest DID document has no id)")]
     DidNotInLog,
     #[error("the DID log's DID is invalid: {0}")]
@@ -226,6 +228,14 @@ impl LogUpdate {
         }
         if !loaded.log.next_key_hashes().is_empty() {
             return Err(LogUpdateError::PreRotationActive);
+        }
+        if loaded
+            .log
+            .entries()
+            .last()
+            .is_some_and(DIDLogEntry::is_deactivation)
+        {
+            return Err(LogUpdateError::AlreadyDeactivated);
         }
         let did = loaded.log.did()?.ok_or(LogUpdateError::DidNotInLog)?;
         let publish_target = match registry_credentials {

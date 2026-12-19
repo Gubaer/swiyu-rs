@@ -431,7 +431,8 @@ log entry would have nowhere to go.
 
 #### What `did rotate` does internally
 
-1. Loads the existing DID log (from file or HTTPS).
+1. Loads the existing DID log (from file or HTTPS). Refuses if the latest entry's
+   `parameters.deactivated` is `true`.
 2. Looks up the current authorized key pair in the key store by the log's DID. If no key store
    entry exists, fails with a clear error — the new entry cannot be signed without it.
 3. Builds the staged key set: imports or generates per the rotation flags; keeps current keys

@@ -2130,6 +2130,7 @@ version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "bs58",
+ "chrono",
  "ed25519-dalek",
  "flate2",
  "multihash-codetable",

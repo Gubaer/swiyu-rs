@@ -310,6 +310,7 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
 mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
+    use crate::cmd::did::deactivate::cmd_deactivate;
     use crate::cmd::did::test_support::{
         PARTNER_ID, connect_mock, connect_without_credentials, create_did, mock_registry,
         requested_methods, uploaded_log,
@@ -471,6 +472,27 @@ mod tests {
         let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
         let log = DIDLog::from_str(&text).unwrap();
         log.verify(&did).expect("rotated webvh log verifies");
+    }
+
+    #[test]
+    fn deactivated_did_cannot_be_rotated() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let args = || {
+            let mut args = args_with_rotate(vec![RotateRole::All]);
+            args.log.input = Some(log_path.clone());
+            args
+        };
+        cmd_deactivate(&store, args().log).unwrap();
+        let before = fs::read_to_string(&log_path).unwrap();
+
+        assert!(matches!(
+            cmd_rotate(&store, args()),
+            Err(RotateError::Update(LogUpdateError::AlreadyDeactivated))
+        ));
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
     }
 
     #[test]

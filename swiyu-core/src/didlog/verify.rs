@@ -9,13 +9,17 @@
 //!   authorized keys in `parameters.updateKeys` (carried forward from the
 //!   previous entry unless rotated),
 //! - with key pre-rotation, matches each entry's update keys against the
-//!   `parameters.nextKeyHashes` of the previous entry.
+//!   `parameters.nextKeyHashes` of the previous entry,
+//! - checks that every `versionTime` is a UTC time after the previous one and
+//!   not in the future,
+//! - rejects entries that follow a deactivation.
 //!
 //! The entry hash is computed over the entry object without its proof; the
 //! proof signs the whole entry without its proof.
 
 use std::str::FromStr;
 
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
 
@@ -28,6 +32,9 @@ use crate::didlog::{DIDLog, DIDLogEntry};
 use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
 use crate::proof::{self, Cryptosuite, ProofError, eddsa_jcs_2022_hash};
+
+// How far a `versionTime` may be ahead of the local clock, because clocks differ.
+const CLOCK_TOLERANCE: TimeDelta = TimeDelta::minutes(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DIDLogVerifyError {
@@ -96,6 +103,20 @@ pub enum DIDLogVerifyError {
     },
     #[error("entry {0}: proof signature is invalid")]
     SignatureInvalid(usize),
+    #[error("entry {entry}: versionTime '{version_time}' is not an ISO-8601 time in UTC")]
+    InvalidVersionTime { entry: usize, version_time: String },
+    #[error(
+        "entry {entry}: versionTime '{version_time}' is not later than the previous entry's '{previous}'"
+    )]
+    VersionTimeNotIncreasing {
+        entry: usize,
+        version_time: String,
+        previous: String,
+    },
+    #[error("entry {entry}: versionTime '{version_time}' is in the future")]
+    VersionTimeInFuture { entry: usize, version_time: String },
+    #[error("entry {0}: the DID was deactivated by an earlier entry")]
+    EntryAfterDeactivation(usize),
     #[error("entry {entry}: malformed: {message}")]
     MalformedEntry { entry: usize, message: String },
 }
@@ -114,6 +135,10 @@ impl DIDLog {
     /// `parameters.nextKeyHashes`, an entry must state its `updateKeys` and
     /// `nextKeyHashes` itself, all its update keys must match the previous
     /// hashes, and it is signed by one of its own update keys.
+    ///
+    /// Every `versionTime` must be a UTC time later than the previous entry's.
+    /// It may be at most five minutes ahead of the system clock. No entry may
+    /// follow one that deactivates the DID.
     ///
     /// # Errors
     ///
@@ -145,10 +170,14 @@ impl DIDLog {
         let mut effective_update_keys: Vec<String> = Vec::new();
         // Not empty while key pre-rotation is active.
         let mut committed_key_hashes: Vec<String> = Vec::new();
-        let mut prev_version_id: Option<String> = None;
+        let mut previous_entry: Option<&DIDLogEntry> = None;
+        let mut previous_version_time: Option<DateTime<Utc>> = None;
 
         for (entry_index, entry) in entries.iter().enumerate() {
             let version_number = (entry_index as u32) + 1;
+            if previous_entry.is_some_and(DIDLogEntry::is_deactivation) {
+                return Err(EntryAfterDeactivation(entry_index));
+            }
 
             // Determine which keys are authorized to sign THIS entry's proof.
             // Genesis: keys announced in entry 0. With pre-rotation: the entry's
@@ -171,9 +200,10 @@ impl DIDLog {
                 entry,
                 claimed_scid,
                 &expected_did,
-                prev_version_id.as_deref(),
+                previous_entry.map(DIDLogEntry::version_id),
                 auth_keys,
             )?;
+            let version_time = verify_version_time(entry_index, entry, previous_version_time)?;
 
             if let Some(update_keys) = entry.parameters().update_keys() {
                 effective_update_keys = update_keys.to_vec();
@@ -181,7 +211,8 @@ impl DIDLog {
             if let Some(next_key_hashes) = entry.parameters().next_key_hashes() {
                 committed_key_hashes = next_key_hashes.to_vec();
             }
-            prev_version_id = Some(entry.version_id().to_string());
+            previous_entry = Some(entry);
+            previous_version_time = Some(version_time);
         }
 
         Ok(())
@@ -285,6 +316,41 @@ fn verify_entry(
     verify_proof(entry_index, entry, &proof_document, auth_keys)?;
 
     Ok(())
+}
+
+// Returns the parsed time, which the next entry is compared with.
+fn verify_version_time(
+    entry_index: usize,
+    entry: &DIDLogEntry,
+    previous: Option<DateTime<Utc>>,
+) -> Result<DateTime<Utc>, DIDLogVerifyError> {
+    let text = entry.version_time();
+    // did:webvh rejects other time zones instead of converting them.
+    let version_time = match DateTime::parse_from_rfc3339(text) {
+        Ok(time) if time.offset().local_minus_utc() == 0 => time.to_utc(),
+        _ => {
+            return Err(DIDLogVerifyError::InvalidVersionTime {
+                entry: entry_index,
+                version_time: text.to_string(),
+            });
+        }
+    };
+    if let Some(previous) = previous
+        && version_time <= previous
+    {
+        return Err(DIDLogVerifyError::VersionTimeNotIncreasing {
+            entry: entry_index,
+            version_time: text.to_string(),
+            previous: previous.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        });
+    }
+    if version_time > Utc::now() + CLOCK_TOLERANCE {
+        return Err(DIDLogVerifyError::VersionTimeInFuture {
+            entry: entry_index,
+            version_time: text.to_string(),
+        });
+    }
+    Ok(version_time)
 }
 
 // The entry without its `proof` field: what the proof signs, and, with the
@@ -819,13 +885,28 @@ mod tests {
     ) -> Result<(), DIDLogVerifyError> {
         let mut genesis = unsigned_genesis_entry(&first.multikey);
         genesis.parameters.next_key_hashes = Some(vec![derive_key_hash(&committed.multikey)]);
+        let mut timed_updates = Vec::new();
+        for (index, (parameters, signer)) in updates.into_iter().enumerate() {
+            let version_time = format!("2026-05-05T09:00:{index:02}Z");
+            timed_updates.push((version_time, parameters, signer));
+        }
+        verify_signed_log(genesis, first, timed_updates)
+    }
+
+    // Signs and verifies a log of `genesis`, signed by `first`, and `updates`: the version time and
+    // parameters of each entry and the key that signs it.
+    fn verify_signed_log(
+        genesis: DIDLogEntry,
+        first: &UpdateKey,
+        updates: Vec<(String, LogParameters, &UpdateKey)>,
+    ) -> Result<(), DIDLogVerifyError> {
         let (genesis, scid) = finish_genesis_entry(genesis, &first.signing_key);
         let mut version_id = genesis["versionId"].as_str().unwrap().to_string();
         let mut lines = vec![genesis.to_string()];
-        for (index, (parameters, signer)) in updates.into_iter().enumerate() {
+        for (index, (version_time, parameters, signer)) in updates.into_iter().enumerate() {
             let entry = DIDLogEntry::new(
                 version_id,
-                "2026-05-05T09:00:00Z".into(),
+                version_time,
                 parameters,
                 genesis["state"].clone(),
                 vec![],
@@ -919,5 +1000,106 @@ mod tests {
         let did = log.did().unwrap().unwrap();
         log.verify(&did)
             .expect("the hash covers the entry as received");
+    }
+
+    // The vector `negative-versiontime-non-monotonic` of the TypeScript implementation in the same
+    // test suite.
+    const LOG_WITH_DECREASING_TIMES: &str =
+        include_str!("../../tests/fixtures/invalid_webvh_version_time_not_increasing.jsonl");
+
+    #[test]
+    fn log_of_the_test_suite_with_decreasing_times_is_rejected() {
+        let log = DIDLog::from_str(LOG_WITH_DECREASING_TIMES).unwrap();
+        let did = log.did().unwrap().unwrap();
+        assert!(matches!(
+            log.verify(&did),
+            Err(DIDLogVerifyError::VersionTimeNotIncreasing { entry: 1, .. })
+        ));
+    }
+
+    // Verifies a log with one entry per version time. Apart from the times, the log is valid.
+    fn verify_version_times(
+        genesis_time: &str,
+        update_time: &str,
+    ) -> Result<(), DIDLogVerifyError> {
+        let key = update_key(1);
+        let mut genesis = unsigned_genesis_entry(&key.multikey);
+        genesis.version_time = genesis_time.into();
+        let update = (update_time.into(), update_parameters(None, None), &key);
+        verify_signed_log(genesis, &key, vec![update])
+    }
+
+    #[test]
+    fn later_version_time_is_accepted() {
+        // As text, the second time of the first pair sorts before the first one.
+        for (genesis_time, update_time) in [
+            ("2026-05-04T09:00:00Z", "2026-05-04T09:00:00.5Z"),
+            ("2026-05-04T09:00:00Z", "2026-05-04T09:00:01+00:00"),
+        ] {
+            verify_version_times(genesis_time, update_time).unwrap();
+        }
+    }
+
+    #[test]
+    fn equal_version_time_is_rejected() {
+        for update_time in ["2026-05-04T09:00:00Z", "2026-05-04T09:00:00.000+00:00"] {
+            let result = verify_version_times("2026-05-04T09:00:00Z", update_time);
+            assert!(
+                matches!(
+                    result,
+                    Err(DIDLogVerifyError::VersionTimeNotIncreasing { entry: 1, .. })
+                ),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_time_that_is_not_utc_is_rejected() {
+        for update_time in [
+            "2026-05-05T09:00:00",
+            "2026-05-05T09:00:00+02:00",
+            "yesterday",
+        ] {
+            let result = verify_version_times("2026-05-04T09:00:00Z", update_time);
+            assert!(
+                matches!(
+                    result,
+                    Err(DIDLogVerifyError::InvalidVersionTime { entry: 1, .. })
+                ),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_time_in_the_future_is_rejected_beyond_the_clock_tolerance() {
+        let within_tolerance = Utc::now() + TimeDelta::minutes(4);
+        verify_version_times("2026-05-04T09:00:00Z", &within_tolerance.to_rfc3339()).unwrap();
+
+        let beyond_tolerance = Utc::now() + TimeDelta::minutes(6);
+        assert!(matches!(
+            verify_version_times("2026-05-04T09:00:00Z", &beyond_tolerance.to_rfc3339()),
+            Err(DIDLogVerifyError::VersionTimeInFuture { entry: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn entry_after_a_deactivation_is_rejected() {
+        let key = update_key(1);
+        // Without `updateKeys: []`, the key could still sign another entry.
+        let mut deactivation = LogParameters::empty();
+        deactivation.deactivated = Some(true);
+        let mut reactivation = LogParameters::empty();
+        reactivation.deactivated = Some(false);
+        let deactivate = ("2026-05-05T09:00:00Z".to_string(), deactivation, &key);
+        let reactivate = ("2026-05-06T09:00:00Z".into(), reactivation, &key);
+
+        let genesis = unsigned_genesis_entry(&key.multikey);
+        verify_signed_log(genesis.clone(), &key, vec![deactivate.clone()]).unwrap();
+        assert!(matches!(
+            verify_signed_log(genesis, &key, vec![deactivate, reactivate]),
+            Err(DIDLogVerifyError::EntryAfterDeactivation(2))
+        ));
     }
 }

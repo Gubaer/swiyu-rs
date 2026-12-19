@@ -6,8 +6,6 @@ use crate::swiyu::{self, ConnectIdentifierRegistry};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeactivateError {
-    #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
-    AlreadyDeactivated,
     #[error(transparent)]
     Update(#[from] LogUpdateError),
     #[error(transparent)]
@@ -25,9 +23,6 @@ fn deactivate(
 ) -> Result<(), DeactivateError> {
     let update = LogUpdate::prepare(store, args)?;
     let last = update.last_entry();
-    if last.is_deactivation() {
-        return Err(DeactivateError::AlreadyDeactivated);
-    }
 
     // The deactivation entry keeps the previous DID document and is signed by
     // the current authorized key.
@@ -114,7 +109,7 @@ mod tests {
 
         assert!(matches!(
             cmd_deactivate(&store, deactivate_args(&log_path)),
-            Err(DeactivateError::AlreadyDeactivated)
+            Err(DeactivateError::Update(LogUpdateError::AlreadyDeactivated))
         ));
     }
 
