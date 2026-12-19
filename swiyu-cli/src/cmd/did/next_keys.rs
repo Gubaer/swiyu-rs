@@ -17,8 +17,8 @@ use crate::crypto::{
 
 #[derive(Debug, Default)]
 pub struct NextKeyArgs {
-    // Generate a next key and write its private key to this file.
-    pub key_out: Option<PathBuf>,
+    // For each file, generate a next key and write its private key there.
+    pub key_outs: Vec<PathBuf>,
     pub public_keys: Vec<PathBuf>,
 }
 
@@ -30,6 +30,8 @@ pub enum NextKeyError {
     FileExists { path: PathBuf },
     #[error("--next-key-out and the DID log are the same file '{}'", path.display())]
     SameFileAsLog { path: PathBuf },
+    #[error("--next-key-out: the file '{}' is given twice; every next key needs its own file", path.display())]
+    FileGivenTwice { path: PathBuf },
     #[error("--next-key-out: {0}")]
     Output(#[source] OutputError),
     #[error("--next-key-out: cannot write '{}': {source}", path.display())]
@@ -52,7 +54,7 @@ pub enum NextKeyError {
 
 impl NextKeyArgs {
     pub(super) fn is_empty(&self) -> bool {
-        self.key_out.is_none() && self.public_keys.is_empty()
+        self.key_outs.is_empty() && self.public_keys.is_empty()
     }
 
     // Reads and generates the keys without writing anything. `used_multikeys` are the authorized
@@ -76,8 +78,8 @@ impl NextKeyArgs {
             multikeys.push(multikey);
         }
 
-        let mut generated = None;
-        if let Some(path) = &self.key_out {
+        let mut generated: Vec<(Ed25519SigningKey, PathBuf)> = Vec::new();
+        for path in &self.key_outs {
             if path.exists() {
                 return Err(NextKeyError::FileExists { path: path.clone() });
             }
@@ -85,10 +87,15 @@ impl NextKeyArgs {
             if log_out.is_some_and(|log_out| is_same_new_file(path, log_out)) {
                 return Err(NextKeyError::SameFileAsLog { path: path.clone() });
             }
+            for (_, other_path) in &generated {
+                if is_same_new_file(path, other_path) {
+                    return Err(NextKeyError::FileGivenTwice { path: path.clone() });
+                }
+            }
             debug!("generating the next Ed25519 key pair");
             let (key, public_key) = generate_eddsa_key_pair();
             multikeys.push(ed25519_verifying_key_to_multikey(public_key.as_bytes()));
-            generated = Some((key, path.clone()));
+            generated.push((key, path.clone()));
         }
 
         let hashes = multikeys
@@ -117,7 +124,7 @@ fn resolve_directory(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub(super) struct NextKeys {
-    generated: Option<(Ed25519SigningKey, PathBuf)>,
+    generated: Vec<(Ed25519SigningKey, PathBuf)>,
     hashes: Vec<String>,
 }
 
@@ -126,17 +133,16 @@ impl NextKeys {
         &self.hashes
     }
 
-    // Writes the generated private key. Must come before the log is written: a published hash
+    // Writes the generated private keys. Must come before the log is written: a published hash
     // without its key makes the DID unchangeable.
     pub(super) fn save(&self) -> Result<(), NextKeyError> {
-        let Some((key, path)) = &self.generated else {
-            return Ok(());
-        };
-        write_new_private_key_eddsa(key, path).map_err(|source| NextKeyError::WriteKey {
-            path: path.clone(),
-            source,
-        })?;
-        debug!("wrote the next private key to {}", path.display());
+        for (key, path) in &self.generated {
+            write_new_private_key_eddsa(key, path).map_err(|source| NextKeyError::WriteKey {
+                path: path.clone(),
+                source,
+            })?;
+            debug!("wrote a next private key to {}", path.display());
+        }
         Ok(())
     }
 
@@ -147,11 +153,11 @@ impl NextKeys {
         for hash in &self.hashes {
             println!("Next key hash: {hash}");
         }
-        if let Some((_, path)) = &self.generated {
+        for (_, path) in &self.generated {
             println!("Saved next private key: {}", path.display());
         }
         println!(
-            "Keep the next private key safe, apart from the key store. Without it, this DID can neither be changed nor deactivated."
+            "Keep every next private key safe, apart from the key store. If all of them are lost, this DID can neither be changed nor deactivated."
         );
     }
 }
@@ -172,25 +178,29 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let spare_path = directory.path().join("spare.pem");
         let spare_multikey = write_public_key(&spare_path);
-        let key_out = directory.path().join("next.pem");
+        let key_outs = vec![
+            directory.path().join("next-a.pem"),
+            directory.path().join("next-b.pem"),
+        ];
         let args = NextKeyArgs {
-            key_out: Some(key_out.clone()),
+            key_outs: key_outs.clone(),
             public_keys: vec![spare_path],
         };
 
         let next_keys = args.prepare(&[], None).unwrap();
-        assert!(!key_out.exists(), "nothing is written before save()");
+        for key_out in &key_outs {
+            assert!(!key_out.exists(), "nothing is written before save()");
+        }
         next_keys.save().unwrap();
 
-        let saved = read_private_key_eddsa(&key_out).unwrap();
-        let saved_multikey = ed25519_verifying_key_to_multikey(saved.verifying_key().as_bytes());
-        assert_eq!(
-            next_keys.hashes(),
-            [
-                derive_key_hash(&spare_multikey),
-                derive_key_hash(&saved_multikey)
-            ]
-        );
+        let mut expected = vec![derive_key_hash(&spare_multikey)];
+        for key_out in &key_outs {
+            let saved = read_private_key_eddsa(key_out).unwrap();
+            let multikey = ed25519_verifying_key_to_multikey(saved.verifying_key().as_bytes());
+            expected.push(derive_key_hash(&multikey));
+        }
+        assert_eq!(next_keys.hashes(), expected);
+        assert_ne!(expected[1], expected[2]);
     }
 
     #[test]
@@ -200,7 +210,7 @@ mod tests {
         let multikey = write_public_key(&path);
 
         let once = NextKeyArgs {
-            key_out: None,
+            key_outs: vec![],
             public_keys: vec![path.clone()],
         };
         assert!(once.prepare(&[], None).is_ok());
@@ -210,7 +220,7 @@ mod tests {
         ));
 
         let twice = NextKeyArgs {
-            key_out: None,
+            key_outs: vec![],
             public_keys: vec![path.clone(), path],
         };
         assert!(matches!(
@@ -225,7 +235,7 @@ mod tests {
         let path = directory.path().join("private.pem");
         write_new_private_key_eddsa(&generate_eddsa_key_pair().0, &path).unwrap();
         let args = NextKeyArgs {
-            key_out: None,
+            key_outs: vec![],
             public_keys: vec![path],
         };
         assert!(matches!(
@@ -238,7 +248,7 @@ mod tests {
     fn key_file_must_be_new_and_differ_from_the_log() {
         let directory = tempfile::tempdir().unwrap();
         let args = |name: &str| NextKeyArgs {
-            key_out: Some(directory.path().join(name)),
+            key_outs: vec![directory.path().join(name)],
             public_keys: vec![],
         };
         fs::create_dir(directory.path().join("sub")).unwrap();
@@ -247,6 +257,17 @@ mod tests {
         assert!(matches!(
             args("did.jsonl").prepare(&[], Some(&log_out)),
             Err(NextKeyError::SameFileAsLog { .. })
+        ));
+        let same_file_twice = NextKeyArgs {
+            key_outs: vec![
+                directory.path().join("next.pem"),
+                directory.path().join("sub/../next.pem"),
+            ],
+            public_keys: vec![],
+        };
+        assert!(matches!(
+            same_file_twice.prepare(&[], None),
+            Err(NextKeyError::FileGivenTwice { .. })
         ));
         assert!(matches!(
             args("not-mounted/next.pem").prepare(&[], None),

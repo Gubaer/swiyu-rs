@@ -215,9 +215,10 @@ enum PopCommand {
 struct NextKeyOptions {
     /// Use key pre-rotation: generate the next authorized key, publish its hash and write the
     /// private key to this new file (PEM). Keep the file safe and apart from the key store. Without
-    /// it, the DID can neither be changed nor deactivated.
+    /// it, the DID can neither be changed nor deactivated. Repeatable: each file gets its own key,
+    /// and any one of them can be used next.
     #[arg(long)]
-    next_key_out: Option<PathBuf>,
+    next_key_out: Vec<PathBuf>,
     /// Use key pre-rotation with a next key generated elsewhere: file with its Ed25519 public key
     /// (PEM), whose hash is published. Repeatable, e.g. for a spare key.
     #[arg(long)]
@@ -227,7 +228,7 @@ struct NextKeyOptions {
 impl From<NextKeyOptions> for cmd::did::NextKeyArgs {
     fn from(options: NextKeyOptions) -> Self {
         Self {
-            key_out: options.next_key_out,
+            key_outs: options.next_key_out,
             public_keys: options.next_public_key,
         }
     }

@@ -234,12 +234,12 @@ The private key of the next key never goes into the key store before it is used:
 
 | Flag | Commands | Description |
 |---|---|---|
-| `--next-key-out <file>` | `create`, `rotate` | Generate the next key, write its private key to this file (PKCS#8 PEM, readable only by the owner) and publish its hash. |
+| `--next-key-out <file>` | `create`, `rotate` | Generate the next key, write its private key to this file (PKCS#8 PEM, readable only by the owner) and publish its hash. Repeatable: each file gets its own key. |
 | `--next-public-key <pem-file>` | `create`, `rotate` | Publish the hash of the next key, whose Ed25519 public key (SPKI PEM) is in this file. The private key stays where it was generated. Repeatable, e.g. for a spare key. |
 | `--end-pre-rotation` | `rotate` | Stop using pre-rotation. Conflicts with the two flags above. |
 | `--authorized-key <pem-file>` | `rotate`, `deactivate` | While pre-rotation is active: the prepared private key, which becomes the authorized key and signs the new entry. |
 
-`--next-key-out` and `--next-public-key` can be combined; any one of the published keys can be used for the next entry.
+`--next-key-out` and `--next-public-key` can be combined; any one of the published keys can be used for the next entry. The others lapse with that entry, unless it publishes their hashes again with `--next-public-key`.
 
 ```
 swiyu-cli did create --next-key-out /media/usb/next-1.pem
@@ -262,7 +262,7 @@ Whoever loses all prepared private keys can neither change nor deactivate the DI
 
 - The prepared key is checked against the published hashes before anything is written.
 - A next key that is, or was, an authorized key of the DID is refused, and so is a key given twice.
-- The file for `--next-key-out` must not exist, not even with `--force`, must not be the `--out` file, and its directory must exist (a missing mount must not divert the key to the local disk). It is written, and flushed to disk, before the DID log.
+- The file for `--next-key-out` must not exist, not even with `--force`, must not be the `--out` file or be given twice, and its directory must exist (a missing mount must not divert the key to the local disk). It is written, and flushed to disk, before the DID log.
 - The output names the hashes of the next keys and the file written, and says what losing the key means.
 
 The next key file is not encrypted, like the private keys in the key store.
@@ -377,7 +377,7 @@ The `Published to registry:` line is omitted when `--no-publish` is given.
 2. Lists the business partner's identifier entries and picks the oldest one with status `NOT_INITIALIZED` (or the one named by `--entry-id`); with `--allocate`, POSTs to create a new one instead. The entry's `identifierRegistryUrl` becomes the DID's URL.
 3. Builds the genesis DID document from the public keys and the URL.
 4. Derives the SCID and constructs the full DID.
-5. Writes the next private key to `--next-key-out`, if given, and then the initial DID log entry to `--out`.
+5. Writes the next private keys to the `--next-key-out` files, if given, and then the initial DID log entry to `--out`.
 6. Commits the keys to the key store.
 7. **Unless `--no-publish`**: PUTs the DID log entry to the registry at the chosen
    identifier entry. On failure, the local files (DID log + keystore entry) are kept; the
@@ -402,7 +402,7 @@ swiyu-cli did rotate [--did <did-or-hash> | --input <path>]
                [--authorized-key <pem-file>]
                [--authentication-key <pem-file>]
                [--assertion-key <pem-file>]
-               [--next-key-out <file>] [--next-public-key <pem-file>] ... [--end-pre-rotation]
+               [--next-key-out <file>] ... [--next-public-key <pem-file>] ... [--end-pre-rotation]
                [--out <file>] [--force]
                [--no-publish]
 ```
@@ -490,7 +490,7 @@ log entry would have nowhere to go.
    - The final on-disk `versionId` is `"<n+1>-<entryHash>"`.
    - Signs with the *previous* authorized key: an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. While key pre-rotation is active, the prepared key signs instead. The proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
    - The extended log must pass the same verification as a fetched log before anything is written. This also catches a key store that does not match the log.
-5. Writes the next private key to `--next-key-out`, if given.
+5. Writes the next private keys to the `--next-key-out` files, if given.
 6. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
 7. Commits the new key pairs to the key store at version `current+1`.

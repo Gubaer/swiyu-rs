@@ -738,7 +738,7 @@ mod tests {
 
         fn next_keys(&self, number: u32) -> NextKeyArgs {
             NextKeyArgs {
-                key_out: Some(self.next_key_path(number)),
+                key_outs: vec![self.next_key_path(number)],
                 public_keys: vec![],
             }
         }
@@ -843,6 +843,39 @@ mod tests {
     }
 
     #[test]
+    fn any_of_several_prepared_keys_can_be_used() {
+        let did = PreRotationDid::create();
+        let mut prepare_two = did.rotate_args(1, vec![]);
+        prepare_two.next_keys.key_outs.push(did.next_key_path(3));
+        cmd_rotate(&did.store, prepare_two).unwrap();
+
+        cmd_rotate(&did.store, did.rotate_args(3, vec![])).unwrap();
+
+        let entries = did.entries();
+        assert_eq!(
+            entries[1]["parameters"]["nextKeyHashes"],
+            json!([
+                key_hash(&did.next_key_path(2)),
+                key_hash(&did.next_key_path(3))
+            ])
+        );
+        assert_eq!(
+            entries[2]["parameters"]["updateKeys"],
+            json!([multikey(&did.next_key_path(3))])
+        );
+
+        // The key that was not used has lapsed.
+        let mut use_first = did.rotate_args(2, vec![]);
+        use_first.next_keys = did.next_keys(5);
+        assert!(matches!(
+            cmd_rotate(&did.store, use_first),
+            Err(RotateError::Update(
+                LogUpdateError::PreparedKeyNotCommitted { .. }
+            ))
+        ));
+    }
+
+    #[test]
     fn pre_rotation_can_be_switched_on_and_ended() {
         let directory = tempfile::tempdir().unwrap();
         let did = PreRotationDid {
@@ -933,7 +966,7 @@ mod tests {
             write_public_key_eddsa(&used_key.verifying_key(), &reused_path).unwrap();
             let mut reused_key = did.rotate_args(1, vec![]);
             reused_key.next_keys = NextKeyArgs {
-                key_out: None,
+                key_outs: vec![],
                 public_keys: vec![reused_path],
             };
             assert!(matches!(

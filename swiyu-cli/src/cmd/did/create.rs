@@ -391,7 +391,7 @@ mod tests {
             let args = CreateArgs {
                 force: true,
                 next_keys: NextKeyArgs {
-                    key_out: Some(key_out),
+                    key_outs: vec![key_out],
                     public_keys: vec![],
                 },
                 ..allocating_args(log_path.clone())
