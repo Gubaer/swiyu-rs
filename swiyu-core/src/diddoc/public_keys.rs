@@ -747,6 +747,8 @@ mod tests {
         let multikey = ed25519_verifying_key_to_multikey(key.as_bytes());
 
         let multibase = PublicKeyMultibase::from_str(&multikey).unwrap();
+        let expected_bytes = [&MULTICODEC_ED25519[..], key.as_bytes()].concat();
+        assert_eq!(multibase.raw_key(), expected_bytes);
         let decoded = Ed25519VerifyingKey::try_from(&multibase).unwrap();
         assert_eq!(decoded, key);
     }

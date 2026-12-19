@@ -874,6 +874,19 @@ mod tests {
     }
 
     #[test]
+    fn set_at_one_bit_resets_only_the_named_slot() {
+        let mut list = StatusList::from_raw(1, vec![0b1111_1111]).unwrap();
+        list.set_at(5, StatusValue::Valid).unwrap();
+        assert_eq!(list.bytes, [0b1101_1111]);
+    }
+
+    #[test]
+    fn only_a_list_without_slots_is_empty() {
+        assert!(StatusList::from_raw(2, Vec::new()).unwrap().is_empty());
+        assert!(!StatusList::from_raw(2, vec![0]).unwrap().is_empty());
+    }
+
+    #[test]
     fn set_at_does_not_disturb_neighbouring_slots() {
         let mut list = StatusList::new(2, 8).unwrap();
         list.set_at(0, StatusValue::Revoked).unwrap();
@@ -1030,6 +1043,9 @@ mod tests {
         let value = Value::from(&original);
         let parsed = StatusListJwtHeader::try_from(&value).unwrap();
         assert_eq!(parsed, original);
+        assert_eq!(parsed.alg(), "ES256");
+        assert_eq!(parsed.typ(), STATUSLIST_JWT_TYP);
+        assert_eq!(parsed.kid(), "did:webvh:abc:example.com#assert-key-01");
     }
 
     #[test]
@@ -1064,10 +1080,10 @@ mod tests {
         );
         let value = Value::from(&original);
         let parsed = StatusListJwtPayload::try_from(&value).unwrap();
-        assert_eq!(parsed.iss(), original.iss());
-        assert_eq!(parsed.sub(), original.sub());
-        assert_eq!(parsed.iat(), original.iat());
-        assert_eq!(parsed.exp(), original.exp());
+        assert_eq!(parsed.iss(), "did:webvh:abc:example.com");
+        assert_eq!(parsed.sub(), "https://status-reg.example.com/lists/abc.jwt");
+        assert_eq!(parsed.iat(), 1_700_000_000);
+        assert_eq!(parsed.exp(), Some(1_800_000_000));
         assert_eq!(parsed.list().bits(), 2);
         assert_eq!(parsed.list().value_at(3).unwrap(), StatusValue::Suspended);
         assert_eq!(parsed.list().value_at(5).unwrap(), StatusValue::Revoked);

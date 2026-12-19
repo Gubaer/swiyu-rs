@@ -663,6 +663,7 @@ mod tests {
             Value::from(fixture_did_doc()),
             "2026-05-04T09:00:00Z",
         );
+        assert!(entry.is_deactivation());
         let value = Value::from(entry);
         assert_eq!(value["versionId"], "1-QmPrevHash");
         assert_eq!(
@@ -687,6 +688,7 @@ mod tests {
             None,
             "2026-05-04T09:00:00Z",
         );
+        assert!(!entry.is_deactivation());
         let value = Value::from(entry);
         assert_eq!(value["parameters"], json!({}));
     }
@@ -754,7 +756,10 @@ mod tests {
                 "scid": "QmZz",
                 "updateKeys": ["z6Mk..."],
                 "prerotation": false,
+                "nextKeyHashes": ["QmNextKeyHash"],
                 "portable": true,
+                "ttl": 3600,
+                "witness": { "threshold": 1 },
                 "watchers": ["https://watcher.example.com/"]
             },
             "state": {
@@ -778,13 +783,38 @@ mod tests {
         assert_eq!(entry.parameters().method(), Some("did:webvh:1.0"));
         assert_eq!(entry.parameters().scid(), Some("QmZz"));
         assert_eq!(entry.parameters().prerotation(), Some(false));
+        assert_eq!(
+            entry.parameters().next_key_hashes(),
+            Some(&[String::from("QmNextKeyHash")][..])
+        );
         assert_eq!(entry.parameters().portable(), Some(true));
+        assert_eq!(entry.parameters().deactivated(), None);
+        assert_eq!(entry.parameters().ttl(), Some(3600));
+        assert_eq!(
+            entry.parameters().witness(),
+            Some(&json!({ "threshold": 1 }))
+        );
         assert_eq!(
             entry.parameters().watchers(),
             Some(&[String::from("https://watcher.example.com/")][..])
         );
         assert_eq!(entry.did_doc()["id"], "did:webvh:QmZz:example.com");
         assert_eq!(entry.data_integrity_proofs().len(), 1);
+    }
+
+    #[test]
+    fn boolean_parameters_keep_their_value() {
+        for expected in [true, false] {
+            let parameters = LogParameters::try_from(&json!({
+                "prerotation": expected,
+                "portable": expected,
+                "deactivated": expected
+            }))
+            .unwrap();
+            assert_eq!(parameters.prerotation(), Some(expected));
+            assert_eq!(parameters.portable(), Some(expected));
+            assert_eq!(parameters.deactivated(), Some(expected));
+        }
     }
 
     #[test]

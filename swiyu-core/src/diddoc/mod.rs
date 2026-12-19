@@ -797,6 +797,7 @@ mod tests {
         let svc = &doc.service()[0];
         assert_eq!(svc.id(), "did:webvh:abc123:example.com#linked-domain");
         assert_eq!(svc.type_(), &["LinkedDomains"]);
+        assert_eq!(svc.service_endpoint(), "https://example.com");
     }
 
     #[test]
@@ -984,6 +985,18 @@ mod tests {
     }
 
     #[test]
+    fn relationship_names_are_the_property_names_of_the_document() {
+        assert_eq!(
+            VerificationRelationship::Authentication.name(),
+            "authentication"
+        );
+        assert_eq!(
+            VerificationRelationship::AssertionMethod.name(),
+            "assertionMethod"
+        );
+    }
+
+    #[test]
     fn every_verification_relationship_round_trips() {
         let mut document = sample_doc_json();
         for relationship in [
@@ -999,10 +1012,21 @@ mod tests {
 
         let parsed = DIDDoc::try_from(&document).unwrap();
 
-        let expected = VerificationMethodOrRef::Reference(
-            "did:webvh:abc123:example.com#capabilityInvocation".into(),
+        let reference = |relationship: &str| {
+            VerificationMethodOrRef::Reference(format!(
+                "did:webvh:abc123:example.com#{relationship}"
+            ))
+        };
+        assert_eq!(parsed.assertion_method(), [reference("assertionMethod")]);
+        assert_eq!(parsed.key_agreement(), [reference("keyAgreement")]);
+        assert_eq!(
+            parsed.capability_invocation(),
+            [reference("capabilityInvocation")]
         );
-        assert_eq!(parsed.capability_invocation(), [expected]);
+        assert_eq!(
+            parsed.capability_delegation(),
+            [reference("capabilityDelegation")]
+        );
         assert_eq!(Value::from(parsed), document);
     }
 }
