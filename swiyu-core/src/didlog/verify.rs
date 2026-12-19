@@ -2,6 +2,7 @@
 //!
 //! For every fetched DID log this module:
 //! - requires the method `did:webvh:1.0`,
+//! - rejects portable DIDs and witnesses, which the Swiss profile excludes,
 //! - re-derives the SCID from the genesis entry's preliminary form and matches
 //!   it against the SCID encoded in the DID,
 //! - re-derives the entryHash for every entry and matches it against the
@@ -29,7 +30,7 @@ use crate::diddoc::DIDDocError;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof_slot};
 use crate::didlog::scid::{derive_entry_hash, derive_key_hash, derive_scid};
-use crate::didlog::{DIDLog, DIDLogEntry};
+use crate::didlog::{DIDLog, DIDLogEntry, LogParameters};
 use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
 use crate::proof::{self, Cryptosuite, ProofError, eddsa_jcs_2022_hash};
@@ -47,6 +48,11 @@ pub enum DIDLogVerifyError {
     MissingGenesisMethod,
     #[error("entry {entry}: method '{method}' is not supported, only '{METHOD_VERSION}' is")]
     UnsupportedMethod { entry: usize, method: String },
+    #[error("entry {entry}: parameters.{parameter} is not supported by the Swiss profile")]
+    UnsupportedParameter {
+        entry: usize,
+        parameter: &'static str,
+    },
     #[error("genesis SCID mismatch: derived '{derived}', DID claims '{claimed}'")]
     ScidMismatch { derived: String, claimed: String },
     #[error("entry {entry}: DID document id is '{actual}', expected '{expected}'")]
@@ -133,6 +139,10 @@ impl DIDLog {
     /// The genesis entry must announce the method `did:webvh:1.0`, and no later
     /// entry may change it.
     ///
+    /// Portable DIDs and witnesses are not supported by the Swiss profile: a
+    /// log with `portable: true` or a `witness` parameter that is not empty is
+    /// rejected.
+    ///
     /// Walks the log start-to-end, re-deriving the genesis SCID from the
     /// preliminary form, the `entryHash` for every entry, and verifying every
     /// entry's `eddsa-jcs-2022` proof signature against the authorized keys in
@@ -199,6 +209,7 @@ impl DIDLog {
                 None if entry_index == 0 => return Err(MissingGenesisMethod),
                 None => {}
             }
+            reject_unsupported_parameters(entry_index, entry.parameters())?;
 
             // Determine which keys are authorized to sign THIS entry's proof.
             // Genesis: keys announced in entry 0. With pre-rotation: the entry's
@@ -237,6 +248,40 @@ impl DIDLog {
         }
 
         Ok(())
+    }
+}
+
+// Ignoring these parameters is not safe: a log with witnesses is only valid with their approval.
+fn reject_unsupported_parameters(
+    entry_index: usize,
+    parameters: &LogParameters,
+) -> Result<(), DIDLogVerifyError> {
+    let unsupported = |parameter| DIDLogVerifyError::UnsupportedParameter {
+        entry: entry_index,
+        parameter,
+    };
+    if parameters.portable() == Some(true) {
+        return Err(unsupported("portable"));
+    }
+    if parameters
+        .witness()
+        .is_some_and(|witness| !is_empty_witness(witness))
+    {
+        return Err(unsupported("witness"));
+    }
+    Ok(())
+}
+
+// did:webvh 1.0 states "no witnesses" as `{}`, early implementations as `null`.
+fn is_empty_witness(witness: &Value) -> bool {
+    match witness {
+        Value::Null => true,
+        Value::Object(fields) => fields.iter().all(|(name, value)| match name.as_str() {
+            "threshold" => *value == 0,
+            "witnesses" => value.as_array().is_some_and(Vec::is_empty),
+            _ => false,
+        }),
+        _ => false,
     }
 }
 
@@ -460,7 +505,6 @@ mod tests {
 
     use super::*;
     use crate::diddoc::public_keys::{P256PublicKey, ed25519_verifying_key_to_multikey};
-    use crate::didlog::LogParameters;
     use crate::didlog::entry_edits::{finish_genesis_entry, finish_update_entry};
     use crate::multibase::encode_base58btc;
 
@@ -1153,6 +1197,77 @@ mod tests {
         assert!(matches!(
             verify_signed_log(genesis, &key, vec![]),
             Err(DIDLogVerifyError::UnsupportedMethod { entry: 0, .. })
+        ));
+    }
+
+    // Verifies a log whose genesis entry sets `portable` and `witness`.
+    fn verify_genesis_parameters(
+        portable: Option<bool>,
+        witness: Option<Value>,
+    ) -> Result<(), DIDLogVerifyError> {
+        let key = update_key(1);
+        let mut genesis = unsigned_genesis_entry(&key.multikey);
+        genesis.parameters.portable = portable;
+        genesis.parameters.witness = witness;
+        verify_signed_log(genesis, &key, vec![])
+    }
+
+    #[test]
+    fn portable_did_is_rejected() {
+        verify_genesis_parameters(Some(false), None).unwrap();
+        assert!(matches!(
+            verify_genesis_parameters(Some(true), None),
+            Err(DIDLogVerifyError::UnsupportedParameter {
+                entry: 0,
+                parameter: "portable"
+            })
+        ));
+    }
+
+    #[test]
+    fn only_an_empty_witness_parameter_is_accepted() {
+        for witness in [
+            json!(null),
+            json!({}),
+            json!({"threshold": 0, "witnesses": []}),
+        ] {
+            verify_genesis_parameters(None, Some(witness)).unwrap();
+        }
+        for witness in [
+            json!({"threshold": 1, "witnesses": [{"id": "did:key:z6Mk"}]}),
+            json!({"threshold": 0, "witnesses": [{"id": "did:key:z6Mk"}]}),
+            json!({"threshold": 1, "witnesses": []}),
+            json!({"witnesses": {}}),
+            json!({"weight": 1}),
+            json!([]),
+        ] {
+            let result = verify_genesis_parameters(None, Some(witness.clone()));
+            assert!(
+                matches!(
+                    result,
+                    Err(DIDLogVerifyError::UnsupportedParameter {
+                        entry: 0,
+                        parameter: "witness"
+                    })
+                ),
+                "{witness}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn witnesses_added_by_a_later_entry_are_rejected() {
+        let key = update_key(1);
+        let mut parameters = LogParameters::empty();
+        parameters.witness = Some(json!({"threshold": 1, "witnesses": [{"id": "did:key:z6Mk"}]}));
+        let update = ("2026-05-05T09:00:00Z".into(), parameters, &key);
+        let genesis = unsigned_genesis_entry(&key.multikey);
+        assert!(matches!(
+            verify_signed_log(genesis, &key, vec![update]),
+            Err(DIDLogVerifyError::UnsupportedParameter {
+                entry: 1,
+                parameter: "witness"
+            })
         ));
     }
 }

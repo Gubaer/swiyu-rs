@@ -2,8 +2,8 @@
 //! valid and invalid DID logs and DIDs written by other implementations. See
 //! `fixtures/didwebvh-test-suite/README.md` for its origin.
 //!
-//! The known deviations are listed here. The test also fails if a listed
-//! deviation disappears, so that the list stays correct.
+//! `swiyu-core` follows the Swiss profile, which excludes some features of
+//! did:webvh. Logs that use them must be rejected.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,17 +17,12 @@ const VECTORS: &str = concat!(
     "/tests/fixtures/didwebvh-test-suite/vectors"
 );
 
-const LOG_DEVIATIONS: [&str; 8] = [
-    // Accepted: the witness rules are not checked.
-    "negative-cross-did-witness-replay/ts",
-    "negative-duplicate-witness-ids/ts",
-    "negative-witness-update-threshold-not-met/ts",
-    "negative-zero-witness-threshold/ts",
-    // Rejected: every entry must have the same DID, so a moved DID does not verify.
-    "portable-move/dart",
-    "portable-move/java",
-    "portable-move/java-eecc",
-    "portable-move/ts",
+// Valid logs that use features the Swiss profile excludes, so they must be rejected.
+const UNSUPPORTED_SCENARIOS: [&str; 4] = [
+    "portable",
+    "portable-move",
+    "witness-threshold",
+    "witness-update",
 ];
 
 fn sorted_directories(parent: &Path) -> Vec<PathBuf> {
@@ -61,7 +56,9 @@ fn logs_are_accepted_or_rejected_as_expected() {
     let mut log_count = 0;
     let mut deviations = Vec::new();
     for scenario in sorted_directories(Path::new(VECTORS)) {
-        let is_valid = !name(&scenario).starts_with("negative-");
+        let scenario_name = name(&scenario);
+        let is_supported = !scenario_name.starts_with("negative-")
+            && !UNSUPPORTED_SCENARIOS.contains(&scenario_name);
         for implementation in sorted_directories(&scenario) {
             let log = fs::read_to_string(implementation.join("did.jsonl")).unwrap();
             // Scenarios about the DID itself have an empty log; see the test below.
@@ -69,12 +66,12 @@ fn logs_are_accepted_or_rejected_as_expected() {
                 continue;
             }
             log_count += 1;
-            if is_accepted(&log) != is_valid {
-                deviations.push(format!("{}/{}", name(&scenario), name(&implementation)));
+            if is_accepted(&log) != is_supported {
+                deviations.push(format!("{scenario_name}/{}", name(&implementation)));
             }
         }
     }
-    assert_eq!(deviations, LOG_DEVIATIONS);
+    assert!(deviations.is_empty(), "{deviations:?}");
     assert_eq!(log_count, 94);
 }
 
