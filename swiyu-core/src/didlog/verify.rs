@@ -906,4 +906,18 @@ mod tests {
             })
         ));
     }
+
+    // The vector `key-rotation` of the Rust implementation in the same test suite. Its genesis
+    // entry leaves out `portable`.
+    const LOG_WITHOUT_PORTABLE: &str =
+        include_str!("../../tests/fixtures/valid_webvh_log_without_portable.jsonl");
+
+    #[test]
+    fn verifies_a_log_whose_genesis_entry_leaves_out_portable() {
+        let log = DIDLog::from_str(LOG_WITHOUT_PORTABLE).unwrap();
+        assert_eq!(log.entries()[0].parameters().portable(), None);
+        let did = log.did().unwrap().unwrap();
+        log.verify(&did)
+            .expect("the hash covers the entry as received");
+    }
 }

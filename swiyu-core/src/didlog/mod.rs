@@ -182,6 +182,8 @@ impl DIDLogEntry {
             method: Some(METHOD_VERSION.into()),
             scid: Some(SCID_PLACEHOLDER.into()),
             update_keys: Some(vec![authorized_multikey.into()]),
+            // The default value, stated explicitly as the DID Toolbox does.
+            portable: Some(false),
             ..LogParameters::empty()
         };
         let genesis_doc = DIDDoc::new_genesis(did_placeholder, authentication, assertion);
@@ -299,6 +301,8 @@ impl TryFrom<&Value> for LogParameters {
     }
 }
 
+// Writes only the parameters that are set. Adding a default value would change the bytes that the
+// SCID, the entry hash and the proof of a received entry are computed over.
 impl From<LogParameters> for Value {
     fn from(parameters: LogParameters) -> Self {
         let mut map = Map::new();
@@ -317,20 +321,8 @@ impl From<LogParameters> for Value {
         if let Some(v) = &parameters.next_key_hashes {
             map.insert("nextKeyHashes".into(), json!(v));
         }
-        // Genesis entries (the ones carrying `scid`) emit `portable`
-        // explicitly to mirror the Java DID Toolbox. The field is part of the
-        // JCS-canonicalised input the SCID and proof are computed over, so
-        // omitting it would change those bytes. Subsequent entries inherit
-        // the genesis value and stay silent on round-trip.
-        let is_genesis = parameters.scid.is_some();
-        match (is_genesis, parameters.portable) {
-            (_, Some(v)) => {
-                map.insert("portable".into(), json!(v));
-            }
-            (true, None) => {
-                map.insert("portable".into(), json!(false));
-            }
-            (false, None) => {}
+        if let Some(v) = parameters.portable {
+            map.insert("portable".into(), json!(v));
         }
         if let Some(v) = parameters.deactivated {
             map.insert("deactivated".into(), json!(v));
@@ -672,6 +664,7 @@ mod tests {
         assert_eq!(value["versionId"], "{SCID}");
         assert_eq!(value["versionTime"], "2026-05-03T12:00:00Z");
         assert_eq!(value["parameters"]["method"], "did:webvh:1.0");
+        assert_eq!(value["parameters"]["portable"], json!(false));
     }
 
     fn fixture_did_doc() -> DIDDoc {
@@ -737,40 +730,17 @@ mod tests {
         assert_eq!(value["proof"], json!([]));
     }
 
-    fn genesis_parameters_with_portable(portable: Option<bool>) -> LogParameters {
-        LogParameters::new(
-            Some("did:webvh:1.0".into()),
-            Some("Qm-scid".into()),
-            Some(vec!["z6Mk-auth".into()]),
-            None,
-            None,
-            portable,
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-
     #[test]
-    fn genesis_serialisation_emits_portable_false_when_unset() {
-        let value = Value::from(genesis_parameters_with_portable(None));
-        assert_eq!(value["portable"], json!(false));
-    }
-
-    #[test]
-    fn genesis_serialisation_preserves_explicit_portable() {
-        let value = Value::from(genesis_parameters_with_portable(Some(true)));
-        assert_eq!(value["portable"], json!(true));
-    }
-
-    #[test]
-    fn subsequent_serialisation_omits_portable_when_unset() {
-        let mut params = genesis_parameters_with_portable(None);
-        params.scid = None;
-        params.method = None;
-        let value = Value::from(params);
-        assert!(value.as_object().unwrap().get("portable").is_none());
+    fn parameters_that_are_not_set_are_not_added() {
+        let genesis_parameters = json!({
+            "method": "did:webvh:1.0",
+            "scid": "QmScid",
+            "updateKeys": ["z6Mk-auth"]
+        });
+        for original in [genesis_parameters, json!({})] {
+            let parameters = LogParameters::try_from(&original).unwrap();
+            assert_eq!(Value::from(parameters), original);
+        }
     }
 
     fn entry_json() -> Value {
