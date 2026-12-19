@@ -1,17 +1,22 @@
 use std::path::PathBuf;
+use std::slice;
+use std::str::FromStr;
 
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_genesis_entry;
+use swiyu_core::didlog::verify::DIDLogVerifyError;
+use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
 
 use swiyu_registries::common::{AccessToken, RegistryError};
 use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
 
+use super::next_keys::NextKeyError;
 use super::{
-    RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials, version_time,
+    NextKeyArgs, RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials,
+    version_time,
 };
 use crate::cmd::block_on;
 use crate::cmd::file::{self, OutputError};
@@ -35,6 +40,7 @@ pub struct CreateArgs {
     pub authorized_key: Option<PathBuf>,
     pub authentication_key: Option<PathBuf>,
     pub assertion_key: Option<PathBuf>,
+    pub next_keys: NextKeyArgs,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +53,12 @@ pub enum CreateError {
     AssertionKey(#[source] CryptoError),
     #[error("--authentication-key and --assertion-key must differ")]
     IdenticalKeys,
+    #[error(transparent)]
+    NextKey(#[from] NextKeyError),
+    #[error("the new DID log is malformed, nothing was written: {0}")]
+    MalformedLog(#[from] DIDLogError),
+    #[error("the new DID log is not valid, nothing was written: {0}")]
+    InvalidLog(#[from] DIDLogVerifyError),
     #[error(transparent)]
     RegistryArgs(#[from] RegistryArgsError),
     #[error(
@@ -107,6 +119,11 @@ fn create(
     // against the business partner's DID quota and cannot be undone.
     file::check_output(&args.out, args.force)?;
     let staged = prepare_keys(&args)?;
+    let authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
+    debug!("authorized multikey: {}", authorized_multikey);
+    let next_keys = args
+        .next_keys
+        .prepare(slice::from_ref(&authorized_multikey), Some(&args.out))?;
 
     // --- the DID log URL: an identifier entry of the registry, or fixed ---
     let (url, registry_entry) = match &args.log_url {
@@ -134,9 +151,6 @@ fn create(
         }
     };
 
-    let authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
-    debug!("authorized multikey: {}", authorized_multikey);
-
     // --- placeholder DID (scid = None → displays as {SCID}) ---
     let did_placeholder = DID::from_log_url(&url)?;
     debug!("DID placeholder: {did_placeholder}");
@@ -145,6 +159,7 @@ fn create(
     let now = version_time(None);
     let entry_template = DIDLogEntry::new_genesis(
         &authorized_multikey,
+        next_keys.hashes(),
         &did_placeholder,
         &staged.authentication_key_coords(),
         &staged.assertion_key_coords(),
@@ -159,8 +174,10 @@ fn create(
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 
-    // --- write DID log ---
+    // --- write the next key, then the DID log that commits to it ---
     let line = serde_json::to_string(&entry_value)? + "\n";
+    DIDLog::from_str(&line)?.verify(&real_did)?;
+    next_keys.save()?;
     file::write_output(&line, Some(&args.out), args.force)?;
     debug!("wrote DID log to {}", args.out.display());
 
@@ -194,6 +211,7 @@ fn create(
     println!("Generated DID: {real_did_str}");
     println!("Saved DID log entry: {}", args.out.display());
     println!("Keystore hash: {}", entry.hash());
+    next_keys.print_summary();
     if let Some(url) = published_url {
         println!("Published to registry: {url}");
     }
@@ -327,6 +345,7 @@ mod tests {
             authorized_key: None,
             authentication_key: None,
             assertion_key: None,
+            next_keys: NextKeyArgs::default(),
         }
     }
 
@@ -354,6 +373,35 @@ mod tests {
         let error = cmd_create(&store, args).unwrap_err();
 
         assert!(matches!(error, CreateError::AuthorizedKey(_)), "{error:?}");
+    }
+
+    #[test]
+    fn unusable_next_key_is_refused_before_the_registry_is_contacted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        let existing = directory.path().join("existing.pem");
+        fs::write(&existing, "an older key").unwrap();
+
+        for key_out in [
+            existing.clone(),
+            directory.path().join("not-mounted").join("next.pem"),
+            log_path.clone(),
+        ] {
+            let args = CreateArgs {
+                force: true,
+                next_keys: NextKeyArgs {
+                    key_out: Some(key_out),
+                    public_keys: vec![],
+                },
+                ..allocating_args(log_path.clone())
+            };
+            let error = cmd_create(&store, args).unwrap_err();
+            assert!(matches!(error, CreateError::NextKey(_)), "{error:?}");
+        }
+
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "an older key");
+        assert!(!log_path.exists());
     }
 
     #[test]
@@ -402,9 +450,7 @@ mod tests {
 
     #[test]
     fn webvh_create_produces_a_swiss_profile_log_that_verifies() {
-        use std::str::FromStr;
         use swiyu_core::diddoc::SWISS_PROFILE_ANCHOR;
-        use swiyu_core::didlog::DIDLog;
 
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();

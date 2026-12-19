@@ -131,6 +131,18 @@ swiyu-cli did rotate --did did:webvh:Qmb7D2murY... --role authentication
 swiyu-cli did deactivate --did did:webvh:Qmb7D2murY...
 ```
 
+With key pre-rotation, someone who steals the current authorized key cannot take over the DID. Each entry publishes the hash of the next key, which you keep apart from the key store. If you lose it, the DID can neither be changed nor deactivated, so keep a backup.
+
+```sh
+swiyu-cli did create --next-key-out /media/usb/next-1.pem
+
+# The prepared key signs the new entry, which publishes the hash of the key after it.
+swiyu-cli did rotate --did did:webvh:Qmb7D2murY... --role assertion \
+    --authorized-key /media/usb/next-1.pem --next-key-out /media/usb/next-2.pem
+
+swiyu-cli did deactivate --did did:webvh:Qmb7D2murY... --authorized-key /media/usb/next-2.pem
+```
+
 Inspect a DID's log:
 
 ```sh

@@ -186,6 +186,7 @@ mod tests {
     fn finish_genesis_entry_substitutes_the_scid_everywhere() {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
+            &[],
             &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
             &P256PublicKey {
                 x: [1; 32],

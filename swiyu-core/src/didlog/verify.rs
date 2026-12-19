@@ -674,6 +674,7 @@ mod tests {
     fn unsigned_genesis_entry(multikey: &str) -> DIDLogEntry {
         DIDLogEntry::new_genesis(
             multikey,
+            &[],
             &placeholder_did(),
             &P256PublicKey {
                 x: [1; 32],

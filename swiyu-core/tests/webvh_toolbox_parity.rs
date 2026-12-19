@@ -48,6 +48,7 @@ fn rebuild_preliminary_entry(fixture: &Value) -> Value {
     let version_time = fixture["versionTime"].as_str().unwrap();
     let entry = DIDLogEntry::new_genesis(
         update_key,
+        &[],
         &DID::from_str(DID_PLACEHOLDER).unwrap(),
         &p256_key_of(fixture, 0),
         &p256_key_of(fixture, 1),

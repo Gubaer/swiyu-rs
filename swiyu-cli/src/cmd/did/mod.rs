@@ -1,16 +1,19 @@
 pub mod create;
 pub mod deactivate;
+pub mod next_keys;
 pub mod rotate;
 pub mod spaces;
 #[cfg(test)]
 pub(crate) mod test_support;
 
 pub use create::{CreateArgs, cmd_create};
-pub use deactivate::cmd_deactivate;
+pub use deactivate::{DeactivateArgs, cmd_deactivate};
+pub use next_keys::NextKeyArgs;
 pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 pub use spaces::cmd_spaces;
 
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
@@ -18,8 +21,11 @@ use p256::ecdsa::SigningKey as EcdsaSigningKey;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::didlog::DIDLogEntry;
+use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
+use swiyu_core::didlog::scid::derive_key_hash;
+use swiyu_core::didlog::verify::DIDLogVerifyError;
+use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
 
 use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -130,9 +136,17 @@ pub enum LogUpdateError {
     #[error("DID log is empty — nothing to update")]
     EmptyLog,
     #[error(
-        "the DID uses key pre-rotation (nextKeyHashes), which swiyu-cli cannot update yet; update it with the tool that holds the committed keys"
+        "the DID uses key pre-rotation: pass the prepared private key with --authorized-key (a key generated now would not match the published hash)"
     )]
-    PreRotationActive,
+    PreparedKeyMissing,
+    #[error(
+        "--authorized-key: the key does not match the hashes the DID log published for its next key ({})", hashes.join(", ")
+    )]
+    PreparedKeyNotCommitted { hashes: Vec<String> },
+    #[error("the new log entry is malformed, nothing was written: {0}")]
+    MalformedEntry(#[from] DIDLogError),
+    #[error("the DID log would not be valid with the new entry, nothing was written: {0}")]
+    InvalidEntry(#[from] DIDLogVerifyError),
     #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
     AlreadyDeactivated,
     #[error("could not extract a DID from the log (the latest DID document has no id)")]
@@ -184,21 +198,19 @@ impl PublishTarget {
     }
 }
 
-// An existing DID log that `did rotate` or `did deactivate` appends one entry
-// to, with the key store entry that signs it and the registry it is published to.
+// An existing DID log that `did rotate` or `did deactivate` appends to, with its key store entry
+// and the registry it is published to.
 pub(super) struct LogUpdate {
-    loaded: PersistedDIDLog,
+    lines: Vec<String>,
+    log: DIDLog,
+    source_path: Option<PathBuf>,
+    // Where `save` wrote the log.
+    written_to: Option<PathBuf>,
     did: DID,
     key_store_entry: KeyStoreEntry,
     publish_target: Option<PublishTarget>,
     out: Option<PathBuf>,
     force: bool,
-}
-
-pub(super) struct AppendedEntry {
-    pub version_id: String,
-    pub written_to: Option<PathBuf>,
-    updated_log: String,
 }
 
 impl LogUpdate {
@@ -222,12 +234,14 @@ impl LogUpdate {
             )?)
         };
 
+        // Found only after the next key is saved, an unusable --out would leave a useless key file.
+        if let Some(out) = &args.out {
+            file::check_output(out, args.force).map_err(WriteLogError::from)?;
+        }
+
         let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
         if loaded.log.entries().is_empty() {
             return Err(LogUpdateError::EmptyLog);
-        }
-        if !loaded.log.next_key_hashes().is_empty() {
-            return Err(LogUpdateError::PreRotationActive);
         }
         if loaded
             .log
@@ -258,7 +272,10 @@ impl LogUpdate {
         debug!("key store entry hash {}", key_store_entry.hash());
 
         Ok(Self {
-            loaded,
+            lines: loaded.raw_lines,
+            log: loaded.log,
+            source_path: loaded.source_path,
+            written_to: None,
             did,
             key_store_entry,
             publish_target,
@@ -275,49 +292,84 @@ impl LogUpdate {
         &self.key_store_entry
     }
 
-    pub(super) fn last_entry(&self) -> &DIDLogEntry {
-        // prepare() rejects an empty log, so there is a last entry.
-        self.loaded
-            .log
-            .entries()
-            .last()
-            .expect("the log is not empty")
+    pub(super) fn out(&self) -> Option<&Path> {
+        self.out.as_deref()
     }
 
-    // Signs `entry` as the next entry of the log and writes the extended log
-    // (back to the input file, to --out, or nowhere for --did without --out).
+    // The file the updated log is in, if `save` wrote one.
+    pub(super) fn written_to(&self) -> Option<&Path> {
+        self.written_to.as_deref()
+    }
+
+    pub(super) fn last_entry(&self) -> &DIDLogEntry {
+        // prepare() rejects an empty log, so there is a last entry.
+        self.log.entries().last().expect("the log is not empty")
+    }
+
+    pub(super) fn is_pre_rotation_active(&self) -> bool {
+        !self.log.next_key_hashes().is_empty()
+    }
+
+    // Every authorized key the DID has had so far, as multikeys.
+    pub(super) fn used_multikeys(&self) -> Vec<String> {
+        let mut multikeys = Vec::new();
+        for entry in self.log.entries() {
+            multikeys.extend_from_slice(entry.parameters().update_keys().unwrap_or_default());
+        }
+        multikeys
+    }
+
+    // With key pre-rotation, the next entry must announce a key the log has committed to.
+    pub(super) fn check_prepared_key(&self, key: &Ed25519SigningKey) -> Result<(), LogUpdateError> {
+        let multikey = ed25519_verifying_key_to_multikey(key.verifying_key().as_bytes());
+        let hashes = self.log.next_key_hashes();
+        if !hashes.contains(&derive_key_hash(&multikey)) {
+            return Err(LogUpdateError::PreparedKeyNotCommitted {
+                hashes: hashes.to_vec(),
+            });
+        }
+        Ok(())
+    }
+
+    // Signs `entry` as the next entry of the log, in memory only. The extended log must verify, so
+    // that a mistake cannot make the DID unusable.
     pub(super) fn append(
-        &self,
+        &mut self,
         entry: DIDLogEntry,
         signing_key: &Ed25519SigningKey,
-    ) -> Result<AppendedEntry, LogUpdateError> {
-        let sequence_number = self.loaded.log.entries().len() as u32 + 1;
+    ) -> Result<(), LogUpdateError> {
+        let sequence_number = self.lines.len() as u32 + 1;
         let (entry_value, version_id) = finish_update_entry(entry, sequence_number, signing_key);
         debug!("new versionId: {}", version_id);
+        self.lines.push(entry_value.to_string());
+        self.log = DIDLog::from_str(&self.text())?;
+        self.log.verify(&self.did)?;
+        Ok(())
+    }
 
-        let mut updated_log = String::new();
-        for line in &self.loaded.raw_lines {
-            updated_log.push_str(line);
-            updated_log.push('\n');
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for line in &self.lines {
+            text.push_str(line);
+            text.push('\n');
         }
-        updated_log.push_str(&entry_value.to_string());
-        updated_log.push('\n');
+        text
+    }
 
-        let written_to = file::write_log(
-            &updated_log,
-            self.loaded.source_path.as_deref(),
+    // Writes the extended log back to the input file, to --out, or nowhere for --did without
+    // --out.
+    pub(super) fn save(&mut self) -> Result<(), LogUpdateError> {
+        self.written_to = file::write_log(
+            &self.text(),
+            self.source_path.as_deref(),
             self.out.as_deref(),
             self.force,
         )?;
-        match &written_to {
+        match &self.written_to {
             Some(path) => debug!("wrote updated DID log to {}", path.display()),
             None => debug!("no local log file written; persistence relies on registry publish"),
         }
-        Ok(AppendedEntry {
-            version_id,
-            written_to,
-            updated_log,
-        })
+        Ok(())
     }
 
     // Publishes the extended log unless --no-publish was given; returns the
@@ -325,22 +377,22 @@ impl LogUpdate {
     // else, it is saved to a fallback file for a manual retry.
     pub(super) fn publish(
         &self,
-        appended: &AppendedEntry,
         connect: ConnectIdentifierRegistry,
     ) -> Result<Option<String>, LogUpdateError> {
         let Some(target) = &self.publish_target else {
             return Ok(None);
         };
         debug!("publishing updated DID log to registry");
-        if let Err(source) = target.upload(&appended.updated_log, connect) {
-            return Err(match &appended.written_to {
+        let text = self.text();
+        if let Err(source) = target.upload(&text, connect) {
+            return Err(match &self.written_to {
                 Some(path) => LogUpdateError::PublishFailed {
                     source,
                     path: path.clone(),
                 },
                 None => LogUpdateError::PublishFailedPending {
                     source,
-                    path: file::write_pending_log(&appended.updated_log)?,
+                    path: file::write_pending_log(&text)?,
                 },
             });
         }
@@ -460,19 +512,6 @@ mod tests {
         assert!(matches!(
             LogUpdate::prepare(&other_store, local_args(&log_path)),
             Err(LogUpdateError::KeyStoreMiss(_))
-        ));
-    }
-
-    #[test]
-    fn log_with_key_pre_rotation_cannot_be_updated() {
-        let (_directory, store, log_path) = store_and_log_path();
-        let log = include_str!(
-            "../../../../swiyu-core/tests/fixtures/didwebvh-test-suite/vectors/pre-rotation-consume/ts/did.jsonl"
-        );
-        fs::write(&log_path, log).unwrap();
-        assert!(matches!(
-            LogUpdate::prepare(&store, local_args(&log_path)),
-            Err(LogUpdateError::PreRotationActive)
         ));
     }
 }

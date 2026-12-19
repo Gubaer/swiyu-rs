@@ -171,8 +171,13 @@ impl DIDLogEntry {
     /// public key as its multikey string (which goes into
     /// `parameters.updateKeys`); the caller is responsible for
     /// converting from whatever keystore shape they use.
+    ///
+    /// `next_key_hashes` are the hashes ([`scid::derive_key_hash`]) of the keys
+    /// the next entry may announce. If there are any, the DID uses key
+    /// pre-rotation.
     pub fn new_genesis(
         authorized_multikey: &str,
+        next_key_hashes: &[String],
         did_placeholder: &DID,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,
@@ -184,6 +189,10 @@ impl DIDLogEntry {
             update_keys: Some(vec![authorized_multikey.into()]),
             // The default value, stated explicitly as the DID Toolbox does.
             portable: Some(false),
+            next_key_hashes: match next_key_hashes {
+                [] => None,
+                hashes => Some(hashes.to_vec()),
+            },
             ..LogParameters::empty()
         };
         let genesis_doc = DIDDoc::new_genesis(did_placeholder, authentication, assertion);
@@ -208,19 +217,51 @@ impl DIDLogEntry {
     ///
     /// The entry is signed with the update key active *before* it, so a new
     /// update key only signs the next entry.
+    ///
+    /// `next_key_hashes` goes into `parameters.nextKeyHashes`: `Some` hashes
+    /// commit to the next update key, `Some(&[])` ends key pre-rotation. While
+    /// the previous entry commits to its next keys, `new_update_key` and
+    /// `next_key_hashes` are both required and `new_update_key` signs the entry.
     pub fn new_rotation(
         prev_version_id: &str,
         new_did_doc: DIDDoc,
         new_update_key: Option<&str>,
+        next_key_hashes: Option<&[String]>,
         new_version_time: &str,
     ) -> Self {
         let mut parameters = LogParameters::empty();
         parameters.update_keys = new_update_key.map(|key| vec![key.to_string()]);
+        parameters.next_key_hashes = next_key_hashes.map(<[String]>::to_vec);
         Self::new(
             prev_version_id.to_string(),
             new_version_time.to_string(),
             parameters,
             Value::from(new_did_doc),
+            vec![],
+        )
+    }
+
+    /// Constructs a DID-log entry that ends key pre-rotation and changes nothing
+    /// else, with `version_id` set to the predecessor's value, to be finished
+    /// with [`entry_edits::finish_update_entry`].
+    ///
+    /// A deactivation needs it as its predecessor: an entry after a commitment
+    /// has to announce a committed key, but a deactivation announces none.
+    /// `committed_update_key` is the multikey of that key, which signs the entry.
+    pub fn new_pre_rotation_end(
+        prev_version_id: &str,
+        previous_did_doc: Value,
+        committed_update_key: &str,
+        new_version_time: &str,
+    ) -> Self {
+        let mut parameters = LogParameters::empty();
+        parameters.update_keys = Some(vec![committed_update_key.to_string()]);
+        parameters.next_key_hashes = Some(vec![]);
+        Self::new(
+            prev_version_id.to_string(),
+            new_version_time.to_string(),
+            parameters,
+            previous_did_doc,
             vec![],
         )
     }
@@ -655,6 +696,7 @@ mod tests {
     fn new_genesis_carries_scid_placeholder() {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
+            &[],
             &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
             &fixture_p256(),
             &fixture_p256(),
@@ -665,6 +707,42 @@ mod tests {
         assert_eq!(value["versionTime"], "2026-05-03T12:00:00Z");
         assert_eq!(value["parameters"]["method"], "did:webvh:1.0");
         assert_eq!(value["parameters"]["portable"], json!(false));
+        assert_eq!(value["parameters"].get("nextKeyHashes"), None);
+    }
+
+    #[test]
+    fn new_genesis_commits_to_the_next_keys() {
+        let entry = DIDLogEntry::new_genesis(
+            "z6Mk-authorized",
+            &["QmNext".to_string(), "QmSpare".to_string()],
+            &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
+            &fixture_p256(),
+            &fixture_p256(),
+            "2026-05-03T12:00:00Z",
+        );
+        let value = Value::from(entry);
+        assert_eq!(
+            value["parameters"]["nextKeyHashes"],
+            json!(["QmNext", "QmSpare"])
+        );
+    }
+
+    #[test]
+    fn new_rotation_commits_to_the_next_keys_or_ends_pre_rotation() {
+        for hashes in [vec!["QmNext".to_string()], vec![]] {
+            let entry = DIDLogEntry::new_rotation(
+                "2-QmPrevHash",
+                fixture_did_doc(),
+                Some("z6Mk-prepared"),
+                Some(&hashes),
+                "2026-05-04T09:00:00Z",
+            );
+            let value = Value::from(entry);
+            assert_eq!(
+                value["parameters"],
+                json!({ "updateKeys": ["z6Mk-prepared"], "nextKeyHashes": hashes })
+            );
+        }
     }
 
     fn fixture_did_doc() -> DIDDoc {
@@ -705,6 +783,7 @@ mod tests {
             "2-QmPrevHash",
             fixture_did_doc(),
             None,
+            None,
             "2026-05-04T09:00:00Z",
         );
         assert!(!entry.is_deactivation());
@@ -718,6 +797,7 @@ mod tests {
             "2-QmPrevHash",
             fixture_did_doc(),
             Some("z6Mk-new-authorized"),
+            None,
             "2026-05-04T09:00:00Z",
         );
         let value = Value::from(entry);

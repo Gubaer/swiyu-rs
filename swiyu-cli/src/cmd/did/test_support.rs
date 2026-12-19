@@ -8,7 +8,7 @@ use swiyu_registries::identifier::IdentifierRegistryClient;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{CreateArgs, cmd_create};
+use super::{CreateArgs, NextKeyArgs, cmd_create};
 use crate::cmd::block_on;
 use crate::keystore::KeyStore;
 use crate::oauth2::OAuth2Error;
@@ -20,6 +20,10 @@ pub(crate) const IDENTIFIER: &str = "2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
 
 // Creates a DID without contacting the registry.
 pub(crate) fn create_did(store: &KeyStore, log_path: &Path) {
+    create_did_with_next_keys(store, log_path, NextKeyArgs::default());
+}
+
+pub(crate) fn create_did_with_next_keys(store: &KeyStore, log_path: &Path, next_keys: NextKeyArgs) {
     cmd_create(
         store,
         CreateArgs {
@@ -36,6 +40,7 @@ pub(crate) fn create_did(store: &KeyStore, log_path: &Path) {
             authorized_key: None,
             authentication_key: None,
             assertion_key: None,
+            next_keys,
         },
     )
     .unwrap();

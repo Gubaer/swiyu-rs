@@ -50,7 +50,7 @@ DIDLogEntry::new(
 ) -> Self
 ```
 
-`new_genesis`, `new_rotation` and `new_deactivation` build the unsigned entries `swiyu-cli` writes (see "Implementation in this crate").
+`new_genesis`, `new_rotation`, `new_pre_rotation_end` and `new_deactivation` build the unsigned entries `swiyu-cli` writes (see "Implementation in this crate").
 
 ## Parsing
 
@@ -213,7 +213,8 @@ Without pre-rotation, `parameters` holds only what changes and is `{}` when noth
 - `swiyu_core::didlog::scid::derive_scid(&Value) -> String` — preliminary-entry hasher (input contract documented on the function).
 - `swiyu_core::didlog::scid::derive_entry_hash(&Value) -> String` — same algorithm, different input contract (SCID substituted; `versionId` is the previous entry's `versionId` or the bare SCID for genesis).
 - Both are pinned to the DID Toolbox vector by unit tests in `scid.rs`.
-- `DIDLogEntry::new_genesis`, `new_rotation` and `new_deactivation` build the unsigned entry; `new_rotation` takes the complete new DID document (`DIDDoc::new_with_key_ids`) and an optional new update key.
+- `DIDLogEntry::new_genesis`, `new_rotation`, `new_pre_rotation_end` and `new_deactivation` build the unsigned entry; `new_rotation` takes the complete new DID document (`DIDDoc::new_with_key_ids`), an optional new update key and optional `nextKeyHashes`.
+- `new_genesis` takes the hashes of the next keys; without any, `nextKeyHashes` is omitted. `new_pre_rotation_end` announces a committed key, sets `nextKeyHashes` to `[]` and keeps the DID document. With pre-rotation active, a deactivation needs this entry before it.
 - `entry_edits::finish_genesis_entry` and `entry_edits::finish_update_entry` turn them into the final signed entry: SCID (genesis only), entry hash, `versionId`, proof. `entry_edits::sign_entry` holds the proof rules. Callers such as `swiyu-cli` do not assemble entries or proofs themselves.
 - `DIDLog::verify` (in `verify.rs`) checks a fetched log: SCID, entry hashes, `versionId` sequence, DID `id`, and every proof against the update keys in force.
 - `DIDLog::verify` requires `method` in the genesis entry and rejects any value other than `did:webvh:1.0`, in every entry.

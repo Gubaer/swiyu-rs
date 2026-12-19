@@ -73,9 +73,9 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::cmd::did::LogUpdateArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
+    use crate::cmd::did::{LogUpdateArgs, NextKeyArgs};
     use crate::keystore::KeyStoreEntry;
     use ed25519_dalek::Signature as Ed25519Signature;
     use ed25519_dalek::Verifier as _;
@@ -100,6 +100,7 @@ mod tests {
                 authorized_key: None,
                 authentication_key: None,
                 assertion_key: None,
+                next_keys: NextKeyArgs::default(),
             },
         )
         .unwrap();
@@ -366,6 +367,8 @@ mod tests {
                 authorized_key: None,
                 authentication_key: None,
                 assertion_key: None,
+                next_keys: NextKeyArgs::default(),
+                end_pre_rotation: false,
             },
         )
         .unwrap();

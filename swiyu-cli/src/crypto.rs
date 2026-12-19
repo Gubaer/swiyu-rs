@@ -83,6 +83,14 @@ pub fn write_private_key_eddsa(key: &Ed25519SigningKey, path: &Path) -> CryptoRe
     Ok(())
 }
 
+/// Writes an EdDSA private key to a new file in PKCS#8 PEM format. Fails if the
+/// file already exists.
+pub fn write_new_private_key_eddsa(key: &Ed25519SigningKey, path: &Path) -> CryptoResult<()> {
+    let pem = key.to_pkcs8_pem(LineEnding::LF)?;
+    atomic_file::write_new(path, pem.as_bytes())?;
+    Ok(())
+}
+
 /// Reads an EdDSA private key from a PKCS#8 PEM file.
 pub fn read_private_key_eddsa(path: &Path) -> CryptoResult<Ed25519SigningKey> {
     let pem = zeroize::Zeroizing::new(fs::read_to_string(path)?);

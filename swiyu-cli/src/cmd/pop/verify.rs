@@ -396,6 +396,7 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
+    use crate::cmd::did::NextKeyArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
     use crate::keystore::{KeyStoreEntry, StagedKeys};
@@ -437,6 +438,7 @@ mod tests {
                 authorized_key: None,
                 authentication_key: None,
                 assertion_key: None,
+                next_keys: NextKeyArgs::default(),
             },
         )
         .unwrap();

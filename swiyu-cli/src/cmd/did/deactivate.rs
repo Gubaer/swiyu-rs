@@ -1,45 +1,78 @@
+use std::path::PathBuf;
+
+use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::didlog::DIDLogEntry;
 
 use super::{LogUpdate, LogUpdateArgs, LogUpdateError, version_time};
+use crate::crypto::{CryptoError, read_private_key_eddsa};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
 
+pub struct DeactivateArgs {
+    pub log: LogUpdateArgs,
+    // The prepared key of a DID with key pre-rotation.
+    pub authorized_key: Option<PathBuf>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DeactivateError {
+    #[error("--authorized-key: {0}")]
+    AuthorizedKey(#[source] CryptoError),
+    #[error(
+        "--authorized-key is only for a DID with key pre-rotation, which this DID does not use"
+    )]
+    PreRotationNotActive,
     #[error(transparent)]
     Update(#[from] LogUpdateError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
 }
 
-pub fn cmd_deactivate(store: &KeyStore, args: LogUpdateArgs) -> Result<(), DeactivateError> {
+pub fn cmd_deactivate(store: &KeyStore, args: DeactivateArgs) -> Result<(), DeactivateError> {
     deactivate(store, args, swiyu::connect_identifier_registry)
 }
 
 fn deactivate(
     store: &KeyStore,
-    args: LogUpdateArgs,
+    args: DeactivateArgs,
     connect: ConnectIdentifierRegistry,
 ) -> Result<(), DeactivateError> {
-    let update = LogUpdate::prepare(store, args)?;
-    let last = update.last_entry();
+    let mut update = LogUpdate::prepare(store, args.log)?;
+    let signing_key = match (&args.authorized_key, update.is_pre_rotation_active()) {
+        (Some(path), true) => {
+            let key = read_private_key_eddsa(path).map_err(DeactivateError::AuthorizedKey)?;
+            update.check_prepared_key(&key)?;
+            let last = update.last_entry();
+            let entry = DIDLogEntry::new_pre_rotation_end(
+                last.version_id(),
+                last.did_doc().clone(),
+                &ed25519_verifying_key_to_multikey(key.verifying_key().as_bytes()),
+                &version_time(Some(last.version_time())),
+            );
+            update.append(entry, &key)?;
+            key
+        }
+        (None, true) => return Err(LogUpdateError::PreparedKeyMissing.into()),
+        (Some(_), false) => return Err(DeactivateError::PreRotationNotActive),
+        (None, false) => {
+            let key_store_entry = update.key_store_entry();
+            key_store_entry.load_eddsa(KeyRole::Authorized, None)?
+        }
+    };
 
-    // The deactivation entry keeps the previous DID document and is signed by
-    // the current authorized key.
-    let key_store_entry = update.key_store_entry();
-    let authorized =
-        key_store_entry.load_eddsa(KeyRole::Authorized, Some(key_store_entry.latest_version()?))?;
+    let last = update.last_entry();
     let deactivation_entry = DIDLogEntry::new_deactivation(
         last.version_id(),
         last.did_doc().clone(),
         &version_time(Some(last.version_time())),
     );
-    let appended = update.append(deactivation_entry, &authorized)?;
-    let published_url = update.publish(&appended, connect)?;
+    update.append(deactivation_entry, &signing_key)?;
+    update.save()?;
+    let published_url = update.publish(connect)?;
 
     println!("Deactivated DID: {}", update.did());
-    println!("New versionId: {}", appended.version_id);
-    if let Some(path) = &appended.written_to {
+    println!("New versionId: {}", update.last_entry().version_id());
+    if let Some(path) = update.written_to() {
         println!("Saved DID log: {}", path.display());
     }
     if let Some(url) = published_url {
@@ -63,15 +96,18 @@ mod tests {
     use swiyu_core::did::DID;
     use swiyu_core::didlog::DIDLog;
 
-    fn deactivate_args(log_path: &Path) -> LogUpdateArgs {
-        LogUpdateArgs {
-            did: None,
-            input: Some(log_path.to_path_buf()),
-            out: None,
-            force: false,
-            no_publish: true,
-            partner_id: None,
-            registry_url: None,
+    fn deactivate_args(log_path: &Path) -> DeactivateArgs {
+        DeactivateArgs {
+            log: LogUpdateArgs {
+                did: None,
+                input: Some(log_path.to_path_buf()),
+                out: None,
+                force: false,
+                no_publish: true,
+                partner_id: None,
+                registry_url: None,
+            },
+            authorized_key: None,
         }
     }
 
@@ -122,8 +158,8 @@ mod tests {
         let before = fs::read_to_string(&log_path).unwrap();
 
         let mut args = deactivate_args(&log_path);
-        args.no_publish = false;
-        args.registry_url = Some("https://identifier-reg.example".into());
+        args.log.no_publish = false;
+        args.log.registry_url = Some("https://identifier-reg.example".into());
 
         assert!(matches!(
             cmd_deactivate(&store, args),
@@ -134,13 +170,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
     }
 
-    fn publishing_args(log_path: &Path, registry_url: String) -> LogUpdateArgs {
-        LogUpdateArgs {
-            no_publish: false,
-            partner_id: Some(PARTNER_ID.into()),
-            registry_url: Some(registry_url),
-            ..deactivate_args(log_path)
-        }
+    fn publishing_args(log_path: &Path, registry_url: String) -> DeactivateArgs {
+        let mut args = deactivate_args(log_path);
+        args.log.no_publish = false;
+        args.log.partner_id = Some(PARTNER_ID.into());
+        args.log.registry_url = Some(registry_url);
+        args
     }
 
     #[test]

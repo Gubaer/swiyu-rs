@@ -226,6 +226,47 @@ default) the SWIYU identifier registry.
 | `deactivate` | Append a final entry marking the DID terminated. |
 | `spaces` | List the business partner's identifier entries (DID spaces) and the DIDs they hold. |
 
+### Key pre-rotation
+
+Without pre-rotation, whoever has the current authorized key can replace it and take over the DID. With [key pre-rotation](https://identity.foundation/didwebvh/v1.0/#pre-rotation-key-hash-generation-and-verification), each log entry publishes the hash of the *next* authorized key (`parameters.nextKeyHashes`). The next entry is only valid if it announces that key and is signed by it. The Swiss profile recommends pre-rotation. In `swiyu-cli` it is opt-in.
+
+The private key of the next key never goes into the key store before it is used: a thief who can read the key store would otherwise get both keys.
+
+| Flag | Commands | Description |
+|---|---|---|
+| `--next-key-out <file>` | `create`, `rotate` | Generate the next key, write its private key to this file (PKCS#8 PEM, readable only by the owner) and publish its hash. |
+| `--next-public-key <pem-file>` | `create`, `rotate` | Publish the hash of the next key, whose Ed25519 public key (SPKI PEM) is in this file. The private key stays where it was generated. Repeatable, e.g. for a spare key. |
+| `--end-pre-rotation` | `rotate` | Stop using pre-rotation. Conflicts with the two flags above. |
+| `--authorized-key <pem-file>` | `rotate`, `deactivate` | While pre-rotation is active: the prepared private key, which becomes the authorized key and signs the new entry. |
+
+`--next-key-out` and `--next-public-key` can be combined; any one of the published keys can be used for the next entry.
+
+```
+swiyu-cli did create --next-key-out /media/usb/next-1.pem
+
+swiyu-cli did rotate --role assertion \
+    --authorized-key /media/usb/next-1.pem --next-key-out /media/usb/next-2.pem
+
+swiyu-cli did deactivate --authorized-key /media/usb/next-2.pem
+```
+
+Rules while pre-rotation is active:
+
+- Every update uses up a prepared key, even if only another role is rotated.
+- `did rotate` needs `--authorized-key`, and either a new next key or `--end-pre-rotation`. Leaving out both is an error, so that a forgotten flag cannot end the protection. `--role authorized` and `--role all` are refused, since a generated key cannot match a published hash.
+- `did deactivate` needs `--authorized-key`.
+
+On a DID without pre-rotation, `did rotate` with `--next-key-out` or `--next-public-key` switches it on; no role has to be rotated for that. The current authorized key signs that entry. `--end-pre-rotation` is an error there, and so is `--authorized-key` with `did deactivate`.
+
+Whoever loses all prepared private keys can neither change nor deactivate the DID anymore. Therefore:
+
+- The prepared key is checked against the published hashes before anything is written.
+- A next key that is, or was, an authorized key of the DID is refused, and so is a key given twice.
+- The file for `--next-key-out` must not exist, not even with `--force`, must not be the `--out` file, and its directory must exist (a missing mount must not divert the key to the local disk). It is written, and flushed to disk, before the DID log.
+- The output names the hashes of the next keys and the file written, and says what losing the key means.
+
+The next key file is not encrypted, like the private keys in the key store.
+
 ### `swiyu-cli did create`
 
 ```
@@ -302,6 +343,7 @@ With `--allocate`, a failed PUT leaves the newly created entry empty but not los
 | `--authorized-key <pem-file>` | Private EdDSA (Ed25519) key to use for the `authorized` role. Generated if omitted. |
 | `--authentication-key <pem-file>` | Private ECDSA (P-256) key to use for the `authentication` role. Generated if omitted. |
 | `--assertion-key <pem-file>` | Private ECDSA (P-256) key to use for the `assertion` role. Generated if omitted. |
+| `--next-key-out <file>`, `--next-public-key <pem-file>` | Use [key pre-rotation](#key-pre-rotation). |
 | `--no-publish` | Skip the PUT upload step. The identifier entry is chosen (or, with `--allocate`, created) and the DID is signed locally but not published to the registry. |
 
 When a private key file is supplied, the public key is derived from it — no separate public key
@@ -331,11 +373,11 @@ The `Published to registry:` line is omitted when `--no-publish` is given.
 
 #### What `did create` does internally
 
-1. Checks that `--out` can be written, and generates or reads the three private keys. Both come before the first registry call, so a mistake in the arguments does not cost a DID space.
+1. Checks that `--out` and `--next-key-out` can be written, and generates or reads the keys. Both come before the first registry call, so a mistake in the arguments does not cost a DID space.
 2. Lists the business partner's identifier entries and picks the oldest one with status `NOT_INITIALIZED` (or the one named by `--entry-id`); with `--allocate`, POSTs to create a new one instead. The entry's `identifierRegistryUrl` becomes the DID's URL.
 3. Builds the genesis DID document from the public keys and the URL.
 4. Derives the SCID and constructs the full DID.
-5. Writes the initial DID log entry to `--out`.
+5. Writes the next private key to `--next-key-out`, if given, and then the initial DID log entry to `--out`.
 6. Commits the keys to the key store.
 7. **Unless `--no-publish`**: PUTs the DID log entry to the registry at the chosen
    identifier entry. On failure, the local files (DID log + keystore entry) are kept; the
@@ -360,19 +402,21 @@ swiyu-cli did rotate [--did <did-or-hash> | --input <path>]
                [--authorized-key <pem-file>]
                [--authentication-key <pem-file>]
                [--assertion-key <pem-file>]
+               [--next-key-out <file>] [--next-public-key <pem-file>] ... [--end-pre-rotation]
                [--out <file>] [--force]
                [--no-publish]
 ```
 
 Appends a new entry to an existing DID log, rotating one or more keys. The new entry is signed
-by the *current* authorized key (loaded from the key store), links back to the previous entry
+by the *current* authorized key (loaded from the key store; with [key pre-rotation](#key-pre-rotation), by the prepared key), links back to the previous entry
 via the entryHash chain, and embeds the new authentication / assertion keys in the DID
 document.
 
 Key ids in `did:webvh` 1.0 (Swiss profile): a rotated authentication or assertion key gets the previous key id with its number counted up, keeping the zero padding (`assert-key-01` → `assert-key-02`); an id without a trailing number gets `-02`. A role that is not rotated keeps its id. The id is both the verification method fragment and the JWK `kid`, so a `kid` never names two different keys over the DID's history. This follows the DID Toolbox example and SWIYU's own trust issuer DID (`#assert-key-02`). A role counts as rotated when `--role` or `--<role>-key` names it.
 
 At least one of `--role <role>`, `--authorized-key`, `--authentication-key`, or
-`--assertion-key` must be present — otherwise there is nothing to update.
+`--assertion-key`, or one of the [pre-rotation flags](#key-pre-rotation), must be present —
+otherwise there is nothing to update.
 
 #### Source
 
@@ -441,14 +485,16 @@ log entry would have nowhere to go.
    - `versionId` placeholder = the previous entry's `versionId` (this is the value substituted
      for the entryHash computation).
    - `versionTime` = `max(now − 5s, previous_versionTime + 1s)`, ISO-8601 UTC.
-   - `parameters` holds only `updateKeys`, and only if the authorized key rotated; otherwise it is `{}`.
+   - `parameters` holds only `updateKeys`, and only if the authorized key rotated; otherwise it is `{}`. With key pre-rotation it also holds `nextKeyHashes` (`[]` to end it), and `updateKeys` is always present.
    - `state` is the new DID document itself (Swiss profile: no `@context`, `profile_version`, key ids as described above); `entryHash` is computed over the entry object without `proof`.
    - The final on-disk `versionId` is `"<n+1>-<entryHash>"`.
-   - Signs with the *previous* authorized key: an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. The proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
-5. Commits the new key pairs to the key store at version `current+1`.
+   - Signs with the *previous* authorized key: an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. While key pre-rotation is active, the prepared key signs instead. The proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
+   - The extended log must pass the same verification as a fetched log before anything is written. This also catches a key store that does not match the log.
+5. Writes the next private key to `--next-key-out`, if given.
 6. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
-7. (Unless `--no-publish`) PUTs the updated log to the SWIYU registry.
+7. Commits the new key pairs to the key store at version `current+1`.
+8. (Unless `--no-publish`) PUTs the updated log to the SWIYU registry.
 
 #### Failure semantics
 
@@ -467,10 +513,6 @@ key store.
 
 #### Out of scope for this version
 
-- **Prerotation / `nextKeyHashes`.** did:webvh 1.0 supports pre-committing to a future authorized
-  key. `swiyu-cli` verifies logs that use it, but `did rotate` and `did deactivate` refuse to update
-  them. When support is added, `did rotate` will enforce that the new authorized
-  multikey hash matches any commitment recorded in the previous entry's `parameters`.
 - **Non-key DID-document updates** (services, additional contexts, etc.) are not supported.
   `did rotate` only rotates the three key roles.
 
@@ -478,6 +520,7 @@ key store.
 
 ```
 swiyu-cli did deactivate [--did <did-or-hash> | --input <path>]
+                   [--authorized-key <pem-file>]
                    [--out <file>] [--force]
                    [--no-publish]
                    [--partner-id <id>] [--registry-url <url>]
@@ -505,7 +548,7 @@ Identical to `swiyu-cli did rotate`:
   are required. Combining `--did`, no `--out`, and `--no-publish` is rejected — the new
   entry would have nowhere to go.
 
-There are no key-rotation flags. Deactivation does not rotate any keys.
+There are no key-rotation flags. Deactivation does not rotate any keys. `--authorized-key` is only for a DID with [key pre-rotation](#key-pre-rotation).
 
 #### What `did deactivate` does internally
 
@@ -521,6 +564,7 @@ There are no key-rotation flags. Deactivation does not rotate any keys.
      other parameter fields are included.
    - `state` is reduced to `id` and `profile_version`, as the DID Toolbox does (checked against its `main` branch; the spec allows either form). A deactivated DID then lists no keys.
    - `entryHash` and the final on-disk `versionId` `"<n+1>-<entryHash>"` are computed as for `did rotate`.
+   - While key pre-rotation is active, one entry is not enough, since `updateKeys: []` announces no committed key. An entry with `updateKeys` set to the prepared key and `nextKeyHashes: []` then comes first, with the DID document unchanged. The prepared key signs both entries, and they are uploaded together, as the DID Toolbox does.
    - Signs with the current authorized key, as for `did rotate`: the proof signs the whole entry without `proof` and has no challenge.
 5. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.

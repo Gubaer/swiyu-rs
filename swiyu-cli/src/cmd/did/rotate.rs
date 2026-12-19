@@ -9,7 +9,11 @@ use swiyu_core::diddoc::{DIDDoc, DIDDocError, VerificationRelationship};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::key_id::{KeyIdError, VerificationMethodId};
 
-use super::{LogUpdate, LogUpdateArgs, LogUpdateError, new_ecdsa_key, new_eddsa_key, version_time};
+use super::next_keys::NextKeyError;
+use super::{
+    LogUpdate, LogUpdateArgs, LogUpdateError, NextKeyArgs, new_ecdsa_key, new_eddsa_key,
+    version_time,
+};
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
@@ -33,12 +37,24 @@ pub struct RotateArgs {
     pub authorized_key: Option<PathBuf>,
     pub authentication_key: Option<PathBuf>,
     pub assertion_key: Option<PathBuf>,
+    pub next_keys: NextKeyArgs,
+    pub end_pre_rotation: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum RotateError {
-    #[error("nothing to update — pass at least one --role <role> or --<role>-key flag")]
+    #[error(
+        "nothing to update — pass at least one --role <role>, --<role>-key, --next-key-out or --next-public-key flag"
+    )]
     NoChange,
+    #[error(
+        "the DID uses key pre-rotation: prepare the key after this one with --next-key-out or --next-public-key, or pass --end-pre-rotation"
+    )]
+    NextKeyMissing,
+    #[error("--end-pre-rotation: the DID does not use key pre-rotation")]
+    PreRotationNotActive,
+    #[error(transparent)]
+    NextKey(#[from] NextKeyError),
     #[error("--role {role} and --{role}-key are mutually exclusive")]
     ConflictingRotation { role: KeyRole },
     #[error("the previous DID document is malformed: {0}")]
@@ -69,13 +85,23 @@ fn rotate(
     connect: ConnectIdentifierRegistry,
 ) -> Result<(), RotateError> {
     let plan = plan_rotation(&args)?;
-    let update = LogUpdate::prepare(store, args.log)?;
-    let last = update.last_entry();
+    let mut update = LogUpdate::prepare(store, args.log)?;
+    let pre_rotation_active = update.is_pre_rotation_active();
+    if pre_rotation_active {
+        if !matches!(plan.authorized, Action::Import(_)) {
+            return Err(LogUpdateError::PreparedKeyMissing.into());
+        }
+        if args.next_keys.is_empty() && !args.end_pre_rotation {
+            return Err(RotateError::NextKeyMissing);
+        }
+    } else if args.end_pre_rotation {
+        return Err(RotateError::PreRotationNotActive);
+    }
     let key_store_entry = update.key_store_entry();
     let prev_version = key_store_entry.latest_version()?;
     debug!("key store version {}", prev_version);
 
-    // --- previous authorized key (used to sign the new entry) ---
+    // --- previous authorized key (signs the new entry, unless pre-rotation is active) ---
     let prev_authorized = key_store_entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
     let prev_authorized_multikey =
         ed25519_verifying_key_to_multikey(prev_authorized.verifying_key().as_bytes());
@@ -85,8 +111,17 @@ fn rotate(
     let new_authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
     let authorized_rotated = prev_authorized_multikey != new_authorized_multikey;
     debug!("authorized rotated: {}", authorized_rotated);
+    if pre_rotation_active {
+        update.check_prepared_key(staged.authorized_signing())?;
+    }
+
+    // --- keys for the entry after this one ---
+    let mut used_multikeys = update.used_multikeys();
+    used_multikeys.push(new_authorized_multikey.clone());
+    let next_keys = args.next_keys.prepare(&used_multikeys, update.out())?;
 
     // --- new DID document, with the rotated roles' key ids counted up ---
+    let last = update.last_entry();
     let previous_document =
         DIDDoc::try_from(last.did_doc()).map_err(RotateError::PreviousDocument)?;
     let key_ids = rotated_key_ids(&previous_document, &plan)?;
@@ -98,29 +133,45 @@ fn rotate(
         &key_ids.assertion,
     );
 
-    // --- entry: signed by the previous authorized key ---
-    let new_update_key = authorized_rotated.then_some(new_authorized_multikey.as_str());
+    // --- entry ---
+    let new_update_key =
+        (authorized_rotated || pre_rotation_active).then_some(new_authorized_multikey.as_str());
+    let next_key_hashes =
+        (pre_rotation_active || !args.next_keys.is_empty()).then_some(next_keys.hashes());
     let rotation_entry = DIDLogEntry::new_rotation(
         last.version_id(),
         new_did_doc,
         new_update_key,
+        next_key_hashes,
         &version_time(Some(last.version_time())),
     );
-    let appended = update.append(rotation_entry, &prev_authorized)?;
+    let signing_key = if pre_rotation_active {
+        staged.authorized_signing()
+    } else {
+        &prev_authorized
+    };
+    update.append(rotation_entry, signing_key)?;
+    next_keys.save()?;
+    update.save()?;
 
     // The keys are committed after the log is written and before it is
     // published, so a failed upload leaves log and key store in step.
+    let key_store_entry = update.key_store_entry();
     let new_version = key_store_entry.add_version(staged)?;
     debug!("committed key store version {}", new_version);
-    let published_url = update.publish(&appended, connect)?;
+    let published_url = update.publish(connect)?;
 
     println!("Updated DID: {}", update.did());
-    println!("New versionId: {}", appended.version_id);
-    if let Some(path) = &appended.written_to {
+    println!("New versionId: {}", update.last_entry().version_id());
+    if let Some(path) = update.written_to() {
         println!("Saved DID log: {}", path.display());
     }
     println!("Keystore hash: {}", key_store_entry.hash());
     println!("Keystore version: {new_version}");
+    if args.end_pre_rotation {
+        println!("Key pre-rotation ended");
+    }
+    next_keys.print_summary();
     if let Some(url) = published_url {
         println!("Published to registry: {url}");
     }
@@ -260,6 +311,8 @@ fn plan_rotation(args: &RotateArgs) -> Result<Plan, RotateError> {
     if matches!(auth, Action::Keep)
         && matches!(authn, Action::Keep)
         && matches!(assert, Action::Keep)
+        && args.next_keys.is_empty()
+        && !args.end_pre_rotation
     {
         return Err(RotateError::NoChange);
     }
@@ -310,20 +363,22 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
 mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
-    use crate::cmd::did::deactivate::cmd_deactivate;
+    use crate::cmd::did::deactivate::{DeactivateArgs, DeactivateError, cmd_deactivate};
     use crate::cmd::did::test_support::{
-        PARTNER_ID, connect_mock, connect_without_credentials, create_did, mock_registry,
-        requested_methods, uploaded_log,
+        PARTNER_ID, connect_mock, connect_without_credentials, create_did,
+        create_did_with_next_keys, mock_registry, requested_methods, uploaded_log,
     };
     use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
     use crate::crypto::{
-        generate_ecdsa_key_pair, generate_eddsa_key_pair, write_private_key_ecdsa,
-        write_private_key_eddsa,
+        generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_eddsa,
+        write_private_key_ecdsa, write_private_key_eddsa, write_public_key_eddsa,
     };
     use serde_json::{Value, json};
     use std::fs;
     use std::str::FromStr;
     use swiyu_core::did::DID;
+    use swiyu_core::didlog::scid::derive_key_hash;
+    use tempfile::TempDir;
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
         RotateArgs {
@@ -340,6 +395,8 @@ mod tests {
             authorized_key: None,
             authentication_key: None,
             assertion_key: None,
+            next_keys: NextKeyArgs::default(),
+            end_pre_rotation: false,
         }
     }
 
@@ -485,7 +542,11 @@ mod tests {
             args.log.input = Some(log_path.clone());
             args
         };
-        cmd_deactivate(&store, args().log).unwrap();
+        let deactivation = DeactivateArgs {
+            log: args().log,
+            authorized_key: None,
+        };
+        cmd_deactivate(&store, deactivation).unwrap();
         let before = fs::read_to_string(&log_path).unwrap();
 
         assert!(matches!(
@@ -650,5 +711,303 @@ mod tests {
             rotate_local(&store, &log_path, vec![RotateRole::All]);
             PersistedDIDLog::load(DIDLogSource::File(log_path)).unwrap();
         }
+    }
+
+    // A DID with key pre-rotation, whose first prepared key is in `next_key_path(1)`.
+    struct PreRotationDid {
+        directory: TempDir,
+        store: KeyStore,
+        log_path: PathBuf,
+    }
+
+    impl PreRotationDid {
+        fn create() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let did = Self {
+                store: KeyStore::open_or_create(&directory.path().join("keys")).unwrap(),
+                log_path: directory.path().join("did.jsonl"),
+                directory,
+            };
+            create_did_with_next_keys(&did.store, &did.log_path, did.next_keys(1));
+            did
+        }
+
+        fn next_key_path(&self, number: u32) -> PathBuf {
+            self.directory.path().join(format!("next-{number}.pem"))
+        }
+
+        fn next_keys(&self, number: u32) -> NextKeyArgs {
+            NextKeyArgs {
+                key_out: Some(self.next_key_path(number)),
+                public_keys: vec![],
+            }
+        }
+
+        // Uses the prepared key `number` and prepares the one after it.
+        fn rotate_args(&self, number: u32, roles: Vec<RotateRole>) -> RotateArgs {
+            let mut args = args_with_rotate(roles);
+            args.log.input = Some(self.log_path.clone());
+            args.authorized_key = Some(self.next_key_path(number));
+            args.next_keys = self.next_keys(number + 1);
+            args
+        }
+
+        fn key_store_entry(&self) -> KeyStoreEntry {
+            let hash = &self.store.list().unwrap()[0].hash;
+            self.store.lookup_by_hash(hash).unwrap().unwrap()
+        }
+
+        // The log, after checking that it verifies.
+        fn entries(&self) -> Vec<Value> {
+            PersistedDIDLog::load(DIDLogSource::File(self.log_path.clone())).unwrap();
+            entry_lines(&self.log_path).1
+        }
+    }
+
+    fn key_hash(path: &Path) -> String {
+        derive_key_hash(&multikey(path))
+    }
+
+    fn multikey(path: &Path) -> String {
+        let key = read_private_key_eddsa(path).unwrap();
+        ed25519_verifying_key_to_multikey(key.verifying_key().as_bytes())
+    }
+
+    #[test]
+    fn pre_rotation_runs_from_creation_to_deactivation() {
+        let did = PreRotationDid::create();
+        let server = mock_registry(200);
+        let mut rotation = did.rotate_args(1, vec![RotateRole::Assertion]);
+        rotation.log = publishing_args(&did.log_path, server.uri()).log;
+        rotate(&did.store, rotation, connect_mock).unwrap();
+        // No role has to be rotated in addition.
+        cmd_rotate(&did.store, did.rotate_args(2, vec![])).unwrap();
+
+        let entries = did.entries();
+        assert_eq!(
+            entries[0]["parameters"]["nextKeyHashes"],
+            json!([key_hash(&did.next_key_path(1))])
+        );
+        for number in [1, 2] {
+            assert_eq!(
+                entries[number as usize]["parameters"],
+                json!({
+                    "updateKeys": [multikey(&did.next_key_path(number))],
+                    "nextKeyHashes": [key_hash(&did.next_key_path(number + 1))],
+                })
+            );
+        }
+        assert_eq!(key_ids(&entries[2]).1, "assert-key-02");
+        assert_eq!(
+            uploaded_log(&server),
+            format!("{}\n{}", entries[0], entries[1])
+        );
+
+        let mut deactivation = DeactivateArgs {
+            log: did.rotate_args(3, vec![]).log,
+            authorized_key: None,
+        };
+        assert!(matches!(
+            cmd_deactivate(&did.store, deactivation),
+            Err(DeactivateError::Update(LogUpdateError::PreparedKeyMissing))
+        ));
+        deactivation = DeactivateArgs {
+            log: did.rotate_args(3, vec![]).log,
+            authorized_key: Some(did.next_key_path(3)),
+        };
+        cmd_deactivate(&did.store, deactivation).unwrap();
+
+        let entries = did.entries();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(
+            entries[3]["parameters"],
+            json!({ "updateKeys": [multikey(&did.next_key_path(3))], "nextKeyHashes": [] })
+        );
+        assert_eq!(entries[3]["state"], entries[2]["state"]);
+        assert_eq!(
+            entries[4]["parameters"],
+            json!({ "deactivated": true, "updateKeys": [] })
+        );
+    }
+
+    #[test]
+    fn prepared_key_becomes_the_authorized_key_in_the_key_store() {
+        let did = PreRotationDid::create();
+        cmd_rotate(&did.store, did.rotate_args(1, vec![])).unwrap();
+        assert_eq!(
+            did.key_store_entry()
+                .load_eddsa(KeyRole::Authorized, None)
+                .unwrap(),
+            read_private_key_eddsa(&did.next_key_path(1)).unwrap()
+        );
+    }
+
+    #[test]
+    fn pre_rotation_can_be_switched_on_and_ended() {
+        let directory = tempfile::tempdir().unwrap();
+        let did = PreRotationDid {
+            store: KeyStore::open_or_create(&directory.path().join("keys")).unwrap(),
+            log_path: directory.path().join("did.jsonl"),
+            directory,
+        };
+        create_did(&did.store, &did.log_path);
+
+        let mut switch_on = did.rotate_args(0, vec![]);
+        switch_on.authorized_key = None;
+        cmd_rotate(&did.store, switch_on).unwrap();
+        let mut end = did.rotate_args(1, vec![]);
+        end.next_keys = NextKeyArgs::default();
+        end.end_pre_rotation = true;
+        cmd_rotate(&did.store, end).unwrap();
+        // The key store has the key that signs the next ordinary rotation.
+        rotate_local(&did.store, &did.log_path, vec![RotateRole::All]);
+
+        let entries = did.entries();
+        assert_eq!(
+            entries[1]["parameters"],
+            json!({ "nextKeyHashes": [key_hash(&did.next_key_path(1))] })
+        );
+        assert_eq!(
+            entries[2]["parameters"],
+            json!({ "updateKeys": [multikey(&did.next_key_path(1))], "nextKeyHashes": [] })
+        );
+        assert_eq!(entries.len(), 4);
+    }
+
+    #[test]
+    fn mistakes_with_pre_rotation_change_nothing() {
+        let did = PreRotationDid::create();
+        let before = fs::read_to_string(&did.log_path).unwrap();
+        let wrong_key = did.directory.path().join("wrong.pem");
+        write_private_key_eddsa(&generate_eddsa_key_pair().0, &wrong_key).unwrap();
+
+        let mut generated_key = did.rotate_args(1, vec![RotateRole::All]);
+        generated_key.authorized_key = None;
+        assert!(matches!(
+            cmd_rotate(&did.store, generated_key),
+            Err(RotateError::Update(LogUpdateError::PreparedKeyMissing))
+        ));
+
+        let mut no_prepared_key = did.rotate_args(1, vec![RotateRole::Assertion]);
+        no_prepared_key.authorized_key = None;
+        assert!(matches!(
+            cmd_rotate(&did.store, no_prepared_key),
+            Err(RotateError::Update(LogUpdateError::PreparedKeyMissing))
+        ));
+
+        let mut no_next_key = did.rotate_args(1, vec![]);
+        no_next_key.next_keys = NextKeyArgs::default();
+        assert!(matches!(
+            cmd_rotate(&did.store, no_next_key),
+            Err(RotateError::NextKeyMissing)
+        ));
+
+        let mut uncommitted_key = did.rotate_args(1, vec![]);
+        uncommitted_key.authorized_key = Some(wrong_key.clone());
+        assert!(matches!(
+            cmd_rotate(&did.store, uncommitted_key),
+            Err(RotateError::Update(
+                LogUpdateError::PreparedKeyNotCommitted { .. }
+            ))
+        ));
+
+        let deactivation = DeactivateArgs {
+            log: did.rotate_args(1, vec![]).log,
+            authorized_key: Some(wrong_key),
+        };
+        assert!(matches!(
+            cmd_deactivate(&did.store, deactivation),
+            Err(DeactivateError::Update(
+                LogUpdateError::PreparedKeyNotCommitted { .. }
+            ))
+        ));
+
+        // Neither the key that becomes the authorized key now nor an earlier one can be the next.
+        let prepared = read_private_key_eddsa(&did.next_key_path(1)).unwrap();
+        let current = did
+            .key_store_entry()
+            .load_eddsa(KeyRole::Authorized, None)
+            .unwrap();
+        for used_key in [prepared, current] {
+            let reused_path = did.directory.path().join("reused.pem");
+            write_public_key_eddsa(&used_key.verifying_key(), &reused_path).unwrap();
+            let mut reused_key = did.rotate_args(1, vec![]);
+            reused_key.next_keys = NextKeyArgs {
+                key_out: None,
+                public_keys: vec![reused_path],
+            };
+            assert!(matches!(
+                cmd_rotate(&did.store, reused_key),
+                Err(RotateError::NextKey(NextKeyError::NotNew { .. }))
+            ));
+        }
+
+        let mut log_over_next_key = did.rotate_args(1, vec![]);
+        log_over_next_key.log.out = Some(did.next_key_path(2));
+        log_over_next_key.log.force = true;
+        assert!(matches!(
+            cmd_rotate(&did.store, log_over_next_key),
+            Err(RotateError::NextKey(NextKeyError::SameFileAsLog { .. }))
+        ));
+
+        let existing = did.directory.path().join("existing.jsonl");
+        fs::write(&existing, "another log").unwrap();
+        let mut occupied_out = did.rotate_args(1, vec![]);
+        occupied_out.log.out = Some(existing);
+        assert!(matches!(
+            cmd_rotate(&did.store, occupied_out),
+            Err(RotateError::Update(LogUpdateError::WriteLog(_)))
+        ));
+
+        assert_eq!(fs::read_to_string(&did.log_path).unwrap(), before);
+        assert!(!did.next_key_path(2).exists());
+        assert_eq!(did.key_store_entry().latest_version().unwrap(), 1);
+    }
+
+    #[test]
+    fn pre_rotation_flags_are_refused_for_a_did_without_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let args = || {
+            let mut args = args_with_rotate(vec![]);
+            args.log.input = Some(log_path.clone());
+            args.end_pre_rotation = true;
+            args
+        };
+        assert!(matches!(
+            cmd_rotate(&store, args()),
+            Err(RotateError::PreRotationNotActive)
+        ));
+        let deactivation = DeactivateArgs {
+            log: args().log,
+            authorized_key: Some(directory.path().join("key.pem")),
+        };
+        assert!(matches!(
+            cmd_deactivate(&store, deactivation),
+            Err(DeactivateError::PreRotationNotActive)
+        ));
+        assert_eq!(entry_lines(&log_path).1.len(), 1);
+    }
+
+    // A key store that is behind the log signs with a key the log does not accept.
+    #[test]
+    fn rotation_that_would_not_verify_is_not_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let genesis = fs::read_to_string(&log_path).unwrap();
+        rotate_local(&store, &log_path, vec![RotateRole::Authorized]);
+        fs::write(&log_path, &genesis).unwrap();
+
+        let mut args = args_with_rotate(vec![RotateRole::All]);
+        args.log.input = Some(log_path.clone());
+        assert!(matches!(
+            cmd_rotate(&store, args),
+            Err(RotateError::Update(LogUpdateError::InvalidEntry(_)))
+        ));
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), genesis);
     }
 }

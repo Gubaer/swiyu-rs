@@ -96,6 +96,8 @@ enum DidCommand {
         /// Existing P-256 private key to use for the assertion role (PEM). Generated if omitted.
         #[arg(long)]
         assertion_key: Option<PathBuf>,
+        #[command(flatten)]
+        next_keys: NextKeyOptions,
     },
     /// Append a new entry to an existing DID log, rotating one or more keys.
     Rotate {
@@ -105,7 +107,8 @@ enum DidCommand {
         /// authentication, assertion, all.
         #[arg(long, value_enum)]
         role: Vec<cmd::did::RotateRole>,
-        /// Existing Ed25519 private key to install as the new authorized key (PEM).
+        /// Existing Ed25519 private key to install as the new authorized key (PEM). With key
+        /// pre-rotation: the prepared next key, which signs the new entry.
         #[arg(long)]
         authorized_key: Option<PathBuf>,
         /// Existing P-256 private key to install as the new authentication key (PEM).
@@ -114,6 +117,11 @@ enum DidCommand {
         /// Existing P-256 private key to install as the new assertion key (PEM).
         #[arg(long)]
         assertion_key: Option<PathBuf>,
+        #[command(flatten)]
+        next_keys: NextKeyOptions,
+        /// Stop using key pre-rotation.
+        #[arg(long, conflicts_with_all = ["next_key_out", "next_public_key"])]
+        end_pre_rotation: bool,
         /// Write the full updated log to this file. With --input or the default `did.jsonl`, the
         /// source file is updated in place if --out is omitted; with --did the new log is not
         /// written locally unless --out is given (persistence is via registry publish).
@@ -129,6 +137,10 @@ enum DidCommand {
     Deactivate {
         #[command(flatten)]
         source: DidOrInputArgs,
+        /// The prepared next key of a DID with key pre-rotation (Ed25519 private key, PEM), which
+        /// signs the deactivation.
+        #[arg(long)]
+        authorized_key: Option<PathBuf>,
         /// Write the full updated log to this file. With --input or the default `did.jsonl`, the
         /// source file is updated in place if --out is omitted; with --did the new log is not
         /// written locally unless --out is given (persistence is via registry publish).
@@ -196,6 +208,29 @@ enum PopCommand {
         #[arg(long)]
         allow_expired: bool,
     },
+}
+
+/// Shared options of `did create` and `did rotate` for key pre-rotation.
+#[derive(Args)]
+struct NextKeyOptions {
+    /// Use key pre-rotation: generate the next authorized key, publish its hash and write the
+    /// private key to this new file (PEM). Keep the file safe and apart from the key store. Without
+    /// it, the DID can neither be changed nor deactivated.
+    #[arg(long)]
+    next_key_out: Option<PathBuf>,
+    /// Use key pre-rotation with a next key generated elsewhere: file with its Ed25519 public key
+    /// (PEM), whose hash is published. Repeatable, e.g. for a spare key.
+    #[arg(long)]
+    next_public_key: Vec<PathBuf>,
+}
+
+impl From<NextKeyOptions> for cmd::did::NextKeyArgs {
+    fn from(options: NextKeyOptions) -> Self {
+        Self {
+            key_out: options.next_key_out,
+            public_keys: options.next_public_key,
+        }
+    }
 }
 
 /// Shared `--no-publish`, `--partner-id`, `--registry-url` options for the
@@ -424,6 +459,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 authorized_key,
                 authentication_key,
                 assertion_key,
+                next_keys,
             } => cmd::did::cmd_create(
                 &store,
                 cmd::did::CreateArgs {
@@ -438,6 +474,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     authorized_key,
                     authentication_key,
                     assertion_key,
+                    next_keys: next_keys.into(),
                 },
             )
             .map_err(|e| e.into()),
@@ -447,6 +484,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 authorized_key,
                 authentication_key,
                 assertion_key,
+                next_keys,
+                end_pre_rotation,
                 out,
                 force,
                 registry:
@@ -474,11 +513,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     authorized_key,
                     authentication_key,
                     assertion_key,
+                    next_keys: next_keys.into(),
+                    end_pre_rotation,
                 },
             )
             .map_err(|e| e.into()),
             DidCommand::Deactivate {
                 source: DidOrInputArgs { did, input },
+                authorized_key,
                 out,
                 force,
                 registry:
@@ -492,14 +534,17 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     },
             } => cmd::did::cmd_deactivate(
                 &store,
-                cmd::did::LogUpdateArgs {
-                    did,
-                    input,
-                    out,
-                    force,
-                    no_publish,
-                    partner_id,
-                    registry_url,
+                cmd::did::DeactivateArgs {
+                    log: cmd::did::LogUpdateArgs {
+                        did,
+                        input,
+                        out,
+                        force,
+                        no_publish,
+                        partner_id,
+                        registry_url,
+                    },
+                    authorized_key,
                 },
             )
             .map_err(|e| e.into()),
