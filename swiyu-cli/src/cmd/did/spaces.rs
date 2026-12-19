@@ -1,6 +1,8 @@
+use swiyu_registries::common::RegistryError;
 use swiyu_registries::identifier::IdentifierEntry;
 
 use super::{RegistryArgsError, require_registry_credentials};
+use crate::cmd::block_on;
 use crate::swiyu::{self, SwiyuError};
 
 const NONE_MARKER: &str = "-";
@@ -11,6 +13,8 @@ pub enum SpacesError {
     RegistryArgs(#[from] RegistryArgsError),
     #[error(transparent)]
     Swiyu(#[from] SwiyuError),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
 }
 
 pub fn cmd_spaces(
@@ -18,7 +22,8 @@ pub fn cmd_spaces(
     registry_url: Option<String>,
 ) -> Result<(), SpacesError> {
     let (partner_id, registry_url) = require_registry_credentials(partner_id, registry_url, false)?;
-    let mut entries = swiyu::list_identifier_entries(&partner_id, &registry_url)?;
+    let (client, token) = swiyu::connect_identifier_registry(&registry_url)?;
+    let mut entries = block_on(client.list_identifier_entries(&token, &partner_id))?;
     entries.sort_by(IdentifierEntry::cmp_by_creation);
     print!("{}", render_spaces(&entries));
     Ok(())

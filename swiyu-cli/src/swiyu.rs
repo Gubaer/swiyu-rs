@@ -1,9 +1,8 @@
-// Synchronous adapter over the async registry clients in `swiyu-registries`;
-// swiyu-cli is otherwise synchronous. The registry clients are credential-agnostic,
-// so the bearer token from `oauth2` is passed per call.
+// Connects to the SWIYU registries: a registry client plus the access token from `oauth2`. The
+// clients are credential-agnostic, so the token is passed per call.
 
 use swiyu_registries::common::{AccessToken, RegistryError};
-use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
+use swiyu_registries::identifier::IdentifierRegistryClient;
 use swiyu_registries::trust::TrustRegistryClient;
 
 use crate::cmd::block_on;
@@ -17,39 +16,17 @@ pub enum SwiyuError {
     Registry(#[from] RegistryError),
 }
 
-pub fn allocate_did_url(partner_id: &str, registry_url: &str) -> Result<Allocation, SwiyuError> {
-    block_on(async move {
-        let token = access_token(RegistryApi::Identifier).await?;
-        let client = IdentifierRegistryClient::new(registry_url.to_string())?;
-        Ok(client.allocate_did(&token, partner_id).await?)
-    })
-}
+// How the `did` commands get a registry client and its access token for a registry URL. They take
+// it as a parameter, because the real one needs credentials and HTTPS, which tests do not have.
+pub type ConnectIdentifierRegistry =
+    fn(&str) -> Result<(IdentifierRegistryClient, AccessToken), SwiyuError>;
 
-pub fn list_identifier_entries(
-    partner_id: &str,
+pub fn connect_identifier_registry(
     registry_url: &str,
-) -> Result<Vec<IdentifierEntry>, SwiyuError> {
-    block_on(async move {
-        let token = access_token(RegistryApi::Identifier).await?;
-        let client = IdentifierRegistryClient::new(registry_url.to_string())?;
-        Ok(client.list_identifier_entries(&token, partner_id).await?)
-    })
-}
-
-// `entry_body` is a single line of JSON without a trailing newline.
-pub fn publish_entry(
-    registry_url: &str,
-    partner_id: &str,
-    identifier: &str,
-    entry_body: &str,
-) -> Result<(), SwiyuError> {
-    block_on(async move {
-        let token = access_token(RegistryApi::Identifier).await?;
-        let client = IdentifierRegistryClient::new(registry_url.to_string())?;
-        Ok(client
-            .publish_log_entry(&token, partner_id, identifier, entry_body)
-            .await?)
-    })
+) -> Result<(IdentifierRegistryClient, AccessToken), SwiyuError> {
+    let token = block_on(access_token(RegistryApi::Identifier))?;
+    let client = IdentifierRegistryClient::new(registry_url.to_string())?;
+    Ok((client, token))
 }
 
 pub fn connect_trust_registry(

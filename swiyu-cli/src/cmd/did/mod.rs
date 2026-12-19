@@ -2,6 +2,8 @@ pub mod create;
 pub mod deactivate;
 pub mod rotate;
 pub mod spaces;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use create::{CreateArgs, cmd_create};
 pub use deactivate::cmd_deactivate;
@@ -19,6 +21,7 @@ use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 
+use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, WriteLogError};
 use crate::crypto::{
@@ -26,7 +29,7 @@ use crate::crypto::{
     read_private_key_eddsa,
 };
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
-use crate::swiyu::{self, SwiyuError};
+use crate::swiyu::{ConnectIdentifierRegistry, SwiyuError};
 
 // The SWIYU identifier registry settings are missing. `no_publish_possible`
 // adds the hint that `--no-publish` avoids the registry: true for `did rotate`
@@ -162,6 +165,19 @@ struct PublishTarget {
     identifier: String,
 }
 
+impl PublishTarget {
+    fn upload(&self, log: &str, connect: ConnectIdentifierRegistry) -> Result<(), SwiyuError> {
+        let (client, token) = connect(&self.registry_url)?;
+        block_on(client.publish_log_entry(
+            &token,
+            &self.partner_id,
+            &self.identifier,
+            log.trim_end(),
+        ))?;
+        Ok(())
+    }
+}
+
 // An existing DID log that `did rotate` or `did deactivate` appends one entry
 // to, with the key store entry that signs it and the registry it is published to.
 pub(super) struct LogUpdate {
@@ -293,18 +309,13 @@ impl LogUpdate {
     pub(super) fn publish(
         &self,
         appended: &AppendedEntry,
+        connect: ConnectIdentifierRegistry,
     ) -> Result<Option<String>, LogUpdateError> {
         let Some(target) = &self.publish_target else {
             return Ok(None);
         };
         debug!("publishing updated DID log to registry");
-        let result = swiyu::publish_entry(
-            &target.registry_url,
-            &target.partner_id,
-            &target.identifier,
-            appended.updated_log.trim_end(),
-        );
-        if let Err(source) = result {
+        if let Err(source) = target.upload(&appended.updated_log, connect) {
             return Err(match &appended.written_to {
                 Some(path) => LogUpdateError::PublishFailed {
                     source,
@@ -339,33 +350,9 @@ fn version_time(previous: Option<&str>) -> String {
     candidate.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-// Creates a DID without contacting the registry, for the tests of the `did` subcommands.
-#[cfg(test)]
-pub(crate) fn create_did(store: &KeyStore, log_path: &Path) {
-    cmd_create(
-        store,
-        CreateArgs {
-            log_url: Some(
-                "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
-                    .into(),
-            ),
-            partner_id: None,
-            registry_url: None,
-            entry_id: None,
-            allocate: false,
-            no_publish: false,
-            out: log_path.to_path_buf(),
-            force: false,
-            authorized_key: None,
-            authentication_key: None,
-            assertion_key: None,
-        },
-    )
-    .unwrap();
-}
-
 #[cfg(test)]
 mod tests {
+    use super::test_support::create_did;
     use super::*;
     use std::fs;
     use std::str::FromStr;

@@ -12,6 +12,7 @@ use swiyu_core::key_id::{KeyIdError, VerificationMethodId};
 use super::{LogUpdate, LogUpdateArgs, LogUpdateError, new_ecdsa_key, new_eddsa_key, version_time};
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
+use crate::swiyu::{self, ConnectIdentifierRegistry};
 
 // The doc comments are the help texts of `did rotate --role`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -59,6 +60,14 @@ pub enum RotateError {
 }
 
 pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError> {
+    rotate(store, args, swiyu::connect_identifier_registry)
+}
+
+fn rotate(
+    store: &KeyStore,
+    args: RotateArgs,
+    connect: ConnectIdentifierRegistry,
+) -> Result<(), RotateError> {
     let plan = plan_rotation(&args)?;
     let update = LogUpdate::prepare(store, args.log)?;
     let last = update.last_entry();
@@ -103,7 +112,7 @@ pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError>
     // published, so a failed upload leaves log and key store in step.
     let new_version = key_store_entry.add_version(staged)?;
     debug!("committed key store version {}", new_version);
-    let published_url = update.publish(&appended)?;
+    let published_url = update.publish(&appended, connect)?;
 
     println!("Updated DID: {}", update.did());
     println!("New versionId: {}", appended.version_id);
@@ -301,7 +310,10 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
 mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
-    use crate::cmd::did::create_did;
+    use crate::cmd::did::test_support::{
+        PARTNER_ID, connect_mock, connect_without_credentials, create_did, mock_registry,
+        requested_methods, uploaded_log,
+    };
     use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
     use crate::crypto::{
         generate_ecdsa_key_pair, generate_eddsa_key_pair, write_private_key_ecdsa,
@@ -558,5 +570,63 @@ mod tests {
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
         let entry = store.lookup(&did).unwrap().unwrap();
         assert_eq!(entry.latest_version().unwrap(), 1);
+    }
+
+    fn publishing_args(log_path: &Path, registry_url: String) -> RotateArgs {
+        let mut args = args_with_rotate(vec![RotateRole::All]);
+        args.log.input = Some(log_path.to_path_buf());
+        args.log.no_publish = false;
+        args.log.partner_id = Some(PARTNER_ID.into());
+        args.log.registry_url = Some(registry_url);
+        args
+    }
+
+    #[test]
+    fn rotation_uploads_the_whole_log() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let server = mock_registry(200);
+
+        rotate(
+            &store,
+            publishing_args(&log_path, server.uri()),
+            connect_mock,
+        )
+        .unwrap();
+
+        let (text, entries) = entry_lines(&log_path);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(requested_methods(&server), ["PUT"]);
+        assert_eq!(uploaded_log(&server), text.trim_end());
+    }
+
+    // The new keys must not be lost, and the log must not be ahead of the key store: otherwise the
+    // DID could not be updated anymore.
+    #[test]
+    fn failed_upload_keeps_the_rotated_log_and_its_keys() {
+        for connect in [
+            connect_mock as ConnectIdentifierRegistry,
+            connect_without_credentials,
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+            let log_path = directory.path().join("did.jsonl");
+            create_did(&store, &log_path);
+            let server = mock_registry(503);
+
+            match rotate(&store, publishing_args(&log_path, server.uri()), connect) {
+                Err(RotateError::Update(LogUpdateError::PublishFailed { path, .. })) => {
+                    assert_eq!(path, log_path);
+                }
+                other => panic!("expected PublishFailed, got {other:?}"),
+            }
+
+            assert_eq!(entry_lines(&log_path).1.len(), 2);
+            // Only works if the key store holds the keys of the rotated log.
+            rotate_local(&store, &log_path, vec![RotateRole::All]);
+            PersistedDIDLog::load(DIDLogSource::File(log_path)).unwrap();
+        }
     }
 }

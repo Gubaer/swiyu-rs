@@ -177,7 +177,7 @@ fn print_submission_status(submission: &TrustOnboardingSubmission) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::did::create_did;
+    use crate::cmd::did::test_support::create_did;
     use crate::keystore::StagedKeys;
     use reqwest::Client;
     use serde_json::{Value, json};

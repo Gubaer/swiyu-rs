@@ -7,15 +7,17 @@ use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 
-use swiyu_registries::identifier::{Allocation, IdentifierEntry};
+use swiyu_registries::common::{AccessToken, RegistryError};
+use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
 
 use super::{
     RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials, version_time,
 };
+use crate::cmd::block_on;
 use crate::cmd::file::{self, OutputError};
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
-use crate::swiyu::{self, SwiyuError};
+use crate::swiyu::{self, ConnectIdentifierRegistry, SwiyuError};
 
 pub struct CreateArgs {
     // A fixed DID log URL instead of an identifier entry of the SWIYU registry.
@@ -68,7 +70,7 @@ pub enum CreateError {
     )]
     PublishFailed {
         #[source]
-        source: SwiyuError,
+        source: RegistryError,
         path: PathBuf,
     },
     #[error(transparent)]
@@ -81,6 +83,8 @@ pub enum CreateError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Swiyu(#[from] SwiyuError),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
 }
 
 fn holds_did(did: &Option<String>) -> String {
@@ -91,6 +95,14 @@ fn holds_did(did: &Option<String>) -> String {
 }
 
 pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError> {
+    create(store, args, swiyu::connect_identifier_registry)
+}
+
+fn create(
+    store: &KeyStore,
+    args: CreateArgs,
+    connect: ConnectIdentifierRegistry,
+) -> Result<(), CreateError> {
     // Everything that can fail locally comes first, because allocating an identifier entry counts
     // against the business partner's DID quota and cannot be undone.
     file::check_output(&args.out, args.force)?;
@@ -105,7 +117,8 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
                 args.registry_url.clone(),
                 false,
             )?;
-            let allocation = obtain_identifier_entry(&args, &partner_id, &registry_url)?;
+            let (client, token) = connect(&registry_url)?;
+            let allocation = obtain_identifier_entry(&args, &partner_id, &client, &token)?;
             debug!(
                 "using identifier entry {} at {}",
                 allocation.identifier, allocation.url
@@ -114,7 +127,8 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
             let registry_entry = RegistryEntry {
                 allocation,
                 partner_id,
-                registry_url,
+                client,
+                token,
             };
             (url, Some(registry_entry))
         }
@@ -160,12 +174,12 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
     {
         let allocation = &registry_entry.allocation;
         debug!("publishing DID log entry to registry");
-        swiyu::publish_entry(
-            &registry_entry.registry_url,
+        block_on(registry_entry.client.publish_log_entry(
+            &registry_entry.token,
             &registry_entry.partner_id,
             &allocation.identifier,
             line.trim_end(),
-        )
+        ))
         .map_err(|source| CreateError::PublishFailed {
             source,
             path: args.out.clone(),
@@ -193,7 +207,8 @@ pub fn cmd_create(store: &KeyStore, args: CreateArgs) -> Result<(), CreateError>
 struct RegistryEntry {
     allocation: Allocation,
     partner_id: String,
-    registry_url: String,
+    client: IdentifierRegistryClient,
+    token: AccessToken,
 }
 
 // Creates a new identifier entry with `--allocate`; otherwise picks an
@@ -202,14 +217,15 @@ struct RegistryEntry {
 fn obtain_identifier_entry(
     args: &CreateArgs,
     partner_id: &str,
-    registry_url: &str,
+    client: &IdentifierRegistryClient,
+    token: &AccessToken,
 ) -> Result<Allocation, CreateError> {
     if args.allocate {
         debug!("allocating a new identifier entry via the SWIYU identifier registry");
-        return Ok(swiyu::allocate_did_url(partner_id, registry_url)?);
+        return Ok(block_on(client.allocate_did(token, partner_id))?);
     }
     debug!("listing identifier entries via the SWIYU identifier registry");
-    let entries = swiyu::list_identifier_entries(partner_id, registry_url)?;
+    let entries = block_on(client.list_identifier_entries(token, partner_id))?;
     choose_identifier_entry(entries, args.entry_id.as_deref())
 }
 
@@ -275,8 +291,14 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::cmd::did::test_support::{
+        IDENTIFIER, PARTNER_ID, connect_mock, mock_registry, requested_methods, uploaded_log,
+    };
+    use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
     use crate::crypto::{generate_ecdsa_key_pair, write_private_key_ecdsa};
-    use serde_json::Value;
+    use serde_json::{Value, json};
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn entry(id: &str, status: &str, created_at: Option<&str>) -> IdentifierEntry {
         IdentifierEntry {
@@ -494,5 +516,145 @@ mod tests {
         ));
         assert!(!log_path.exists());
         assert!(store.list().unwrap().is_empty());
+    }
+
+    // A registry that lists `entries` as (id, status), allocates `IDENTIFIER` on request, and
+    // answers uploads with `upload_status`.
+    fn registry_with_entries(entries: &[(&str, &str)], upload_status: u16) -> MockServer {
+        let mut content = Vec::new();
+        for (id, status) in entries {
+            content.push(json!({
+                "id": id,
+                "status": status,
+                "identifierRegistryUrl": format!("https://identifier-reg.example/api/v1/did/{id}")
+            }));
+        }
+        let page = json!({
+            "content": content,
+            "page": { "size": 20, "number": 0, "totalPages": 1, "totalElements": entries.len() }
+        });
+        let allocation = json!({
+            "identifierRegistryUrl":
+                format!("https://identifier-reg.example/api/v1/did/{IDENTIFIER}/did.jsonl")
+        });
+        let server = mock_registry(upload_status);
+        block_on(async {
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(page))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(allocation))
+                .mount(&server)
+                .await;
+        });
+        server
+    }
+
+    fn registry_args(out: PathBuf, server: &MockServer) -> CreateArgs {
+        CreateArgs {
+            log_url: None,
+            partner_id: Some(PARTNER_ID.into()),
+            registry_url: Some(server.uri()),
+            ..offline_args(out, false)
+        }
+    }
+
+    // The DID in the log file, whose log must verify and whose keys must be in `store`.
+    fn created_did(store: &KeyStore, log_path: PathBuf) -> DID {
+        let log = PersistedDIDLog::load(DIDLogSource::File(log_path))
+            .unwrap()
+            .log;
+        let did = log.did().unwrap().unwrap();
+        assert!(store.lookup(&did).unwrap().is_some());
+        did
+    }
+
+    #[test]
+    fn did_is_published_to_a_free_entry_without_allocating_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        let server = registry_with_entries(
+            &[("used", "INITIALIZED"), (IDENTIFIER, "NOT_INITIALIZED")],
+            200,
+        );
+
+        create(
+            &store,
+            registry_args(log_path.clone(), &server),
+            connect_mock,
+        )
+        .unwrap();
+
+        assert_eq!(requested_methods(&server), ["GET", "PUT"]);
+        let text = fs::read_to_string(&log_path).unwrap();
+        assert_eq!(uploaded_log(&server), text.trim_end());
+        let did = created_did(&store, log_path);
+        assert_eq!(did.registry_identifier(), Some(IDENTIFIER));
+    }
+
+    #[test]
+    fn new_entry_is_allocated_only_on_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        let server = registry_with_entries(&[("used", "INITIALIZED")], 200);
+
+        assert!(matches!(
+            create(
+                &store,
+                registry_args(log_path.clone(), &server),
+                connect_mock
+            ),
+            Err(CreateError::NoUninitializedIdentifierEntry)
+        ));
+        assert_eq!(requested_methods(&server), ["GET"]);
+        assert!(!log_path.exists());
+        assert!(store.list().unwrap().is_empty());
+
+        let args = CreateArgs {
+            allocate: true,
+            ..registry_args(log_path.clone(), &server)
+        };
+        create(&store, args, connect_mock).unwrap();
+        assert_eq!(requested_methods(&server), ["GET", "POST", "PUT"]);
+        created_did(&store, log_path);
+    }
+
+    #[test]
+    fn no_publish_creates_the_did_without_uploading_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        let server = registry_with_entries(&[(IDENTIFIER, "NOT_INITIALIZED")], 200);
+        let args = CreateArgs {
+            no_publish: true,
+            ..registry_args(log_path.clone(), &server)
+        };
+
+        create(&store, args, connect_mock).unwrap();
+
+        assert_eq!(requested_methods(&server), ["GET"]);
+        created_did(&store, log_path);
+    }
+
+    #[test]
+    fn failed_upload_keeps_the_log_and_keys_and_names_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        let server = registry_with_entries(&[(IDENTIFIER, "NOT_INITIALIZED")], 503);
+
+        match create(
+            &store,
+            registry_args(log_path.clone(), &server),
+            connect_mock,
+        ) {
+            Err(CreateError::PublishFailed { path, .. }) => assert_eq!(path, log_path),
+            other => panic!("expected PublishFailed, got {other:?}"),
+        }
+
+        created_did(&store, log_path);
     }
 }
