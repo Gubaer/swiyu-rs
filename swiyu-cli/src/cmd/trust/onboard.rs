@@ -2,8 +2,12 @@ use std::num::NonZeroU64;
 use std::str::FromStr;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_registries::trust::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
+use swiyu_registries::common::{AccessToken, RegistryError};
+use swiyu_registries::trust::{
+    ProofOfPossessionChallenge, TrustOnboardingSubmission, TrustRegistryClient,
+};
 
+use crate::cmd::block_on;
 use crate::cmd::pop::{PopJwtError, create_pop_jwt};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
@@ -43,6 +47,8 @@ pub enum OnboardError {
     #[error(transparent)]
     Swiyu(#[from] SwiyuError),
     #[error(transparent)]
+    Registry(#[from] RegistryError),
+    #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
 }
 
@@ -52,7 +58,23 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
         .trust_registry_api_url
         .ok_or(OnboardError::ApiUrlMissing)?;
 
-    let challenges = swiyu::fetch_onboarding_challenges(&api_url)?;
+    let (client, token) = swiyu::connect_trust_registry(&api_url)?;
+    let create_proof = |entry: &KeyStoreEntry, nonce: &str| {
+        create_pop_jwt(entry, KeyRole::Assertion, None, None, nonce, args.ttl)
+    };
+    onboard(store, &client, &token, args.dry_run, create_proof)
+}
+
+// `create_proof` gets a key store entry and the nonce its proof of possession must carry. It is a
+// parameter because the real one fetches the DID log over HTTPS, which tests cannot do.
+fn onboard(
+    store: &KeyStore,
+    client: &TrustRegistryClient,
+    token: &AccessToken,
+    dry_run: bool,
+    create_proof: impl Fn(&KeyStoreEntry, &str) -> Result<String, PopJwtError>,
+) -> Result<(), OnboardError> {
+    let challenges = block_on(client.fetch_onboarding_challenges(token))?;
     if challenges.is_empty() {
         return Err(OnboardError::NoChallenges);
     }
@@ -67,22 +89,14 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
 
     let mut proofs_of_possession = Vec::new();
     for (challenge, entry) in &pending {
-        let jwt = create_pop_jwt(
-            entry,
-            KeyRole::Assertion,
-            None,
-            None,
-            &challenge.nonce,
-            args.ttl,
-        )
-        .map_err(|source| OnboardError::Pop {
+        let jwt = create_proof(entry, &challenge.nonce).map_err(|source| OnboardError::Pop {
             did: Box::new(entry.did().clone()),
             source: Box::new(source),
         })?;
         proofs_of_possession.push(jwt);
     }
 
-    if args.dry_run {
+    if dry_run {
         println!(
             "Dry run: created {} proof(s) of possession; nothing was submitted.",
             proofs_of_possession.len()
@@ -90,7 +104,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
         return Ok(());
     }
 
-    let submission = swiyu::submit_proofs_of_possession(&api_url, &proofs_of_possession)?;
+    let submission = block_on(client.submit_proofs_of_possession(token, &proofs_of_possession))?;
     println!(
         "Submitted {} proof(s) of possession:",
         proofs_of_possession.len()
@@ -163,7 +177,16 @@ fn print_submission_status(submission: &TrustOnboardingSubmission) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::did::create_did;
     use crate::keystore::StagedKeys;
+    use reqwest::Client;
+    use serde_json::{Value, json};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use swiyu_core::jws::CompactJws;
+    use tempfile::TempDir;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
         ProofOfPossessionChallenge {
@@ -228,5 +251,239 @@ mod tests {
             Err(OnboardError::KeysMissing(missing)) => assert_eq!(missing, UNKNOWN),
             _ => panic!("expected KeysMissing"),
         }
+    }
+
+    // Creates a DID with its keys in `store` and its log in `<directory>/<key store hash>.jsonl`,
+    // where `run_onboard` looks for it.
+    fn create_did_with_log(directory: &Path, store: &KeyStore) -> String {
+        let known = hashes(store);
+        let log_path = directory.join("new.jsonl");
+        create_did(store, &log_path);
+        let created = store
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|entry| !known.contains(&entry.hash))
+            .unwrap();
+        fs::rename(log_path, log_path_of(directory, &created.hash)).unwrap();
+        created.did
+    }
+
+    fn hashes(store: &KeyStore) -> Vec<String> {
+        let entries = store.list().unwrap();
+        entries.into_iter().map(|entry| entry.hash).collect()
+    }
+
+    fn log_path_of(directory: &Path, hash: &str) -> PathBuf {
+        directory.join(format!("{hash}.jsonl"))
+    }
+
+    fn empty_store() -> (TempDir, KeyStore) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        (directory, store)
+    }
+
+    fn challenge_json(did: &str, status: &str) -> Value {
+        json!({ "did": did, "nonce": format!("nonce-for-{did}"), "status": status })
+    }
+
+    fn submission(results: &[Value]) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "id": "submission",
+            "status": "UNSUBMITTED",
+            "submittedAt": null,
+            "proofOfPossessions": results
+        }))
+    }
+
+    // A trust registry with these challenges. The test fails if proofs are submitted although
+    // `submission` is `None`, or if they are not submitted in exactly one request otherwise.
+    fn registry(challenges: &[Value], submission: Option<ResponseTemplate>) -> MockServer {
+        let expected_submissions = if submission.is_some() { 1 } else { 0 };
+        block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(challenges))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .respond_with(submission.unwrap_or(ResponseTemplate::new(500)))
+                .expect(expected_submissions)
+                .mount(&server)
+                .await;
+            server
+        })
+    }
+
+    fn run_onboard(
+        directory: &Path,
+        store: &KeyStore,
+        server: &MockServer,
+        dry_run: bool,
+    ) -> Result<(), OnboardError> {
+        let client = TrustRegistryClient::with_http(server.uri(), Client::new());
+        let token = AccessToken::new("test-token".to_string());
+        let ttl = NonZeroU64::new(3600).unwrap();
+        onboard(store, &client, &token, dry_run, |entry, nonce| {
+            let log_path = log_path_of(directory, entry.hash());
+            create_pop_jwt(entry, KeyRole::Assertion, None, Some(&log_path), nonce, ttl)
+        })
+    }
+
+    // The (issuer, nonce) pairs of the proofs of possession the registry received.
+    fn submitted_proofs(server: &MockServer) -> Vec<(String, String)> {
+        let requests = block_on(server.received_requests()).unwrap();
+        let submission = requests.last().unwrap();
+        let body: Value = serde_json::from_slice(&submission.body).unwrap();
+        let mut proofs = Vec::new();
+        for jwt in body["proofOfPossessions"].as_array().unwrap() {
+            let payload = CompactJws::from_str(jwt.as_str().unwrap()).unwrap().payload;
+            let claim = |name: &str| payload.get(name).unwrap().as_str().unwrap().to_string();
+            proofs.push((claim("iss"), claim("nonce")));
+        }
+        proofs
+    }
+
+    #[test]
+    fn only_pending_challenges_are_answered_each_with_its_own_nonce() {
+        let (directory, store) = empty_store();
+        let first = create_did_with_log(directory.path(), &store);
+        let second = create_did_with_log(directory.path(), &store);
+        let server = registry(
+            &[
+                challenge_json(&first, "NOT_SUPPLIED"),
+                challenge_json(ALREADY_VALID, "VALID"),
+                challenge_json(&second, "NOT_SUPPLIED"),
+            ],
+            Some(submission(&[
+                challenge_json(&first, "VALID"),
+                challenge_json(&second, "VALID"),
+            ])),
+        );
+
+        run_onboard(directory.path(), &store, &server, false).unwrap();
+
+        assert_eq!(
+            submitted_proofs(&server),
+            [
+                (first.clone(), format!("nonce-for-{first}")),
+                (second.clone(), format!("nonce-for-{second}")),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejected_proof_is_an_error_naming_the_did() {
+        let (directory, store) = empty_store();
+        let accepted = create_did_with_log(directory.path(), &store);
+        let rejected = create_did_with_log(directory.path(), &store);
+        let server = registry(
+            &[
+                challenge_json(&accepted, "NOT_SUPPLIED"),
+                challenge_json(&rejected, "NOT_SUPPLIED"),
+            ],
+            Some(submission(&[
+                challenge_json(&accepted, "VALID"),
+                challenge_json(&rejected, "NOT_SUPPLIED"),
+            ])),
+        );
+
+        match run_onboard(directory.path(), &store, &server, false) {
+            Err(OnboardError::Rejected(dids)) => assert_eq!(dids, rejected),
+            other => panic!("expected Rejected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn failed_submission_is_an_error() {
+        let (directory, store) = empty_store();
+        let did = create_did_with_log(directory.path(), &store);
+        let server = registry(
+            &[challenge_json(&did, "NOT_SUPPLIED")],
+            Some(ResponseTemplate::new(400).set_body_string("invalid proof")),
+        );
+        assert!(matches!(
+            run_onboard(directory.path(), &store, &server, false),
+            Err(OnboardError::Registry(RegistryError::HttpStatus {
+                status: 400,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn dry_run_submits_nothing() {
+        let (directory, store) = empty_store();
+        let did = create_did_with_log(directory.path(), &store);
+        let server = registry(&[challenge_json(&did, "NOT_SUPPLIED")], None);
+        run_onboard(directory.path(), &store, &server, true).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_submitted_if_one_did_has_no_keys() {
+        let (directory, store) = empty_store();
+        let did = create_did_with_log(directory.path(), &store);
+        let server = registry(
+            &[
+                challenge_json(&did, "NOT_SUPPLIED"),
+                challenge_json(UNKNOWN, "NOT_SUPPLIED"),
+            ],
+            None,
+        );
+        assert!(matches!(
+            run_onboard(directory.path(), &store, &server, false),
+            Err(OnboardError::KeysMissing(_))
+        ));
+    }
+
+    #[test]
+    fn nothing_is_submitted_if_one_proof_cannot_be_created() {
+        let (directory, store) = empty_store();
+        let complete = create_did_with_log(directory.path(), &store);
+        let without_log = DID::from_str(KNOWN).unwrap();
+        store.commit(StagedKeys::generate(), &without_log).unwrap();
+        let server = registry(
+            &[
+                challenge_json(&complete, "NOT_SUPPLIED"),
+                challenge_json(KNOWN, "NOT_SUPPLIED"),
+            ],
+            None,
+        );
+        match run_onboard(directory.path(), &store, &server, false) {
+            Err(OnboardError::Pop { did, .. }) => assert_eq!(*did, without_log),
+            other => panic!("expected Pop, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nothing_is_submitted_if_every_proof_is_already_valid() {
+        let (directory, store) = empty_store();
+        let server = registry(&[challenge_json(ALREADY_VALID, "VALID")], None);
+        run_onboard(directory.path(), &store, &server, false).unwrap();
+    }
+
+    #[test]
+    fn submission_without_dids_is_an_error() {
+        let (directory, store) = empty_store();
+        let server = registry(&[], None);
+        assert!(matches!(
+            run_onboard(directory.path(), &store, &server, false),
+            Err(OnboardError::NoChallenges)
+        ));
+    }
+
+    #[test]
+    fn missing_api_url_is_refused() {
+        let (_directory, store) = empty_store();
+        let args = OnboardArgs {
+            trust_registry_api_url: None,
+            ttl: NonZeroU64::new(3600).unwrap(),
+            dry_run: false,
+        };
+        assert!(matches!(
+            cmd_onboard(&store, args),
+            Err(OnboardError::ApiUrlMissing)
+        ));
     }
 }

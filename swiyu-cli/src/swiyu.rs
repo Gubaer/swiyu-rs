@@ -2,11 +2,9 @@
 // swiyu-cli is otherwise synchronous. The registry clients are credential-agnostic,
 // so the bearer token from `oauth2` is passed per call.
 
-use swiyu_registries::common::RegistryError;
+use swiyu_registries::common::{AccessToken, RegistryError};
 use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
-use swiyu_registries::trust::{
-    ProofOfPossessionChallenge, TrustOnboardingSubmission, TrustRegistryClient,
-};
+use swiyu_registries::trust::TrustRegistryClient;
 
 use crate::cmd::block_on;
 use crate::oauth2::{OAuth2Error, RegistryApi, access_token};
@@ -54,25 +52,10 @@ pub fn publish_entry(
     })
 }
 
-pub fn fetch_onboarding_challenges(
+pub fn connect_trust_registry(
     trust_registry_api_url: &str,
-) -> Result<Vec<ProofOfPossessionChallenge>, SwiyuError> {
-    block_on(async move {
-        let token = access_token(RegistryApi::Trust).await?;
-        let client = TrustRegistryClient::new(trust_registry_api_url.to_string())?;
-        Ok(client.fetch_onboarding_challenges(&token).await?)
-    })
-}
-
-pub fn submit_proofs_of_possession(
-    trust_registry_api_url: &str,
-    proofs_of_possession: &[String],
-) -> Result<TrustOnboardingSubmission, SwiyuError> {
-    block_on(async move {
-        let token = access_token(RegistryApi::Trust).await?;
-        let client = TrustRegistryClient::new(trust_registry_api_url.to_string())?;
-        Ok(client
-            .submit_proofs_of_possession(&token, proofs_of_possession)
-            .await?)
-    })
+) -> Result<(TrustRegistryClient, AccessToken), SwiyuError> {
+    let token = block_on(access_token(RegistryApi::Trust))?;
+    let client = TrustRegistryClient::new(trust_registry_api_url.to_string())?;
+    Ok((client, token))
 }
