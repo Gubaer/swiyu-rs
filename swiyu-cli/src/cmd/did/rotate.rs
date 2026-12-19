@@ -301,7 +301,12 @@ fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<Staged
 mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
-    use crate::cmd::did::{CreateArgs, cmd_create};
+    use crate::cmd::did::create_did;
+    use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
+    use crate::crypto::{
+        generate_ecdsa_key_pair, generate_eddsa_key_pair, write_private_key_ecdsa,
+        write_private_key_eddsa,
+    };
     use serde_json::{Value, json};
     use std::fs;
     use std::str::FromStr;
@@ -385,29 +390,6 @@ mod tests {
     fn next_key_id_appends_a_number_when_there_is_none() {
         assert_eq!(next_key_id("my-assert-key"), "my-assert-key-02");
         assert_eq!(next_key_id("signing"), "signing-02");
-    }
-
-    fn create_did(store: &KeyStore, log_path: &Path) {
-        cmd_create(
-            store,
-            CreateArgs {
-                log_url: Some(
-                    "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
-                        .into(),
-                ),
-                partner_id: None,
-                registry_url: None,
-                entry_id: None,
-                allocate: false,
-                no_publish: false,
-                out: log_path.to_path_buf(),
-                force: false,
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-            },
-        )
-        .unwrap();
     }
 
     fn rotate_local(store: &KeyStore, log_path: &Path, roles: Vec<RotateRole>) {
@@ -499,6 +481,80 @@ mod tests {
                 RegistryArgsError::PartnerIdMissing { .. }
             )))
         ));
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
+        let entry = store.lookup(&did).unwrap().unwrap();
+        assert_eq!(entry.latest_version().unwrap(), 1);
+    }
+
+    #[test]
+    fn imported_keys_are_stored_and_the_rotated_log_verifies() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let authorized = generate_eddsa_key_pair().0;
+        let authentication = generate_ecdsa_key_pair().0;
+        let assertion = generate_ecdsa_key_pair().0;
+        let authorized_path = directory.path().join("authorized.pem");
+        let authentication_path = directory.path().join("authentication.pem");
+        let assertion_path = directory.path().join("assertion.pem");
+        write_private_key_eddsa(&authorized, &authorized_path).unwrap();
+        write_private_key_ecdsa(&authentication, &authentication_path).unwrap();
+        write_private_key_ecdsa(&assertion, &assertion_path).unwrap();
+
+        let mut args = args_with_rotate(vec![]);
+        args.log.input = Some(log_path.clone());
+        args.authorized_key = Some(authorized_path);
+        args.authentication_key = Some(authentication_path);
+        args.assertion_key = Some(assertion_path);
+        cmd_rotate(&store, args).unwrap();
+
+        // Loading the log verifies it.
+        let log = PersistedDIDLog::load(DIDLogSource::File(log_path))
+            .unwrap()
+            .log;
+        let did = log.did().unwrap().unwrap();
+        let entry = store.lookup(&did).unwrap().unwrap();
+        assert_eq!(entry.latest_version().unwrap(), 2);
+        let stored_authorized = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
+        assert_eq!(stored_authorized, authorized);
+        let stored_authentication = entry.load_ecdsa(KeyRole::Authentication, None).unwrap();
+        assert_eq!(stored_authentication, authentication);
+        let stored_assertion = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
+        assert_eq!(stored_assertion, assertion);
+    }
+
+    #[test]
+    fn failed_rotation_leaves_the_log_and_key_store_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let (before, entries) = entry_lines(&log_path);
+        let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
+
+        let mut missing_key_file = args_with_rotate(vec![]);
+        missing_key_file.log.input = Some(log_path.clone());
+        missing_key_file.assertion_key = Some(directory.path().join("missing.pem"));
+        assert!(matches!(
+            cmd_rotate(&store, missing_key_file),
+            Err(RotateError::KeyImport {
+                role: KeyRole::Assertion,
+                ..
+            })
+        ));
+
+        let existing_file = directory.path().join("existing.jsonl");
+        fs::write(&existing_file, "existing").unwrap();
+        let mut existing_out = args_with_rotate(vec![RotateRole::All]);
+        existing_out.log.input = Some(log_path.clone());
+        existing_out.log.out = Some(existing_file.clone());
+        assert!(matches!(
+            cmd_rotate(&store, existing_out),
+            Err(RotateError::Update(LogUpdateError::WriteLog(_)))
+        ));
+
+        assert_eq!(fs::read_to_string(&existing_file).unwrap(), "existing");
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
         let entry = store.lookup(&did).unwrap().unwrap();
         assert_eq!(entry.latest_version().unwrap(), 1);

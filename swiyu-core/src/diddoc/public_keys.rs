@@ -902,4 +902,45 @@ mod tests {
         assert_eq!(key.n(), "modulus");
         assert_eq!(key.e(), "AQAB");
     }
+
+    #[test]
+    fn jwk_optional_fields_round_trip_for_every_key_type() {
+        let keys = [
+            json!({ "kty": "EC", "crv": "P-256", "x": "eA", "y": "eQ" }),
+            json!({ "kty": "OKP", "crv": "Ed25519", "x": "eA" }),
+            json!({ "kty": "RSA", "n": "bg", "e": "AQAB" }),
+        ];
+        for mut key in keys {
+            key["use"] = json!("enc");
+            key["key_ops"] = json!(["encrypt", "wrapKey"]);
+            key["alg"] = json!("some-alg");
+            key["kid"] = json!("key-01");
+
+            let jwk = PublicKeyJWK::try_from(&key).unwrap();
+
+            assert_eq!(jwk.use_(), Some(KeyUse::Enc));
+            assert_eq!(
+                jwk.key_ops(),
+                Some(["encrypt".to_string(), "wrapKey".to_string()].as_slice())
+            );
+            assert_eq!(jwk.alg(), Some("some-alg"));
+            assert_eq!(jwk.kid(), Some("key-01"));
+            assert_eq!(Value::from(jwk), key);
+        }
+    }
+
+    #[test]
+    fn jwk_with_an_invalid_use_is_rejected() {
+        let mut key = json!({ "kty": "OKP", "crv": "Ed25519", "x": "eA", "use": "sign" });
+        assert!(matches!(
+            PublicKeyJWK::try_from(&key),
+            Err(DIDDocError::InvalidFormat(_))
+        ));
+
+        key["use"] = json!(1);
+        assert!(matches!(
+            PublicKeyJWK::try_from(&key),
+            Err(DIDDocError::InvalidFieldType(_))
+        ));
+    }
 }

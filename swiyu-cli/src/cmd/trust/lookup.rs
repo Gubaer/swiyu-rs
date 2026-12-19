@@ -206,4 +206,19 @@ mod tests {
         );
         assert!(text.contains("(not the requested DID)"));
     }
+
+    #[test]
+    fn lookup_without_a_trust_registry_url_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(directory.path()).unwrap();
+        let args = LookupArgs {
+            did: DIDTarget::from_str(SUBJECT).unwrap(),
+            trust_registry_url: None,
+            raw: false,
+        };
+        assert!(matches!(
+            cmd_lookup(&store, args),
+            Err(TrustError::TrustRegistryUrlMissing)
+        ));
+    }
 }

@@ -85,3 +85,72 @@ pub(crate) fn fetch_text(url: &str) -> Result<FetchOutcome, FetchError> {
     })?;
     Ok(FetchOutcome::Ok(text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd::block_on;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn serve(response: ResponseTemplate) -> MockServer {
+        block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(response)
+                .mount(&server)
+                .await;
+            server
+        })
+    }
+
+    #[test]
+    fn body_up_to_the_limit_is_returned() {
+        let body = "a".repeat(MAX_BYTES);
+        let server = serve(ResponseTemplate::new(200).set_body_string(body.clone()));
+        match fetch_text(&server.uri()).unwrap() {
+            FetchOutcome::Ok(text) => assert!(text == body),
+            FetchOutcome::NotFound => panic!("expected Ok"),
+        }
+    }
+
+    #[test]
+    fn body_over_the_limit_is_rejected() {
+        let body = "a".repeat(MAX_BYTES + 1);
+        let server = serve(ResponseTemplate::new(200).set_body_string(body));
+        assert!(matches!(
+            fetch_text(&server.uri()),
+            Err(FetchError::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn not_found_is_an_outcome_not_an_error() {
+        let server = serve(ResponseTemplate::new(404));
+        assert!(matches!(
+            fetch_text(&server.uri()),
+            Ok(FetchOutcome::NotFound)
+        ));
+    }
+
+    #[test]
+    fn other_status_is_an_error_with_a_shortened_body() {
+        let server = serve(ResponseTemplate::new(503).set_body_string("ä".repeat(1000)));
+        match fetch_text(&server.uri()) {
+            Err(FetchError::HttpStatus { status, body, .. }) => {
+                assert_eq!(status, 503);
+                assert_eq!(body, "ä".repeat(FETCH_BODY_SNIPPET));
+            }
+            _ => panic!("expected HttpStatus"),
+        }
+    }
+
+    #[test]
+    fn body_that_is_not_utf8_is_rejected() {
+        let server = serve(ResponseTemplate::new(200).set_body_bytes(vec![0xff, 0xfe]));
+        assert!(matches!(
+            fetch_text(&server.uri()),
+            Err(FetchError::NonUtf8 { .. })
+        ));
+    }
+}

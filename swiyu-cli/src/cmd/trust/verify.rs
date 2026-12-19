@@ -503,9 +503,18 @@ fn print_check(label: &str, check: &Check) {
 mod tests {
     use super::super::build_identity_statement_jwt;
     use super::*;
+    use crate::cmd::block_on;
     use crate::cmd::http::FetchError;
+    use crate::crypto::{generate_ecdsa_key_pair, generate_eddsa_key_pair};
+    use crate::keystore::StagedKeys;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use p256::ecdsa::signature::Signer;
+    use p256::ecdsa::{Signature, SigningKey};
     use serde_json::json;
     use swiyu_core::didlog::verify::DIDLogVerifyError;
+    use swiyu_registries::common::RegistryError;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     // Bitstring slot-reading is exhaustively covered by `swiyu_core::statuslist`'s
     // unit tests; we don't duplicate that surface here.
@@ -663,5 +672,254 @@ mod tests {
         assert!(report.freshness_check.passed());
         assert!(context.issuer_docs.is_empty());
         assert!(context.status_lists.is_empty());
+    }
+
+    const NOW: u64 = 1_790_000_000;
+    const ISSUER_KEY_ID: &str = "did:webvh:QmIssuer:trust.example.com#assert-key-01";
+    // The slot of the status list that `build_identity_statement_jwt` points to.
+    const STATUS_INDEX: u64 = 7;
+
+    // A trusted issuer: its signing key, and a context that already holds its DID document, so
+    // that no DID log is fetched.
+    fn trusted_issuer() -> (SigningKey, VerifyContext) {
+        let signing_key = generate_ecdsa_key_pair().0;
+        let staged = StagedKeys::from_parts(
+            generate_eddsa_key_pair().0,
+            generate_ecdsa_key_pair().0,
+            signing_key.clone(),
+        );
+        let document = DIDDoc::new_genesis(
+            &did(ISSUER),
+            &staged.authentication_key_coords(),
+            &staged.assertion_key_coords(),
+        );
+        let mut context = VerifyContext::new(did(ISSUER), did(SUBJECT));
+        context.issuer_docs.insert(did(ISSUER), document);
+        (signing_key, context)
+    }
+
+    fn sign(signing_input: &str, key: &SigningKey) -> Vec<u8> {
+        let signature: Signature = key.sign(signing_input.as_bytes());
+        signature.to_bytes().to_vec()
+    }
+
+    fn signed_statement(status_list_url: &str, key: &SigningKey) -> IdentityTrustStatement {
+        let mut statement = statement(json!({
+            "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } }
+        }));
+        statement.signature = sign(&statement.signing_input, key);
+        statement
+    }
+
+    fn status_list_header() -> Value {
+        json!({ "typ": "statuslist+jwt", "alg": "ES256", "kid": ISSUER_KEY_ID })
+    }
+
+    fn status_list_payload(status: StatusValue) -> Value {
+        let mut list = StatusList::new(2, 16).unwrap();
+        list.set_at(STATUS_INDEX, status).unwrap();
+        json!({ "status_list": Value::from(&list) })
+    }
+
+    fn signed_jwt(header: &Value, payload: &Value, key: &SigningKey) -> String {
+        let signing_input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(payload.to_string())
+        );
+        let signature = URL_SAFE_NO_PAD.encode(sign(&signing_input, key));
+        format!("{signing_input}.{signature}")
+    }
+
+    // The server fails the test if it is not called exactly `expected_calls` times.
+    fn serve(response: ResponseTemplate, expected_calls: u64) -> MockServer {
+        block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(response)
+                .expect(expected_calls)
+                .mount(&server)
+                .await;
+            server
+        })
+    }
+
+    #[test]
+    fn valid_statement_of_the_trusted_issuer_is_trusted() {
+        let (key, mut context) = trusted_issuer();
+        let jwt = signed_jwt(
+            &status_list_header(),
+            &status_list_payload(StatusValue::Valid),
+            &key,
+        );
+        let server = serve(ResponseTemplate::new(200).set_body_string(jwt), 1);
+        let statement = signed_statement(&server.uri(), &key);
+
+        // The second statement must reuse the status list fetched for the first one.
+        for _ in 0..2 {
+            let report = verify_one(&statement, NOW, &mut context).unwrap();
+            assert!(report.verdict, "{report:?}");
+        }
+    }
+
+    #[test]
+    fn revoked_or_suspended_statement_is_untrusted() {
+        for status in [
+            StatusValue::Revoked,
+            StatusValue::Suspended,
+            StatusValue::Reserved(3),
+        ] {
+            let (key, mut context) = trusted_issuer();
+            let jwt = signed_jwt(&status_list_header(), &status_list_payload(status), &key);
+            let server = serve(ResponseTemplate::new(200).set_body_string(jwt), 1);
+            let statement = signed_statement(&server.uri(), &key);
+
+            let report = verify_one(&statement, NOW, &mut context).unwrap();
+
+            assert!(report.signature_check.passed(), "{report:?}");
+            assert!(matches!(report.status_check, Check::Fail(_)), "{report:?}");
+            assert!(!report.verdict);
+        }
+    }
+
+    #[test]
+    fn forged_statement_is_untrusted_and_its_status_list_is_not_fetched() {
+        let (_key, mut context) = trusted_issuer();
+        let server = serve(ResponseTemplate::new(200), 0);
+        let forger = generate_ecdsa_key_pair().0;
+        let statement = signed_statement(&server.uri(), &forger);
+
+        let report = verify_one(&statement, NOW, &mut context).unwrap();
+
+        assert!(!report.verdict);
+        assert!(matches!(report.signature_check, Check::Fail(_)));
+        assert!(matches!(report.status_check, Check::Skip(_)));
+    }
+
+    #[test]
+    fn signature_of_a_wrong_length_fails_the_check() {
+        let (_key, mut context) = trusted_issuer();
+        let check = verify_signature(&statement(json!({})), &mut context).unwrap();
+        assert_eq!(
+            check.message(),
+            "signature bytes are not a valid ES256 signature"
+        );
+        assert!(!check.passed());
+    }
+
+    #[test]
+    fn statement_signed_with_a_key_the_issuer_does_not_declare_fails_the_check() {
+        let (key, mut context) = trusted_issuer();
+        let mut statement = signed_statement("https://status.example.com", &key);
+        statement.kid.fragment = "assert-key-02".into();
+
+        let check = verify_signature(&statement, &mut context).unwrap();
+
+        assert!(matches!(check, Check::Fail(_)), "{check:?}");
+    }
+
+    #[test]
+    fn status_list_signed_by_another_key_is_rejected() {
+        let (_key, mut context) = trusted_issuer();
+        let jwt = signed_jwt(
+            &status_list_header(),
+            &status_list_payload(StatusValue::Valid),
+            &generate_ecdsa_key_pair().0,
+        );
+        assert!(matches!(
+            parse_and_verify_status_list("url", &jwt, &mut context),
+            Err(VerifyError::StatusListSignatureInvalid)
+        ));
+    }
+
+    #[test]
+    fn status_list_with_an_unacceptable_header_is_rejected() {
+        let (key, mut context) = trusted_issuer();
+        for (field, value) in [
+            ("alg", json!("none")),
+            ("alg", json!("EdDSA")),
+            ("kid", Value::Null),
+            (
+                "kid",
+                json!("did:webvh:QmOther:trust.example.com#assert-key-01"),
+            ),
+        ] {
+            let mut header = status_list_header();
+            header[field] = value;
+            let jwt = signed_jwt(&header, &status_list_payload(StatusValue::Valid), &key);
+            let result = parse_and_verify_status_list("url", &jwt, &mut context);
+            assert!(
+                matches!(result, Err(VerifyError::StatusListMalformed { .. })),
+                "{header}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_list_signed_with_an_undeclared_key_id_is_rejected() {
+        let (key, mut context) = trusted_issuer();
+        let mut header = status_list_header();
+        header["kid"] = json!("did:webvh:QmIssuer:trust.example.com#assert-key-02");
+        let jwt = signed_jwt(&header, &status_list_payload(StatusValue::Valid), &key);
+        assert!(matches!(
+            parse_and_verify_status_list("url", &jwt, &mut context),
+            Err(VerifyError::StatusListIssuerKey { .. })
+        ));
+    }
+
+    #[test]
+    fn signed_status_list_without_the_list_is_rejected() {
+        let (key, mut context) = trusted_issuer();
+        let jwt = signed_jwt(&status_list_header(), &json!({}), &key);
+        assert!(matches!(
+            parse_and_verify_status_list("url", &jwt, &mut context),
+            Err(VerifyError::StatusListMalformed { .. })
+        ));
+    }
+
+    #[test]
+    fn missing_status_list_is_an_error_not_a_verdict() {
+        let (key, mut context) = trusted_issuer();
+        let server = serve(ResponseTemplate::new(404), 1);
+        let statement = signed_statement(&server.uri(), &key);
+        assert!(matches!(
+            verify_one(&statement, NOW, &mut context),
+            Err(VerifyError::StatusListMalformed { .. })
+        ));
+    }
+
+    fn verify_args(trust_registry_url: Option<String>, trust_issuer: Option<DID>) -> VerifyArgs {
+        VerifyArgs {
+            did: DIDTarget::Did(did(SUBJECT)),
+            trust_registry_url,
+            trust_issuer,
+        }
+    }
+
+    #[test]
+    fn verify_needs_a_trust_registry_and_a_trust_issuer() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(directory.path()).unwrap();
+        assert!(matches!(
+            cmd_verify(&store, verify_args(None, Some(did(ISSUER)))),
+            Err(TrustError::TrustRegistryUrlMissing)
+        ));
+        let url = Some("https://trust-reg.invalid".to_string());
+        assert!(matches!(
+            cmd_verify(&store, verify_args(url, None)),
+            Err(TrustError::TrustIssuerMissing)
+        ));
+    }
+
+    #[test]
+    fn trust_registry_without_https_is_not_contacted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(directory.path()).unwrap();
+        let server = serve(ResponseTemplate::new(200), 0);
+        let args = verify_args(Some(server.uri()), Some(did(ISSUER)));
+        assert!(matches!(
+            cmd_verify(&store, args),
+            Err(TrustError::Registry(RegistryError::Transport(_)))
+        ));
     }
 }

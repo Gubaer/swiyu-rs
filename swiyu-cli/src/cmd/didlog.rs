@@ -432,4 +432,167 @@ mod tests {
         assert_eq!(persisted.raw_lines, vec![entry.to_string()]);
         assert_eq!(persisted.log.entries().len(), 1);
     }
+
+    // Two entries: genesis and one rotation.
+    const ROTATED_LOG: &str =
+        include_str!("../../../swiyu-core/tests/fixtures/valid_webvh_rotated_log.jsonl");
+
+    fn store_and_log() -> (tempfile::TempDir, KeyStore, PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let path = directory.path().join("did.jsonl");
+        fs::write(&path, ROTATED_LOG).unwrap();
+        (directory, store, path)
+    }
+
+    fn show_args(input: PathBuf, out: Option<PathBuf>) -> ShowArgs {
+        ShowArgs {
+            did: None,
+            input: Some(input),
+            out,
+            force: false,
+            raw: false,
+            pretty: false,
+        }
+    }
+
+    fn entry_args(input: PathBuf, at: Selector, out: Option<PathBuf>) -> EntryArgs {
+        EntryArgs {
+            did: None,
+            input: Some(input),
+            at,
+            out,
+            force: false,
+            raw: false,
+            pretty: false,
+        }
+    }
+
+    #[test]
+    fn show_saves_the_log_exactly_as_persisted() {
+        let (directory, store, input) = store_and_log();
+        let out = directory.path().join("copy.jsonl");
+
+        cmd_show(&store, show_args(input, Some(out.clone()))).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(out).unwrap().trim_end(),
+            ROTATED_LOG.trim_end()
+        );
+    }
+
+    #[test]
+    fn entry_saves_the_selected_entry() {
+        let (directory, store, input) = store_and_log();
+        let lines: Vec<&str> = ROTATED_LOG.lines().collect();
+        for (at, expected) in [
+            (Selector::Index(1), lines[0]),
+            (Selector::Index(2), lines[1]),
+            (Selector::Latest, lines[1]),
+        ] {
+            let out = directory.path().join("entry.json");
+            let mut args = entry_args(input.clone(), at, Some(out.clone()));
+            args.force = true;
+            cmd_entry(&store, args).unwrap();
+            assert_eq!(fs::read_to_string(out).unwrap().trim_end(), expected);
+        }
+    }
+
+    #[test]
+    fn entry_after_the_last_one_is_out_of_range() {
+        let (_directory, store, input) = store_and_log();
+        assert!(matches!(
+            cmd_entry(&store, entry_args(input, Selector::Index(3), None)),
+            Err(LogError::IndexOutOfRange { index: 3, total: 2 })
+        ));
+    }
+
+    #[test]
+    fn latest_entry_of_an_empty_log_is_out_of_range() {
+        let log = DIDLog::from_str("").unwrap();
+        assert!(matches!(
+            Selector::Latest.position_in(&log),
+            Err(LogError::IndexOutOfRange { total: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn pretty_output_names_every_entry() {
+        let (_directory, _store, input) = store_and_log();
+        let persisted = PersistedDIDLog::load(DIDLogSource::File(input)).unwrap();
+
+        let text = persisted.render(Format::Pretty);
+
+        for (index, entry) in persisted.log.entries().iter().enumerate() {
+            let heading = format!("# entry {} — {}\n", index + 1, entry.version_id());
+            assert!(text.contains(&heading), "{text}");
+        }
+    }
+
+    #[test]
+    fn conflicting_output_flags_are_rejected() {
+        let (_directory, store, input) = store_and_log();
+
+        let mut show = show_args(input.clone(), None);
+        show.raw = true;
+        show.pretty = true;
+        assert!(matches!(
+            cmd_show(&store, show),
+            Err(LogError::AmbiguousFormat)
+        ));
+        let mut show = show_args(input.clone(), None);
+        show.force = true;
+        assert!(matches!(
+            cmd_show(&store, show),
+            Err(LogError::ForceWithoutOut)
+        ));
+
+        let mut entry = entry_args(input.clone(), Selector::Latest, None);
+        entry.raw = true;
+        entry.pretty = true;
+        assert!(matches!(
+            cmd_entry(&store, entry),
+            Err(LogError::AmbiguousFormat)
+        ));
+        let mut entry = entry_args(input, Selector::Latest, None);
+        entry.force = true;
+        assert!(matches!(
+            cmd_entry(&store, entry),
+            Err(LogError::ForceWithoutOut)
+        ));
+    }
+
+    #[test]
+    fn did_and_input_cannot_be_combined() {
+        let (_directory, store, input) = store_and_log();
+        let did = DIDTarget::from_str("did:webvh:abc123:example.com").unwrap();
+        assert!(matches!(
+            DIDLogSource::from_args(&store, Some(did), Some(input)),
+            Err(LogError::AmbiguousSource)
+        ));
+    }
+
+    #[test]
+    fn missing_input_file_is_reported_with_its_path() {
+        let (directory, _store, _) = store_and_log();
+        let missing = directory.path().join("missing.jsonl");
+        match PersistedDIDLog::load(DIDLogSource::File(missing.clone())) {
+            Err(LogError::ReadInput { path, .. }) => assert_eq!(path, missing),
+            _ => panic!("expected ReadInput"),
+        }
+    }
+
+    #[test]
+    fn tampered_log_file_is_not_loaded() {
+        let (_directory, _store, input) = store_and_log();
+        fs::write(
+            &input,
+            ROTATED_LOG.replacen("auth-key-01", "auth-key-09", 1),
+        )
+        .unwrap();
+        assert!(matches!(
+            PersistedDIDLog::load(DIDLogSource::File(input)),
+            Err(LogError::Verification(_))
+        ));
+    }
 }

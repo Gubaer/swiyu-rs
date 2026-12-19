@@ -101,3 +101,69 @@ pub fn cmd_export(
     debug!("exported to {}", out.display());
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::str::FromStr;
+
+    use super::*;
+    use crate::crypto::{read_private_key_ecdsa, read_public_key_ecdsa};
+    use crate::keystore::StagedKeys;
+    use swiyu_core::did::DID;
+    use tempfile::TempDir;
+
+    fn store_with_entry() -> (TempDir, KeyStore, DIDTarget) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let did = DID::from_str("did:webvh:abc123:example.com").unwrap();
+        store.commit(StagedKeys::generate(), &did).unwrap();
+        (directory, store, DIDTarget::Did(did))
+    }
+
+    #[test]
+    fn exported_private_and_public_key_belong_together() {
+        let (directory, store, target) = store_with_entry();
+        let private_path = directory.path().join("private.pem");
+        let public_path = directory.path().join("public.pem");
+
+        let role = KeyRole::Assertion;
+        cmd_export(&store, &target, role, private_path.clone(), true, None).unwrap();
+        cmd_export(&store, &target, role, public_path.clone(), false, None).unwrap();
+
+        assert!(
+            !fs::read_to_string(&public_path)
+                .unwrap()
+                .contains("PRIVATE")
+        );
+        let private_key = read_private_key_ecdsa(&private_path).unwrap();
+        let public_key = read_public_key_ecdsa(&public_path).unwrap();
+        assert_eq!(*private_key.verifying_key(), public_key);
+    }
+
+    #[test]
+    fn exporting_an_unknown_version_fails_without_writing_a_file() {
+        let (directory, store, target) = store_with_entry();
+        let out = directory.path().join("key.pem");
+        for private in [true, false] {
+            let role = KeyRole::Authorized;
+            let result = cmd_export(&store, &target, role, out.clone(), private, Some(7));
+            assert!(matches!(result, Err(KeyStoreError::NotFound(_))));
+            assert!(!out.exists());
+        }
+    }
+
+    #[test]
+    fn unknown_target_is_not_found() {
+        let (_directory, store, _) = store_with_entry();
+        let unknown = DIDTarget::Hash("0123456789ab".into());
+        assert!(matches!(
+            cmd_versions(&store, &unknown),
+            Err(KeyStoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            cmd_show(&store, &unknown, None, None),
+            Err(KeyStoreError::NotFound(_))
+        ));
+    }
+}

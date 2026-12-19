@@ -275,6 +275,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::crypto::{generate_ecdsa_key_pair, write_private_key_ecdsa};
     use serde_json::Value;
 
     fn entry(id: &str, status: &str, created_at: Option<&str>) -> IdentifierEntry {
@@ -455,5 +456,43 @@ mod tests {
             choose_identifier_entry(entries, Some("missing")),
             Err(CreateError::IdentifierEntryNotFound(_))
         ));
+    }
+
+    #[test]
+    fn same_key_for_authentication_and_assertion_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let key_path = directory.path().join("key.pem");
+        write_private_key_ecdsa(&generate_ecdsa_key_pair().0, &key_path).unwrap();
+        let args = CreateArgs {
+            authentication_key: Some(key_path.clone()),
+            assertion_key: Some(key_path),
+            ..allocating_args(directory.path().join("did.jsonl"))
+        };
+        assert!(matches!(
+            cmd_create(&store, args),
+            Err(CreateError::IdenticalKeys)
+        ));
+    }
+
+    #[test]
+    fn create_without_registry_settings_is_refused_and_writes_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        let args = CreateArgs {
+            partner_id: None,
+            ..allocating_args(log_path.clone())
+        };
+        assert!(matches!(
+            cmd_create(&store, args),
+            Err(CreateError::RegistryArgs(
+                RegistryArgsError::PartnerIdMissing {
+                    no_publish_possible: false
+                }
+            ))
+        ));
+        assert!(!log_path.exists());
+        assert!(store.list().unwrap().is_empty());
     }
 }

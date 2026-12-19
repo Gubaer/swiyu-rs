@@ -921,4 +921,88 @@ mod tests {
             assert_eq!(jwk.crv(), Some("P-256"));
         }
     }
+
+    #[test]
+    fn fields_of_a_wrong_type_are_rejected() {
+        let wrong_fields = [
+            ("id", json!(1)),
+            ("profile_version", json!(1)),
+            ("alsoKnownAs", json!([1])),
+            ("controller", json!({})),
+            ("verificationMethod", json!("not an array")),
+            ("verificationMethod", json!(["not an object"])),
+            ("authentication", json!("not an array")),
+            ("assertionMethod", json!([1])),
+            ("service", json!("not an array")),
+            ("service", json!(["not an object"])),
+            (
+                "service",
+                json!([{ "id": "#s", "type": 1, "serviceEndpoint": "https://a" }]),
+            ),
+            (
+                "service",
+                json!([{ "id": "#s", "type": [1], "serviceEndpoint": "https://a" }]),
+            ),
+        ];
+        for (field, value) in wrong_fields {
+            let mut document = sample_doc_json();
+            document[field] = value.clone();
+            assert!(
+                matches!(
+                    DIDDoc::try_from(&document),
+                    Err(DIDDocError::InvalidFieldType(_))
+                ),
+                "{field} = {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_fields_are_rejected() {
+        let incomplete_fields = [
+            (
+                "verificationMethod",
+                json!([{ "id": "#k", "type": "JsonWebKey2020", "controller": "did:example:a" }]),
+            ),
+            (
+                "service",
+                json!([{ "id": "#s", "serviceEndpoint": "https://a" }]),
+            ),
+            ("service", json!([{ "id": "#s", "type": "LinkedDomains" }])),
+        ];
+        for (field, value) in incomplete_fields {
+            let mut document = sample_doc_json();
+            document[field] = value.clone();
+            assert!(
+                matches!(
+                    DIDDoc::try_from(&document),
+                    Err(DIDDocError::MissingField(_))
+                ),
+                "{field} = {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_verification_relationship_round_trips() {
+        let mut document = sample_doc_json();
+        for relationship in [
+            "assertionMethod",
+            "keyAgreement",
+            "capabilityInvocation",
+            "capabilityDelegation",
+        ] {
+            document[relationship] =
+                json!([format!("did:webvh:abc123:example.com#{relationship}")]);
+        }
+        document["controller"] = json!(["did:webvh:abc123:a.com", "did:webvh:abc123:b.com"]);
+
+        let parsed = DIDDoc::try_from(&document).unwrap();
+
+        let expected = VerificationMethodOrRef::Reference(
+            "did:webvh:abc123:example.com#capabilityInvocation".into(),
+        );
+        assert_eq!(parsed.capability_invocation(), [expected]);
+        assert_eq!(Value::from(parsed), document);
+    }
 }

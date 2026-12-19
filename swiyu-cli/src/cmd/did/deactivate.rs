@@ -49,36 +49,13 @@ pub fn cmd_deactivate(store: &KeyStore, args: LogUpdateArgs) -> Result<(), Deact
 mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
-    use crate::cmd::did::{CreateArgs, cmd_create};
+    use crate::cmd::did::create_did;
     use serde_json::{Value, json};
     use std::fs;
     use std::path::Path;
     use std::str::FromStr;
     use swiyu_core::did::DID;
     use swiyu_core::didlog::DIDLog;
-
-    fn create_did(store: &KeyStore, log_path: &Path) {
-        cmd_create(
-            store,
-            CreateArgs {
-                log_url: Some(
-                    "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
-                        .into(),
-                ),
-                partner_id: None,
-                registry_url: None,
-                entry_id: None,
-                allocate: false,
-                no_publish: false,
-                out: log_path.to_path_buf(),
-                force: false,
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-            },
-        )
-        .unwrap();
-    }
 
     fn deactivate_args(log_path: &Path) -> LogUpdateArgs {
         LogUpdateArgs {

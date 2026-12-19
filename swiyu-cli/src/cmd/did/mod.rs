@@ -339,9 +339,36 @@ fn version_time(previous: Option<&str>) -> String {
     candidate.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+// Creates a DID without contacting the registry, for the tests of the `did` subcommands.
+#[cfg(test)]
+pub(crate) fn create_did(store: &KeyStore, log_path: &Path) {
+    cmd_create(
+        store,
+        CreateArgs {
+            log_url: Some(
+                "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
+                    .into(),
+            ),
+            partner_id: None,
+            registry_url: None,
+            entry_id: None,
+            allocate: false,
+            no_publish: false,
+            out: log_path.to_path_buf(),
+            force: false,
+            authorized_key: None,
+            authentication_key: None,
+            assertion_key: None,
+        },
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::str::FromStr;
 
     #[test]
     fn version_time_without_previous_is_in_the_past_in_whole_seconds() {
@@ -358,5 +385,77 @@ mod tests {
         let previous = "2099-01-01T00:00:00Z";
         let text = version_time(Some(previous));
         assert_eq!(text, "2099-01-01T00:00:01Z");
+    }
+
+    fn store_and_log_path() -> (tempfile::TempDir, KeyStore, PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        (directory, store, log_path)
+    }
+
+    fn local_args(log_path: &Path) -> LogUpdateArgs {
+        LogUpdateArgs {
+            did: None,
+            input: Some(log_path.to_path_buf()),
+            out: None,
+            force: false,
+            no_publish: true,
+            partner_id: None,
+            registry_url: None,
+        }
+    }
+
+    #[test]
+    fn update_that_would_be_discarded_is_refused() {
+        let (_directory, store, log_path) = store_and_log_path();
+        let args = LogUpdateArgs {
+            did: Some(DIDTarget::from_str("did:webvh:abc123:example.com").unwrap()),
+            input: None,
+            ..local_args(&log_path)
+        };
+        assert!(matches!(
+            LogUpdate::prepare(&store, args),
+            Err(LogUpdateError::NoTarget)
+        ));
+    }
+
+    #[test]
+    fn publishing_needs_a_registry_url() {
+        let (_directory, store, log_path) = store_and_log_path();
+        let args = LogUpdateArgs {
+            no_publish: false,
+            partner_id: Some("partner".into()),
+            ..local_args(&log_path)
+        };
+        assert!(matches!(
+            LogUpdate::prepare(&store, args),
+            Err(LogUpdateError::RegistryArgs(
+                RegistryArgsError::RegistryUrlMissing {
+                    no_publish_possible: true
+                }
+            ))
+        ));
+    }
+
+    #[test]
+    fn empty_log_cannot_be_updated() {
+        let (_directory, store, log_path) = store_and_log_path();
+        fs::write(&log_path, "").unwrap();
+        assert!(matches!(
+            LogUpdate::prepare(&store, local_args(&log_path)),
+            Err(LogUpdateError::EmptyLog)
+        ));
+    }
+
+    #[test]
+    fn log_of_a_did_without_keys_cannot_be_updated() {
+        let (directory, store, log_path) = store_and_log_path();
+        create_did(&store, &log_path);
+        let other_store = KeyStore::open_or_create(&directory.path().join("other")).unwrap();
+        assert!(matches!(
+            LogUpdate::prepare(&other_store, local_args(&log_path)),
+            Err(LogUpdateError::KeyStoreMiss(_))
+        ));
     }
 }

@@ -127,3 +127,66 @@ pub(crate) fn write_pending_log(content: &str) -> Result<PathBuf, WriteLogError>
         max: MAX_PENDING_INDEX,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_file_is_only_overwritten_with_force() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("out.txt");
+        fs::write(&path, "before").unwrap();
+
+        assert!(matches!(
+            write_output("after", Some(&path), false),
+            Err(OutputError::FileExists { .. })
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "before");
+
+        write_output("after", Some(&path), true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+    }
+
+    #[test]
+    fn check_output_leaves_an_existing_file_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("out.txt");
+        fs::write(&path, "before").unwrap();
+
+        check_output(&path, true).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "before");
+    }
+
+    #[test]
+    fn log_goes_to_out_and_leaves_the_source_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("did.jsonl");
+        let out = directory.path().join("updated.jsonl");
+        fs::write(&source, "before").unwrap();
+
+        let written_to = write_log("after", Some(&source), Some(&out), false).unwrap();
+
+        assert_eq!(written_to, Some(out.clone()));
+        assert_eq!(fs::read_to_string(&out).unwrap(), "after");
+        assert_eq!(fs::read_to_string(&source).unwrap(), "before");
+    }
+
+    #[test]
+    fn log_without_out_goes_back_to_the_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("did.jsonl");
+        fs::write(&source, "before").unwrap();
+
+        let written_to = write_log("after", Some(&source), None, false).unwrap();
+
+        assert_eq!(written_to, Some(source.clone()));
+        assert_eq!(fs::read_to_string(&source).unwrap(), "after");
+    }
+
+    #[test]
+    fn log_without_out_and_source_is_not_written() {
+        assert_eq!(write_log("content", None, None, false).unwrap(), None);
+    }
+}

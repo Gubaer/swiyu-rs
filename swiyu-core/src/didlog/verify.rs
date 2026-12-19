@@ -540,4 +540,154 @@ mod tests {
         let other = DID::from_str(&TOOLBOX_DID.replace("2b8e9049", "3b8e9049")).unwrap();
         assert!(log.verify(&other).is_err());
     }
+
+    fn verify_genesis(entry: &Value, did: &DID) -> Result<(), DIDLogVerifyError> {
+        DIDLog::from_str(&entry.to_string()).unwrap().verify(did)
+    }
+
+    // Verifies an otherwise valid genesis entry whose proof field `name` is set to `value`. The
+    // proof is not part of the entry hash, so the verifier gets as far as checking the proof.
+    fn verify_with_proof_field(name: &str, value: Value) -> DIDLogVerifyError {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["proof"][0][name] = value;
+        verify_genesis(&entry, &did).unwrap_err()
+    }
+
+    #[test]
+    fn did_without_scid_is_rejected() {
+        let did = DID::from_str("did:webvh::example.com").unwrap();
+        assert!(matches!(
+            load_valid().verify(&did),
+            Err(DIDLogVerifyError::DidWithoutScid { .. })
+        ));
+    }
+
+    #[test]
+    fn genesis_without_update_keys_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["parameters"]
+            .as_object_mut()
+            .unwrap()
+            .remove("updateKeys");
+        assert!(matches!(
+            verify_genesis(&entry, &did),
+            Err(DIDLogVerifyError::MissingGenesisUpdateKeys)
+        ));
+    }
+
+    #[test]
+    fn document_without_id_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["state"].as_object_mut().unwrap().remove("id");
+        assert!(matches!(
+            verify_genesis(&entry, &did),
+            Err(DIDLogVerifyError::MalformedEntry { entry: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn log_with_a_missing_entry_is_rejected() {
+        let genesis = VALID_LOG.lines().next().unwrap();
+        let log = DIDLog::from_str(&format!("{genesis}\n{genesis}\n")).unwrap();
+        assert!(matches!(
+            log.verify(&valid_did()),
+            Err(DIDLogVerifyError::VersionIdSequenceMismatch {
+                entry: 1,
+                expected_seq: 2,
+                ..
+            })
+        ));
+    }
+
+    // An attacker can recompute the entry hash of a changed genesis entry, but then the SCID in
+    // the DID no longer matches.
+    #[test]
+    fn changed_genesis_with_a_recomputed_entry_hash_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["versionTime"] = json!("2026-05-05T09:00:00Z");
+        let mut hash_input = entry.clone();
+        strip_proof_slot(&mut hash_input);
+        set_version_id(&mut hash_input, did.scid().unwrap());
+        let entry_hash = derive_entry_hash(&hash_input);
+        set_version_id(&mut entry, &format!("1-{entry_hash}"));
+
+        assert!(matches!(
+            verify_genesis(&entry, &did),
+            Err(DIDLogVerifyError::ScidMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn entry_without_proof_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["proof"] = json!([]);
+        assert!(matches!(
+            verify_genesis(&entry, &did),
+            Err(DIDLogVerifyError::MissingProof(0))
+        ));
+    }
+
+    #[test]
+    fn proof_that_is_not_an_object_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["proof"] = json!(["not a proof"]);
+        assert!(matches!(
+            verify_genesis(&entry, &did),
+            Err(DIDLogVerifyError::MalformedProof { entry: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn proof_with_another_cryptosuite_is_rejected() {
+        let error = verify_with_proof_field("cryptosuite", json!("ecdsa-jcs-2019"));
+        assert!(
+            matches!(error, DIDLogVerifyError::InvalidProof { entry: 0, .. }),
+            "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn proof_key_that_is_not_a_did_key_is_rejected() {
+        let error =
+            verify_with_proof_field("verificationMethod", json!("did:webvh:abc:example.com#key"));
+        assert!(
+            matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
+            "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn proof_by_a_key_outside_the_update_keys_is_rejected() {
+        let stranger = SigningKey::from_bytes(&[8u8; 32]);
+        let multikey = ed25519_verifying_key_to_multikey(stranger.verifying_key().as_bytes());
+        let error = verify_with_proof_field(
+            "verificationMethod",
+            json!(format!("did:key:{multikey}#{multikey}")),
+        );
+        assert!(
+            matches!(
+                error,
+                DIDLogVerifyError::ProofKeyNotAuthorized { entry: 0, .. }
+            ),
+            "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn proof_value_that_is_not_base58btc_is_rejected() {
+        let error = verify_with_proof_field("proofValue", json!("z0OIl"));
+        assert!(
+            matches!(error, DIDLogVerifyError::InvalidProof { entry: 0, .. }),
+            "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn proof_value_with_a_wrong_length_is_rejected() {
+        let error = verify_with_proof_field("proofValue", json!(encode_base58btc(&[1u8; 63])));
+        assert!(
+            matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
+            "got {error:?}"
+        );
+    }
 }
