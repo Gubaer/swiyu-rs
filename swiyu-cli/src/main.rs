@@ -191,7 +191,8 @@ enum PopCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Verify a Proof of Possession (PoP) JWT against a DID's keys.
+    /// Verify a Proof of Possession (PoP) JWT against a DID's keys. A PoP signed with the
+    /// authorized key needs --did or --input.
     Verify {
         /// The JWT to verify, passed inline.
         #[arg(long, conflicts_with = "jwt_file")]
@@ -201,7 +202,8 @@ enum PopCommand {
         jwt_file: Option<PathBuf>,
         #[command(flatten)]
         source: DidOrInputArgs,
-        /// Expected nonce; if given, payload.nonce must match exactly.
+        /// Expected nonce; if given, payload.nonce must match exactly. Without it, a replayed PoP
+        /// is not detected.
         #[arg(long)]
         nonce: Option<String>,
         /// Skip the `exp` freshness check.

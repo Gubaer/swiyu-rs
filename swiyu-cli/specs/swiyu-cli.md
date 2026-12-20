@@ -737,7 +737,7 @@ Symmetric with `pop create`: a JWT produced by `pop create` round-trips through 
 | `--jwt-file <path>` | one of these two | — | Path to a file containing the JWT. Useful when the JWT is too long for the command line, or when scripting. Mutually exclusive with `--jwt`. |
 | `--did <hash-or-did>` | no | — | 12-character BLAKE3 hash *or* full DID. Resolves to an HTTPS URL and fetches the DID log via the same code path as `log show --did`. Mutually exclusive with `--input`. |
 | `--input <path>` | no | — | Read the DID log from a local file. Mutually exclusive with `--did`. |
-| `--nonce <string>` | no | — | If present, `payload.nonce` must equal this exactly. Without it, the nonce is reported but not enforced. |
+| `--nonce <string>` | no | — | If present, `payload.nonce` must equal this exactly. Without it, the nonce is reported but not enforced, and a warning on stderr says that a replayed PoP is not detected. |
 | `--allow-expired` | no | off | Skip the `exp` freshness check. By default, JWTs whose `exp` is at or before the current time are rejected. |
 
 #### kid resolution
@@ -746,11 +746,10 @@ The `kid` in the JWT header takes one of two shapes:
 
 - **`did:key:<multikey>#<multikey>`** — the kid encodes the verifying key directly. The
   multikey decodes to an Ed25519 public key (P-256 reserved). The `iss` cross-check and the
-  multikey-vs-`updateKeys` check depend on whether `--did` / `--input` is supplied:
+  multikey-vs-`updateKeys` check need the DID log:
 
-  - **Without `--did` / `--input`**: signature is verified self-contained, and `payload.iss`
-    is reported but **not** cross-checked. The verifier is responsible for any out-of-band
-    identity binding (e.g. checking the multikey against a registry record).
+  - **Without `--did` / `--input`**: rejected. Anyone can create a key and claim any DID in
+    `payload.iss`, so the signature alone proves nothing about the DID.
   - **With `--did` / `--input`**: the log is loaded; the kid's multikey **must** appear in
     the latest entry's `parameters.updateKeys`, and `payload.iss` **must** equal the log's
     DID. This binds the PoP to a specific DID's update authority.
@@ -774,15 +773,15 @@ Checks run fail-closed in this order; the first failure aborts:
 2. `header.alg` is one of `EdDSA` or `ES256`. **`alg: "none"` and any other algorithm are
    rejected.**
 3. `header.kid` parses into one of the two supported shapes.
-4. **kid resolution** per the chain above. For `did:key` kids with `--did`/`--input`, this
-   includes verifying the multikey is in the log's `parameters.updateKeys`.
+4. **kid resolution** per the chain above. For `did:key` kids, this requires
+   `--did`/`--input` and includes verifying the multikey is in the log's
+   `parameters.updateKeys`.
 5. `header.alg` matches the resolved key type (`EdDSA` ↔ Ed25519, `ES256` ↔ P-256).
 6. The signature verifies over `<base64url-header>.<base64url-payload>` with the resolved
    verifying key.
 7. `iss` cross-check:
     - For `<did>#<fragment>` kids: `payload.iss == kid_did`.
-    - For `did:key` kids with `--did`/`--input`: `payload.iss == log_did`.
-    - For `did:key` kids without `--did`/`--input`: skipped (informational only).
+    - For `did:key` kids: `payload.iss == log_did`.
 8. Unless `--allow-expired`: `payload.exp > now` (Unix seconds).
 9. `payload.iat <= now + 60` (a 60-second clock-skew tolerance).
 10. If `--nonce <expected>` is given: `payload.nonce == expected`.
@@ -790,8 +789,8 @@ Checks run fail-closed in this order; the first failure aborts:
 The cross-check at step 7 prevents *confused-deputy* errors: a JWT signed with key K bound
 to DID A but claiming `iss = B` would otherwise let a verifier inadvertently vouch for B's
 identity. For `<did>#<fragment>` kids the binding is intrinsic (kid encodes the DID); for
-`did:key` kids, the binding requires looking up the log — which is why `iss` enforcement
-for `did:key` only kicks in when a log source is provided.
+`did:key` kids, the binding requires looking up the log — which is why they are
+rejected without a log source.
 
 #### Output
 
@@ -1261,6 +1260,7 @@ code. No stack traces or internal details are shown to the user.
 | `alg` and key type disagree            | 1         | `error: alg '<alg>' does not match key type <key-type>`        |
 | Signature verification failed          | 1         | `error: signature verification failed`                         |
 | `iss` disagrees with expected DID      | 1         | `error: payload.iss '<iss>' does not match expected '<did>'`   |
+| `did:key` PoP without `--did`/`--input` | 1 | `error: the PoP is signed with a did:key, which does not prove that it belongs to the DID in payload.iss; pass --did or --input` |
 | `did:key` multikey not in `parameters.updateKeys` | 1 | `error: did:key multikey is not present in the latest entry's parameters.updateKeys of '<did>'` |
 | `trust lookup`: no statements (registry returned an empty `content`) | 1 | (none — empty stdout, message on stderr) |
 | `trust lookup`: `--trust-registry-url` and `SWIYU_TRUST_REGISTRY_URL` both unset | 2 | `error: --trust-registry-url or SWIYU_TRUST_REGISTRY_URL is required` |

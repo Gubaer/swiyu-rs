@@ -179,12 +179,13 @@ swiyu-cli pop create --did did:webvh:Qmb7D2murY... \
     --role authorized --nonce "<challenge>" --out pop.jwt
 ```
 
-Verify a PoP — checks signature, freshness, and (optionally) the nonce. For a
-PoP signed with the authorized key, also verifies the multikey against the
-DID's `parameters.updateKeys` when a log source is supplied:
+Verify a PoP — checks signature, issuer, freshness, and the nonce if one is
+given. Without `--nonce`, a replayed PoP is not detected. A PoP signed with the
+authorized key needs `--did` or `--input`, because only the DID log
+(`parameters.updateKeys`) proves that the key belongs to the DID:
 
 ```sh
-# Verify a PoP from a string.
+# Verify a PoP from a string, with the keys of a DID in the local key store.
 swiyu-cli pop verify --jwt "$(cat pop.jwt)"
 
 # Verify against a fresh registry fetch, with an expected nonce.

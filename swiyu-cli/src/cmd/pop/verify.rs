@@ -58,6 +58,10 @@ pub enum VerifyPopError {
         "did:key multikey is not present in the latest entry's parameters.updateKeys of '{source_did}'"
     )]
     MultikeyNotInUpdateKeys { source_did: DID },
+    #[error(
+        "the PoP is signed with a did:key, which does not prove that it belongs to the DID in payload.iss; pass --did or --input"
+    )]
+    DIDLogRequired,
     #[error("JWT expired at {exp_iso} ({delta} ago)")]
     Expired { exp_iso: String, delta: String },
     #[error("JWT has iat in the future ({delta} ahead)")]
@@ -176,11 +180,9 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         .and_then(Value::as_str)
         .ok_or_else(|| VerifyPopError::JwtMalformed("missing 'iss' in payload".into()))?;
 
-    if let Some(expected) = &context.iss_constraint
-        && iss != expected.to_string()
-    {
+    if iss != context.expected_issuer.to_string() {
         return Err(VerifyPopError::IssMismatch {
-            expected: Box::new(expected.clone()),
+            expected: Box::new(context.expected_issuer),
             iss: iss.to_string(),
         });
     }
@@ -222,6 +224,9 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         });
     }
 
+    if args.nonce.is_none() {
+        eprintln!("warning: no --nonce given, so a replayed PoP is not detected");
+    }
     print_summary(&Summary {
         alg,
         kid: &kid,
@@ -248,8 +253,8 @@ struct Summary<'a> {
 
 struct Context {
     key: VerifyingKey,
-    // Some(did): `payload.iss` must be this DID; None: iss is informational.
-    iss_constraint: Option<DID>,
+    // `payload.iss` must be this DID.
+    expected_issuer: DID,
 }
 
 fn resolve_context(
@@ -260,7 +265,8 @@ fn resolve_context(
 ) -> Result<Context, VerifyPopError> {
     let has_did_log = args.did.is_some() || args.input.is_some();
     match key_id {
-        KeyId::DidKey(multikey) if has_did_log => {
+        KeyId::DidKey(_) if !has_did_log => Err(VerifyPopError::DIDLogRequired),
+        KeyId::DidKey(multikey) => {
             let key = VerifyingKey::try_from(
                 &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
             )?;
@@ -273,21 +279,12 @@ fn resolve_context(
             let update_keys = loaded.log.update_keys();
             if !update_keys.iter().any(|k| k == multikey) {
                 return Err(VerifyPopError::MultikeyNotInUpdateKeys {
-                    source_did: log_did.clone(),
+                    source_did: log_did,
                 });
             }
             Ok(Context {
                 key,
-                iss_constraint: Some(log_did),
-            })
-        }
-        KeyId::DidKey(multikey) => {
-            let key = VerifyingKey::try_from(
-                &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
-            )?;
-            Ok(Context {
-                key,
-                iss_constraint: None,
+                expected_issuer: log_did,
             })
         }
         KeyId::Method(VerificationMethodId { did: kid_did, .. }) if has_did_log => {
@@ -310,7 +307,7 @@ fn resolve_context(
             let key = VerifyingKey::try_from(method)?;
             Ok(Context {
                 key,
-                iss_constraint: Some(kid_did.clone()),
+                expected_issuer: kid_did.clone(),
             })
         }
         KeyId::Method(VerificationMethodId {
@@ -320,7 +317,7 @@ fn resolve_context(
             let key = resolve_via_keystore(store, kid_did, fragment, kid)?;
             Ok(Context {
                 key,
-                iss_constraint: Some(kid_did.clone()),
+                expected_issuer: kid_did.clone(),
             })
         }
     }
@@ -504,12 +501,12 @@ mod tests {
     }
 
     #[test]
-    fn ed25519_did_key_self_contained() {
-        // Without --did/--input, did:key kids are self-contained: signature only,
-        // iss is informational.
+    fn ed25519_did_key_without_a_did_log_is_rejected() {
+        // Anyone can sign with a new key and claim any DID as the issuer.
         let (_dir, store, entry) = make_store();
         let jwt = produce_jwt(&store, &entry, None, KeyRole::Authorized, "nonce-1", 3600);
-        cmd_verify_pop(&store, args(&jwt)).expect("must verify");
+        let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
+        assert!(matches!(err, VerifyPopError::DIDLogRequired));
     }
 
     #[test]
