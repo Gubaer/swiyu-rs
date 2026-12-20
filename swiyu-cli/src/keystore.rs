@@ -282,7 +282,6 @@ impl KeyStoreEntry {
     }
 
     fn write_snapshot(&self, version: u32, staged: StagedKeys) -> KeyStoreResult<()> {
-        fs::create_dir_all(self.snapshot_dir(version))?;
         let private = true;
         let public = false;
         write_private_key_eddsa(
@@ -401,7 +400,7 @@ impl KeyStore {
             entry_dir,
         };
         entry.write_snapshot(1, staged)?;
-        fs::write(entry.entry_dir.join("did.txt"), &did_str)?;
+        atomic_file::write(&entry.entry_dir.join("did.txt"), did_str.as_bytes())?;
         Ok(entry)
     }
 

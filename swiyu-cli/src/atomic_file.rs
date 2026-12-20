@@ -1,5 +1,7 @@
 //! Safe, owner-only file writes for key files, the token cache and DID logs.
 
+#[cfg(unix)]
+use std::fs::File;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 #[cfg(unix)]
@@ -7,22 +9,61 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 /// Writes `contents` to `path`, replacing any existing file atomically, so a
-/// reader sees either the old or the new contents, never a truncated file.
+/// reader sees either the old or the new contents, never a truncated file. The
+/// contents are flushed to disk, so this also holds after a power failure.
 ///
 /// The parent directory is created if it is missing. On Unix the file has mode
 /// 0600 from the moment it exists. On Windows it gets default permissions; the
 /// user profile directory is not readable by other local accounts by default.
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    fs::create_dir_all(directory)?;
+    let directory = parent_directory(path);
+    create_directory(directory)?;
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
     file.write_all(contents)?;
+    // Before the rename: otherwise the new name could point to an empty file after a crash.
+    file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
+    sync_directory(directory);
     Ok(())
 }
+
+fn parent_directory(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+// Like `fs::create_dir_all`, but flushes every new directory's entry in its parent to disk.
+fn create_directory(directory: &Path) -> io::Result<()> {
+    if directory.is_dir() {
+        return Ok(());
+    }
+    let parent = parent_directory(directory);
+    create_directory(parent)?;
+    match fs::create_dir(directory) {
+        Ok(()) => {
+            sync_directory(parent);
+            Ok(())
+        }
+        // Another process was faster.
+        Err(_) if directory.is_dir() => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+// Flushes the names of the files in `directory`, e.g. after a rename. The file is already in place
+// and some file systems do not support this, so a failure is not reported.
+#[cfg(unix)]
+fn sync_directory(directory: &Path) {
+    if let Ok(handle) = File::open(directory) {
+        let _ = handle.sync_all();
+    }
+}
+
+// Windows cannot flush a directory.
+#[cfg(not(unix))]
+fn sync_directory(_: &Path) {}
 
 /// Writes `contents` to `path` and flushes them to disk. Fails if the file
 /// already exists.
@@ -37,7 +78,9 @@ pub fn write_new(path: &Path, contents: &[u8]) -> io::Result<()> {
     options.mode(0o600);
     let mut file = options.open(path)?;
     file.write_all(contents)?;
-    file.sync_all()
+    file.sync_all()?;
+    sync_directory(parent_directory(path));
+    Ok(())
 }
 
 #[cfg(test)]

@@ -453,7 +453,7 @@ error.
 |---|---|
 | `--out <file>` | Write the **full updated log** to this path. |
 | `--force` | Allow `--out` to overwrite an existing file. |
-| _(no `--out`, with `--input` or default)_ | Append to the source file in place via temp-file-and-rename, so a crash mid-write cannot corrupt the existing log. |
+| _(no `--out`, with `--input` or default)_ | Append to the source file in place via temp-file-and-rename, flushed to disk, so a crash mid-write cannot corrupt the existing log. |
 | _(no `--out`, with `--did`)_ | The new log is **not** written to any local file. Persistence relies on the registry publish — see *Publish* below. |
 
 #### Publish
