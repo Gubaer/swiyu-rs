@@ -81,14 +81,14 @@ Follow section 2 *Subscribe to Swiyu Trust Infrastructure APIs* of the cookbook 
 
 ## Configure `swiyu-cli`
 
-* copy `.env.example` to `.env`
+* in the repository, copy `swiyu-cli/.env.example` to `swiyu-cli/.env`
 * edit `.env` and fill in `SWIYU_PARTNER_ID` and the credentials `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, and `SWIYU_BOOTSTRAP_REFRESH_TOKEN` from the previous steps (the names follow the SWIYU onboarding cookbook; `.env.example` explains the API-specific sets that override them)
 * the URLs of the Sandbox (Public Beta) — `SWIYU_TOKEN_URL`, the identifier and trust registry URLs — and the DID of the SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID`) are already filled in
 
 If you work with `direnv`, it automatically populates environment variables from `.env`. Otherwise, load `.env` manually. `.env` sets plain shell variables; `set -a` exports them, so that `swiyu-cli` sees them:
 
 ```bash
-set -a; source .env; set +a
+set -a; source swiyu-cli/.env; set +a
 ```
 
 ## Create a DID for kacon gmbh
