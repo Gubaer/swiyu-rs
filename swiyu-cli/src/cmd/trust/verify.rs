@@ -2,14 +2,14 @@ use std::collections::HashMap;
 use std::str::FromStr;
 
 use reqwest::blocking::Client;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use swiyu_core::key_id::VerificationMethodId;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDoc;
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{ALG_ES256, CompactJws, JwsVerifyError, VerifyingKey};
-use swiyu_core::statuslist::{StatusList, StatusValue};
+use swiyu_core::statuslist::{STATUSLIST_JWT_TYP, StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -181,7 +181,7 @@ fn verify_one<'s>(
 
     // The status list is only meaningful if the signature is trusted.
     let status_check = if signature_check.passed() {
-        check_status(statement, context)?
+        check_status(statement, now, context)?
     } else {
         Check::Skip("(would only matter if signature were trusted)".into())
     };
@@ -297,10 +297,11 @@ fn check_freshness(statement: &IdentityTrustStatement, now: u64) -> Check {
 
 fn check_status(
     statement: &IdentityTrustStatement,
+    now: u64,
     context: &mut VerifyContext,
 ) -> Result<Check, VerifyError> {
     let pointer = &statement.status;
-    let list = load_status_list(pointer.uri(), context)?;
+    let list = load_status_list(pointer.uri(), now, context)?;
     let bits = list.bits();
     let idx = pointer.idx();
     Ok(match list.value_at(idx)? {
@@ -366,6 +367,7 @@ fn find_verifying_key(
 
 fn load_status_list<'a>(
     url: &str,
+    now: u64,
     context: &'a mut VerifyContext,
 ) -> Result<&'a StatusList, VerifyError> {
     if !context.status_lists.contains_key(url) {
@@ -378,7 +380,7 @@ fn load_status_list<'a>(
                 });
             }
         };
-        let list = parse_and_verify_status_list(url, text.trim(), context)?;
+        let list = parse_and_verify_status_list(url, text.trim(), now, context)?;
         context.status_lists.insert(url.to_string(), list);
     }
     Ok(context.status_lists.get(url).expect("just inserted"))
@@ -387,6 +389,7 @@ fn load_status_list<'a>(
 fn parse_and_verify_status_list(
     url: &str,
     jwt: &str,
+    now: u64,
     context: &mut VerifyContext,
 ) -> Result<StatusList, VerifyError> {
     let CompactJws {
@@ -398,6 +401,17 @@ fn parse_and_verify_status_list(
         url: url.to_string(),
         source,
     })?;
+
+    let typ = header
+        .get("typ")
+        .and_then(Value::as_str)
+        .unwrap_or("(missing)");
+    if typ != STATUSLIST_JWT_TYP {
+        return Err(VerifyError::StatusListMalformed {
+            url: url.to_string(),
+            reason: format!("unexpected typ '{typ}' (expected {STATUSLIST_JWT_TYP})"),
+        });
+    }
 
     // The status list must be signed by the statement's issuer. A status list
     // is only checked for a statement whose issuer is the expected one.
@@ -443,6 +457,8 @@ fn parse_and_verify_status_list(
         .verify(signing_input.as_bytes(), &signature)
         .map_err(|_| VerifyError::StatusListSignatureInvalid)?;
 
+    check_status_list_claims(url, &payload, now)?;
+
     // Decode + decompress + bit-width validate via core. Errors propagate as
     // TrustError::StatusList(StatusListError) through `?`.
     let inner = payload
@@ -452,6 +468,49 @@ fn parse_and_verify_status_list(
             reason: "payload is missing the `status_list` member".to_string(),
         })?;
     Ok(StatusList::try_from(inner)?)
+}
+
+// The signature alone would let a registry hide a revocation by serving an outdated list, or
+// another list of the same issuer.
+fn check_status_list_claims(
+    url: &str,
+    payload: &Map<String, Value>,
+    now: u64,
+) -> Result<(), VerifyError> {
+    let not_usable = |reason: String| VerifyError::StatusListNotUsable {
+        url: url.to_string(),
+        reason,
+    };
+
+    let sub = payload
+        .get("sub")
+        .and_then(Value::as_str)
+        .ok_or_else(|| not_usable("missing 'sub' in payload".into()))?;
+    if sub != url {
+        return Err(not_usable(format!("it was issued for '{sub}'")));
+    }
+    let expires = payload
+        .get("exp")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| not_usable("missing or non-numeric 'exp' in payload".into()))?;
+    if now >= expires {
+        return Err(not_usable(format!(
+            "expired at {}",
+            unix_time::iso8601(expires)
+        )));
+    }
+    if let Some(not_before) = payload.get("nbf") {
+        let not_before = not_before
+            .as_u64()
+            .ok_or_else(|| not_usable("non-numeric 'nbf' in payload".into()))?;
+        if now < not_before {
+            return Err(not_usable(format!(
+                "not valid before {}",
+                unix_time::iso8601(not_before)
+            )));
+        }
+    }
+    Ok(())
 }
 
 // ── Output ───────────────────────────────────────────────────────────────────
@@ -722,10 +781,15 @@ mod tests {
         json!({ "typ": "statuslist+jwt", "alg": "ES256", "kid": ISSUER_KEY_ID })
     }
 
-    fn status_list_payload(status: StatusValue) -> Value {
+    fn status_list_payload(url: &str, status: StatusValue) -> Value {
         let mut list = StatusList::new(2, 16).unwrap();
         list.set_at(STATUS_INDEX, status).unwrap();
-        json!({ "status_list": Value::from(&list) })
+        json!({
+            "sub": url,
+            "nbf": NOW - 3600,
+            "exp": NOW + 3600,
+            "status_list": Value::from(&list),
+        })
     }
 
     fn signed_jwt(header: &Value, payload: &Value, key: &SigningKey) -> String {
@@ -736,6 +800,22 @@ mod tests {
         );
         let signature = URL_SAFE_NO_PAD.encode(sign(&signing_input, key));
         format!("{signing_input}.{signature}")
+    }
+
+    // Serves a status list signed with `key`. It is issued for the URL of the server, which is only
+    // known once the server runs.
+    fn serve_status_list(status: StatusValue, key: &SigningKey) -> MockServer {
+        block_on(async {
+            let server = MockServer::start().await;
+            let payload = status_list_payload(&server.uri(), status);
+            let jwt = signed_jwt(&status_list_header(), &payload, key);
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(jwt))
+                .expect(1)
+                .mount(&server)
+                .await;
+            server
+        })
     }
 
     // The server fails the test if it is not called exactly `expected_calls` times.
@@ -754,12 +834,7 @@ mod tests {
     #[test]
     fn valid_statement_of_the_trusted_issuer_is_trusted() {
         let (key, mut context) = trusted_issuer();
-        let jwt = signed_jwt(
-            &status_list_header(),
-            &status_list_payload(StatusValue::Valid),
-            &key,
-        );
-        let server = serve(ResponseTemplate::new(200).set_body_string(jwt), 1);
+        let server = serve_status_list(StatusValue::Valid, &key);
         let statement = signed_statement(&server.uri(), &key);
 
         // The second statement must reuse the status list fetched for the first one.
@@ -777,8 +852,7 @@ mod tests {
             StatusValue::Reserved(3),
         ] {
             let (key, mut context) = trusted_issuer();
-            let jwt = signed_jwt(&status_list_header(), &status_list_payload(status), &key);
-            let server = serve(ResponseTemplate::new(200).set_body_string(jwt), 1);
+            let server = serve_status_list(status, &key);
             let statement = signed_statement(&server.uri(), &key);
 
             let report = verify_one(&statement, NOW, &mut context).unwrap();
@@ -830,11 +904,11 @@ mod tests {
         let (_key, mut context) = trusted_issuer();
         let jwt = signed_jwt(
             &status_list_header(),
-            &status_list_payload(StatusValue::Valid),
+            &status_list_payload("url", StatusValue::Valid),
             &generate_ecdsa_key_pair().0,
         );
         assert!(matches!(
-            parse_and_verify_status_list("url", &jwt, &mut context),
+            parse_and_verify_status_list("url", &jwt, NOW, &mut context),
             Err(VerifyError::StatusListSignatureInvalid)
         ));
     }
@@ -843,6 +917,8 @@ mod tests {
     fn status_list_with_an_unacceptable_header_is_rejected() {
         let (key, mut context) = trusted_issuer();
         for (field, value) in [
+            ("typ", Value::Null),
+            ("typ", json!("JWT")),
             ("alg", json!("none")),
             ("alg", json!("EdDSA")),
             ("kid", Value::Null),
@@ -853,8 +929,12 @@ mod tests {
         ] {
             let mut header = status_list_header();
             header[field] = value;
-            let jwt = signed_jwt(&header, &status_list_payload(StatusValue::Valid), &key);
-            let result = parse_and_verify_status_list("url", &jwt, &mut context);
+            let jwt = signed_jwt(
+                &header,
+                &status_list_payload("url", StatusValue::Valid),
+                &key,
+            );
+            let result = parse_and_verify_status_list("url", &jwt, NOW, &mut context);
             assert!(
                 matches!(result, Err(VerifyError::StatusListMalformed { .. })),
                 "{header}"
@@ -867,9 +947,13 @@ mod tests {
         let (key, mut context) = trusted_issuer();
         let mut header = status_list_header();
         header["kid"] = json!("did:webvh:QmIssuer:trust.example.com#assert-key-02");
-        let jwt = signed_jwt(&header, &status_list_payload(StatusValue::Valid), &key);
+        let jwt = signed_jwt(
+            &header,
+            &status_list_payload("url", StatusValue::Valid),
+            &key,
+        );
         assert!(matches!(
-            parse_and_verify_status_list("url", &jwt, &mut context),
+            parse_and_verify_status_list("url", &jwt, NOW, &mut context),
             Err(VerifyError::StatusListIssuerKey { .. })
         ));
     }
@@ -877,11 +961,35 @@ mod tests {
     #[test]
     fn signed_status_list_without_the_list_is_rejected() {
         let (key, mut context) = trusted_issuer();
-        let jwt = signed_jwt(&status_list_header(), &json!({}), &key);
+        let mut payload = status_list_payload("url", StatusValue::Valid);
+        payload.as_object_mut().unwrap().remove("status_list");
+        let jwt = signed_jwt(&status_list_header(), &payload, &key);
         assert!(matches!(
-            parse_and_verify_status_list("url", &jwt, &mut context),
+            parse_and_verify_status_list("url", &jwt, NOW, &mut context),
             Err(VerifyError::StatusListMalformed { .. })
         ));
+    }
+
+    #[test]
+    fn outdated_or_swapped_status_list_is_rejected() {
+        let (key, mut context) = trusted_issuer();
+        for (claim, value) in [
+            ("sub", Value::Null),
+            ("sub", json!("https://status.example.com/another-list.jwt")),
+            ("exp", Value::Null),
+            ("exp", json!(NOW)),
+            ("nbf", json!(NOW + 1)),
+            ("nbf", json!("soon")),
+        ] {
+            let mut payload = status_list_payload("url", StatusValue::Valid);
+            payload[claim] = value;
+            let jwt = signed_jwt(&status_list_header(), &payload, &key);
+            let result = parse_and_verify_status_list("url", &jwt, NOW, &mut context);
+            assert!(
+                matches!(result, Err(VerifyError::StatusListNotUsable { .. })),
+                "{payload}"
+            );
+        }
     }
 
     #[test]

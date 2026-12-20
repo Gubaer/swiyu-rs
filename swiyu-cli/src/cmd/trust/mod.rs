@@ -71,6 +71,8 @@ pub enum TrustError {
         #[source]
         source: IssuerKeyError,
     },
+    #[error("status list at '{url}' cannot be used: {reason}")]
+    StatusListNotUsable { url: String, reason: String },
     #[error("status list signature verification failed")]
     StatusListSignatureInvalid,
     #[error(transparent)]

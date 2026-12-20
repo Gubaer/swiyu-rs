@@ -1054,11 +1054,12 @@ Each statement is verified independently. The five checks (in order):
 4. **Freshness**: `nbf ≤ now < exp` (Unix seconds; `nbf` only if present). Independent of the other checks.
 5. **Revocation (status list)**: skipped unless the signature check passed.
    1. Fetch the JWT at `status.status_list.uri`.
-   2. Check that its `alg` is `ES256` and that the DID part of its `kid` equals `--trust-issuer` (the Sandbox signs the status list with the trust statement issuer's DID), then verify its signature with that key.
-   3. Read `payload.status_list.bits` (observed `2` in the Sandbox).
-   4. Decompress `payload.status_list.lst` (zlib-deflate, base64url-encoded).
-   5. Read the value at `status.status_list.idx` from the bitstring.
-   6. `0` = valid; non-zero = revoked / suspended / reserved (all treated as untrusted).
+   2. Check that its `typ` is `statuslist+jwt`, that its `alg` is `ES256` and that the DID part of its `kid` equals `--trust-issuer` (the Sandbox signs the status list with the trust statement issuer's DID), then verify its signature with that key.
+   3. Check that `payload.sub` equals the URL the list was fetched from and that `nbf ≤ now < exp` (`sub` and `exp` are required, `nbf` is checked only if present). Otherwise an outdated list, or another list of the same issuer, could hide a revocation. The Sandbox sets all three; its lists are valid for seven days. A list that fails is an operational error, not a verdict.
+   4. Read `payload.status_list.bits` (observed `2` in the Sandbox).
+   5. Decompress `payload.status_list.lst` (zlib-deflate, base64url-encoded).
+   6. Read the value at `status.status_list.idx` from the bitstring.
+   7. `0` = valid; non-zero = revoked / suspended / reserved (all treated as untrusted).
 
 A statement is **trusted** iff all five checks pass.
 
@@ -1152,7 +1153,7 @@ Markers:
    2. Compares `sub` with the verified DID.
    3. Resolves the issuer DID's log via the identifier registry, locates the verification method by `kid`, and verifies the JWS signature.
    4. Checks `nbf ≤ now < exp`.
-   5. Fetches the status-list JWT, verifies its signature with the `--trust-issuer` key, decompresses `lst`, reads the bit / 2-bit value at `idx`.
+   5. Fetches the status-list JWT, verifies its signature with the `--trust-issuer` key, checks that it is current and issued for this URL, decompresses `lst`, reads the bit / 2-bit value at `idx`.
 4. Aggregates verdicts; prints per-statement report.
 5. Exits 0 if any statement is trusted, 1 otherwise.
 
@@ -1273,6 +1274,7 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: cannot resolve issuer DID log | 2 | `error: cannot resolve issuer DID log for '<did>': <reason>` |
 | `trust verify`: status-list HTTPS fetch failed | 2 | `error: cannot fetch status list '<url>': <reason>` |
 | `trust verify`: status-list JWT malformed | 2 | `error: status list at '<url>' is malformed: <reason>` |
+| `trust verify`: status list expired, not yet valid, or issued for another URL | 2 | `error: status list at '<url>' cannot be used: <reason>` |
 | `trust verify`: status-list signature invalid | 2 | `error: status list signature verification failed` |
 | `trust verify`: status-list bitstring decompression failed | 2 | `error: status list at '<url>' bitstring decompression failed: <reason>` |
 | `trust verify`: `idx` out of range in bitstring | 2 | `error: status list idx <n> exceeds bitstring length` |
