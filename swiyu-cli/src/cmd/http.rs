@@ -19,6 +19,8 @@ pub(crate) enum FetchOutcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
+    #[error("cannot set up the HTTP client: {0}")]
+    Client(#[source] reqwest::Error),
     #[error("cannot fetch '{url}': {source}")]
     Http {
         url: String,
@@ -43,8 +45,16 @@ pub enum FetchError {
     },
 }
 
-pub(crate) fn fetch_text(url: &str) -> Result<FetchOutcome, FetchError> {
-    let client = Client::new();
+// A client that refuses plain HTTP, also as the target of a redirect. Signatures do not protect
+// against a network attacker who replays an older DID log or status list.
+pub(crate) fn https_client() -> Result<Client, FetchError> {
+    Client::builder()
+        .https_only(true)
+        .build()
+        .map_err(FetchError::Client)
+}
+
+pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, FetchError> {
     let response = client.get(url).send().map_err(|e| FetchError::Http {
         url: url.to_string(),
         source: e,
@@ -105,10 +115,21 @@ mod tests {
     }
 
     #[test]
+    fn https_client_refuses_plain_http() {
+        let server = serve(ResponseTemplate::new(200));
+
+        let result = fetch_text(&https_client().unwrap(), &server.uri());
+
+        assert!(matches!(result, Err(FetchError::Http { .. })));
+        let requests = block_on(server.received_requests()).unwrap();
+        assert!(requests.is_empty());
+    }
+
+    #[test]
     fn body_up_to_the_limit_is_returned() {
         let body = "a".repeat(MAX_BYTES);
         let server = serve(ResponseTemplate::new(200).set_body_string(body.clone()));
-        match fetch_text(&server.uri()).unwrap() {
+        match fetch_text(&Client::new(), &server.uri()).unwrap() {
             FetchOutcome::Ok(text) => assert!(text == body),
             FetchOutcome::NotFound => panic!("expected Ok"),
         }
@@ -119,7 +140,7 @@ mod tests {
         let body = "a".repeat(MAX_BYTES + 1);
         let server = serve(ResponseTemplate::new(200).set_body_string(body));
         assert!(matches!(
-            fetch_text(&server.uri()),
+            fetch_text(&Client::new(), &server.uri()),
             Err(FetchError::TooLarge { .. })
         ));
     }
@@ -128,7 +149,7 @@ mod tests {
     fn not_found_is_an_outcome_not_an_error() {
         let server = serve(ResponseTemplate::new(404));
         assert!(matches!(
-            fetch_text(&server.uri()),
+            fetch_text(&Client::new(), &server.uri()),
             Ok(FetchOutcome::NotFound)
         ));
     }
@@ -136,7 +157,7 @@ mod tests {
     #[test]
     fn other_status_is_an_error_with_a_shortened_body() {
         let server = serve(ResponseTemplate::new(503).set_body_string("ä".repeat(1000)));
-        match fetch_text(&server.uri()) {
+        match fetch_text(&Client::new(), &server.uri()) {
             Err(FetchError::HttpStatus { status, body, .. }) => {
                 assert_eq!(status, 503);
                 assert_eq!(body, "ä".repeat(FETCH_BODY_SNIPPET));
@@ -149,7 +170,7 @@ mod tests {
     fn body_that_is_not_utf8_is_rejected() {
         let server = serve(ResponseTemplate::new(200).set_body_bytes(vec![0xff, 0xfe]));
         assert!(matches!(
-            fetch_text(&server.uri()),
+            fetch_text(&Client::new(), &server.uri()),
             Err(FetchError::NonUtf8 { .. })
         ));
     }

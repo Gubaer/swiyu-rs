@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
+use reqwest::blocking::Client;
 use serde_json::Value;
 use swiyu_core::key_id::VerificationMethodId;
 
@@ -12,7 +13,7 @@ use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
-use crate::cmd::http::{FetchOutcome, fetch_text};
+use crate::cmd::http::{self, FetchOutcome};
 use crate::keystore::{DIDTarget, KeyStore};
 use crate::unix_time;
 
@@ -52,7 +53,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     let subject_log = PersistedDIDLog::load(DIDLogSource::Did(did.clone()));
     let did_status_check = check_did_status(&did, subject_log)?;
 
-    let mut context = VerifyContext::new(expected_issuer, did);
+    let mut context = VerifyContext::new(http::https_client()?, expected_issuer, did);
     let now = unix_time::now();
 
     let mut reports = Vec::with_capacity(statements.len());
@@ -99,6 +100,8 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
 // Caches make a run fetch each issuer DID and each status-list URL at most once,
 // however many statements reference them.
 struct VerifyContext {
+    // Fetches the status lists.
+    http_client: Client,
     // The DID in every statement's `kid` must equal this, and the status list a
     // statement points to must be signed by it.
     expected_issuer: DID,
@@ -110,8 +113,9 @@ struct VerifyContext {
 }
 
 impl VerifyContext {
-    fn new(expected_issuer: DID, subject: DID) -> Self {
+    fn new(http_client: Client, expected_issuer: DID, subject: DID) -> Self {
         Self {
+            http_client,
             expected_issuer,
             subject,
             issuer_docs: HashMap::new(),
@@ -365,7 +369,7 @@ fn load_status_list<'a>(
     context: &'a mut VerifyContext,
 ) -> Result<&'a StatusList, VerifyError> {
     if !context.status_lists.contains_key(url) {
-        let text = match fetch_text(url)? {
+        let text = match http::fetch_text(&context.http_client, url)? {
             FetchOutcome::Ok(t) => t,
             FetchOutcome::NotFound => {
                 return Err(VerifyError::StatusListMalformed {
@@ -662,8 +666,11 @@ mod tests {
     #[test]
     fn foreign_issuer_is_untrusted_without_fetching_anything() {
         let statement = statement(json!({ "exp": 4_000_000_000u64 }));
-        let mut context =
-            VerifyContext::new(did("did:webvh:QmOther:trust.example.com"), did(SUBJECT));
+        let mut context = VerifyContext::new(
+            Client::new(),
+            did("did:webvh:QmOther:trust.example.com"),
+            did(SUBJECT),
+        );
         let report = verify_one(&statement, 1_800_000_000, &mut context).unwrap();
 
         assert!(!report.verdict);
@@ -693,7 +700,7 @@ mod tests {
             &staged.authentication_key_coords(),
             &staged.assertion_key_coords(),
         );
-        let mut context = VerifyContext::new(did(ISSUER), did(SUBJECT));
+        let mut context = VerifyContext::new(Client::new(), did(ISSUER), did(SUBJECT));
         context.issuer_docs.insert(did(ISSUER), document);
         (signing_key, context)
     }

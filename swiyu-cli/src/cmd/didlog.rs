@@ -207,7 +207,7 @@ fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogEr
 
 fn fetch_log(url: &str) -> Result<String, LogError> {
     debug!("GET {url}");
-    match http::fetch_text(url)? {
+    match http::fetch_text(&http::https_client()?, url)? {
         FetchOutcome::Ok(text) => Ok(text),
         // A missing DID log is a hard error here — unlike a trust-registry
         // lookup, where 404 means "absent" — so surface it as a 404 HttpStatus.

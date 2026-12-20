@@ -1,6 +1,7 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use reqwest::redirect::Policy;
 use serde::Deserialize;
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -25,6 +26,8 @@ pub(super) async fn refresh_token_grant(
 ) -> Result<GrantResponse, OAuth2Error> {
     let http = reqwest::Client::builder()
         .timeout(TOKEN_REQUEST_TIMEOUT)
+        // A 307 or 308 redirect would send the client secret and the refresh token to its target.
+        .redirect(Policy::none())
         .build()
         .map_err(OAuth2Error::Transport)?;
 
@@ -186,6 +189,27 @@ mod tests {
             error,
             OAuth2Error::ServerError { status: 503, .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn redirect_is_not_followed() {
+        let target = MockServer::start().await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(307).insert_header("Location", target.uri()))
+            .mount(&server)
+            .await;
+
+        let error = refresh_token_grant(&credentials(server.uri()), "seed-refresh")
+            .await
+            .err()
+            .unwrap();
+
+        assert!(matches!(
+            error,
+            OAuth2Error::ServerError { status: 307, .. }
+        ));
+        assert!(target.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
