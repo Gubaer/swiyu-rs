@@ -21,9 +21,10 @@
 
 use std::str::FromStr;
 
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
 
 use crate::did::{DID, METHOD_VERSION, SCID_PLACEHOLDER};
 use crate::diddoc::DIDDocError;
@@ -36,7 +37,7 @@ use crate::multibase::decode_base58btc;
 use crate::proof::{self, Cryptosuite, ProofError, eddsa_jcs_2022_hash};
 
 // How far a `versionTime` may be ahead of the local clock, because clocks differ.
-const CLOCK_TOLERANCE: TimeDelta = TimeDelta::minutes(5);
+const CLOCK_TOLERANCE: Duration = Duration::minutes(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DIDLogVerifyError {
@@ -189,7 +190,7 @@ impl DIDLog {
         // Not empty while key pre-rotation is active.
         let mut committed_key_hashes: Vec<String> = Vec::new();
         let mut previous_entry: Option<&DIDLogEntry> = None;
-        let mut previous_version_time: Option<DateTime<Utc>> = None;
+        let mut previous_version_time: Option<OffsetDateTime> = None;
 
         for (entry_index, entry) in entries.iter().enumerate() {
             let version_number = (entry_index as u32) + 1;
@@ -388,12 +389,14 @@ fn verify_entry(
 fn verify_version_time(
     entry_index: usize,
     entry: &DIDLogEntry,
-    previous: Option<DateTime<Utc>>,
-) -> Result<DateTime<Utc>, DIDLogVerifyError> {
+    previous: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, DIDLogVerifyError> {
     let text = entry.version_time();
+    // `time` accepts any character between the date and the time.
+    let has_valid_separator = matches!(text.as_bytes().get(10), Some(b'T' | b't' | b' '));
     // did:webvh rejects other time zones instead of converting them.
-    let version_time = match DateTime::parse_from_rfc3339(text) {
-        Ok(time) if time.offset().local_minus_utc() == 0 => time.to_utc(),
+    let version_time = match OffsetDateTime::parse(text, &Rfc3339) {
+        Ok(time) if time.offset().is_utc() && has_valid_separator => time,
         _ => {
             return Err(DIDLogVerifyError::InvalidVersionTime {
                 entry: entry_index,
@@ -407,10 +410,12 @@ fn verify_version_time(
         return Err(DIDLogVerifyError::VersionTimeNotIncreasing {
             entry: entry_index,
             version_time: text.to_string(),
-            previous: previous.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            previous: previous
+                .format(&Rfc3339)
+                .expect("a UTC time parsed from RFC 3339 can be formatted as RFC 3339"),
         });
     }
-    if version_time > Utc::now() + CLOCK_TOLERANCE {
+    if version_time > OffsetDateTime::now_utc() + CLOCK_TOLERANCE {
         return Err(DIDLogVerifyError::VersionTimeInFuture {
             entry: entry_index,
             version_time: text.to_string(),
@@ -1099,6 +1104,8 @@ mod tests {
         for (genesis_time, update_time) in [
             ("2026-05-04T09:00:00Z", "2026-05-04T09:00:00.5Z"),
             ("2026-05-04T09:00:00Z", "2026-05-04T09:00:01+00:00"),
+            ("2026-05-04T09:00:00Z", "2026-05-04t09:00:01z"),
+            ("2026-05-04T09:00:00Z", "2026-05-04 09:00:01Z"),
         ] {
             verify_version_times(genesis_time, update_time).unwrap();
         }
@@ -1119,10 +1126,15 @@ mod tests {
     }
 
     #[test]
-    fn version_time_that_is_not_utc_is_rejected() {
+    fn version_time_that_is_not_rfc3339_in_utc_is_rejected() {
         for update_time in [
             "2026-05-05T09:00:00",
             "2026-05-05T09:00:00+02:00",
+            "2026-05-05T09:00Z",
+            "20260505T090000Z",
+            "2026-05-05T09:00:00Z[UTC]",
+            "2026-05-05_09:00:00Z",
+            "2026-05-05T09:00:60Z",
             "yesterday",
         ] {
             let result = verify_version_times("2026-05-04T09:00:00Z", update_time);
@@ -1138,12 +1150,19 @@ mod tests {
 
     #[test]
     fn version_time_in_the_future_is_rejected_beyond_the_clock_tolerance() {
-        let within_tolerance = Utc::now() + TimeDelta::minutes(4);
-        verify_version_times("2026-05-04T09:00:00Z", &within_tolerance.to_rfc3339()).unwrap();
+        let within_tolerance = OffsetDateTime::now_utc() + Duration::minutes(4);
+        verify_version_times(
+            "2026-05-04T09:00:00Z",
+            &within_tolerance.format(&Rfc3339).unwrap(),
+        )
+        .unwrap();
 
-        let beyond_tolerance = Utc::now() + TimeDelta::minutes(6);
+        let beyond_tolerance = OffsetDateTime::now_utc() + Duration::minutes(6);
         assert!(matches!(
-            verify_version_times("2026-05-04T09:00:00Z", &beyond_tolerance.to_rfc3339()),
+            verify_version_times(
+                "2026-05-04T09:00:00Z",
+                &beyond_tolerance.format(&Rfc3339).unwrap()
+            ),
             Err(DIDLogVerifyError::VersionTimeInFuture { entry: 1, .. })
         ));
     }

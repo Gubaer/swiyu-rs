@@ -15,9 +15,10 @@ pub use spaces::cmd_spaces;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use p256::ecdsa::SigningKey as EcdsaSigningKey;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime, UtcOffset};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
@@ -405,18 +406,22 @@ impl LogUpdate {
 // rejects entries whose versionTime is not strictly in the past), but never
 // earlier than one second after the previous entry's versionTime.
 fn version_time(previous: Option<&str>) -> String {
-    let now = Utc::now() - Duration::seconds(5);
+    let now = OffsetDateTime::now_utc() - Duration::seconds(5);
     let previous = previous
-        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
-        .map(|time| time.with_timezone(&Utc));
+        .and_then(|text| OffsetDateTime::parse(text, &Rfc3339).ok())
+        .map(|time| time.to_offset(UtcOffset::UTC));
     let candidate = match previous {
         Some(previous) => {
-            let bumped = previous + Duration::seconds(1);
+            let bumped = previous.saturating_add(Duration::seconds(1));
             if bumped > now { bumped } else { now }
         }
         None => now,
     };
-    candidate.to_rfc3339_opts(SecondsFormat::Secs, true)
+    candidate
+        .truncate_to_second()
+        .format(&Rfc3339)
+        // Formatting fails only for years outside 0 to 9999 and for offsets with seconds.
+        .expect("candidate is a UTC time between now and the year 9999")
 }
 
 #[cfg(test)]
@@ -429,8 +434,8 @@ mod tests {
     #[test]
     fn version_time_without_previous_is_in_the_past_in_whole_seconds() {
         let text = version_time(None);
-        let time = DateTime::parse_from_rfc3339(&text).unwrap();
-        assert!(time < Utc::now());
+        let time = OffsetDateTime::parse(&text, &Rfc3339).unwrap();
+        assert!(time < OffsetDateTime::now_utc());
         assert!(text.ends_with('Z'));
         assert!(!text.contains('.'), "no fractional seconds: {text}");
     }
@@ -441,6 +446,12 @@ mod tests {
         let previous = "2099-01-01T00:00:00Z";
         let text = version_time(Some(previous));
         assert_eq!(text, "2099-01-01T00:00:01Z");
+    }
+
+    #[test]
+    fn version_time_after_the_last_supported_time_does_not_panic() {
+        let last = "9999-12-31T23:59:59Z";
+        assert_eq!(version_time(Some(last)), last);
     }
 
     fn store_and_log_path() -> (tempfile::TempDir, KeyStore, PathBuf) {

@@ -7,11 +7,11 @@ license = "MIT"
 [dependencies]
 base64 = { version = "0.23", features = ["alloc"] }
 bs58 = "0.5"
-chrono = { version = "0.4", features = ["now"], default-features = false }
 ed25519-dalek = "3"
 flate2 = "1"
 serde = "1"
 thiserror = "2"
+time = { version = "0.3", features = ["formatting", "parsing"] }
 serde_json = "1"
 multihash-codetable = { version = "0.2", features = ["sha2"] }
 p256 = { version = "0.14", features = ["ecdsa"] }
