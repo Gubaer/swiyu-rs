@@ -170,11 +170,12 @@ Displays public key(s) to stdout. Private keys are never shown on stdout — use
 - `--version` selects a specific snapshot; defaults to the latest.
 - `<hash|did>`: accepts either the 12-character BLAKE3 hash or the full DID string.
 
-## `swiyu-cli key export <hash|did> --role authorized|authentication|assertion --out <file> [--private] [--version <n>]`
+## `swiyu-cli key export <hash|did> --role authorized|authentication|assertion --out <file> [--force] [--private] [--version <n>]`
 
 Writes a single key to `--out` in PEM format. PEM is the only supported format, consistent with the crypto module.
 
 - `--role` is required — one key is exported at a time.
+- An existing `--out` file is only overwritten with `--force`.
 - Without `--private`: exports the public key.
 - `--private`: exports the private key. Requires an explicit flag to make the intent clear and auditable in shell history.
 - `--version` selects a specific snapshot; defaults to the latest.

@@ -103,7 +103,7 @@ Displays public key(s) to stdout in PEM format.
 
 Private keys are never shown on stdout — use `key export` for those.
 
-### `swiyu-cli key export --did <did-or-hash> --role authorized|authentication|assertion --out <file> [--private] [--version <n>]`
+### `swiyu-cli key export --did <did-or-hash> --role authorized|authentication|assertion --out <file> [--force] [--private] [--version <n>]`
 
 Writes a single key to `--out` in PEM format.
 
@@ -114,7 +114,9 @@ Writes a single key to `--out` in PEM format.
 - `--private`: exports the private key. The explicit flag makes the intent clear and auditable
   in shell history.
 - `--version <n>`: selects a specific snapshot; defaults to the latest.
-- `--out <file>`: path to write the PEM file; required.
+- `--out <file>`: path to write the PEM file; required. If the file exists, the command fails
+  unless `--force` is given.
+- `--force`: allows `--out` to overwrite an existing file.
 
 ## `swiyu-cli didlog`
 
@@ -761,10 +763,10 @@ The `kid` in the JWT header takes one of two shapes:
   2. **`--input <path>`**: read from the given local log file.
   3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `auth-key-NN` → Authentication, `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
 
-  In all three branches, the DID derived from the resolved log/keystore must equal the DID
-  part of the kid. `payload.iss` must equal the kid's DID.
   In the DID document, the key must be referenced from `authentication` or `assertionMethod`.
 
+  In all three branches, the DID derived from the resolved log/keystore must equal the DID
+  part of the kid. `payload.iss` must equal the kid's DID.
 
 #### Validation order
 

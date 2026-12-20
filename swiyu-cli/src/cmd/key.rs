@@ -2,7 +2,16 @@ use std::path::PathBuf;
 
 use tracing::debug;
 
+use crate::cmd::file::{self, OutputError};
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    #[error(transparent)]
+    Output(#[from] OutputError),
+    #[error(transparent)]
+    KeyStore(#[from] KeyStoreError),
+}
 
 pub fn cmd_list(store: &KeyStore) -> Result<(), KeyStoreError> {
     let entries = store.list()?;
@@ -89,8 +98,10 @@ pub fn cmd_export(
     out: PathBuf,
     private: bool,
     version: Option<u32>,
-) -> Result<(), KeyStoreError> {
+    force: bool,
+) -> Result<(), ExportError> {
     let entry = store.lookup_target(target)?;
+    file::check_output(&out, force)?;
     let visibility = if private { "private" } else { "public" };
     debug!("exporting {} {} key to {}", role, visibility, out.display());
     if private {
@@ -128,8 +139,26 @@ mod tests {
         let public_path = directory.path().join("public.pem");
 
         let role = KeyRole::Assertion;
-        cmd_export(&store, &target, role, private_path.clone(), true, None).unwrap();
-        cmd_export(&store, &target, role, public_path.clone(), false, None).unwrap();
+        cmd_export(
+            &store,
+            &target,
+            role,
+            private_path.clone(),
+            true,
+            None,
+            false,
+        )
+        .unwrap();
+        cmd_export(
+            &store,
+            &target,
+            role,
+            public_path.clone(),
+            false,
+            None,
+            false,
+        )
+        .unwrap();
 
         assert!(
             !fs::read_to_string(&public_path)
@@ -147,9 +176,32 @@ mod tests {
         let out = directory.path().join("key.pem");
         for private in [true, false] {
             let role = KeyRole::Authorized;
-            let result = cmd_export(&store, &target, role, out.clone(), private, Some(7));
-            assert!(matches!(result, Err(KeyStoreError::NotFound(_))));
+            let result = cmd_export(&store, &target, role, out.clone(), private, Some(7), false);
+            assert!(matches!(
+                result,
+                Err(ExportError::KeyStore(KeyStoreError::NotFound(_)))
+            ));
             assert!(!out.exists());
+        }
+    }
+
+    #[test]
+    fn export_overwrites_an_existing_file_only_with_force() {
+        let (directory, store, target) = store_with_entry();
+        let role = KeyRole::Assertion;
+        for private in [true, false] {
+            let out = directory.path().join(format!("existing-{private}.pem"));
+            fs::write(&out, "another key").unwrap();
+
+            let result = cmd_export(&store, &target, role, out.clone(), private, None, false);
+            assert!(matches!(
+                result,
+                Err(ExportError::Output(OutputError::FileExists { .. }))
+            ));
+            assert_eq!(fs::read_to_string(&out).unwrap(), "another key");
+
+            cmd_export(&store, &target, role, out.clone(), private, None, true).unwrap();
+            assert!(fs::read_to_string(&out).unwrap().contains("KEY-----"));
         }
     }
 

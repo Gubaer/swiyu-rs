@@ -394,6 +394,9 @@ enum KeyCommand {
         /// Output file path.
         #[arg(long, required = true)]
         out: PathBuf,
+        /// Allow `--out` to overwrite an existing file.
+        #[arg(long)]
+        force: bool,
         /// Export the private key (default: exports the public key).
         #[arg(long)]
         private: bool,
@@ -604,20 +607,24 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             .map_err(|e| e.into()),
         },
         Command::Key { command } => match command {
-            KeyCommand::List => cmd::key::cmd_list(&store),
-            KeyCommand::Versions { did } => cmd::key::cmd_versions(&store, &did),
+            KeyCommand::List => cmd::key::cmd_list(&store).map_err(|e| e.into()),
+            KeyCommand::Versions { did } => {
+                cmd::key::cmd_versions(&store, &did).map_err(|e| e.into())
+            }
             KeyCommand::Show { did, role, version } => {
                 cmd::key::cmd_show(&store, &did, role.map(Into::into), version)
+                    .map_err(|e| e.into())
             }
             KeyCommand::Export {
                 did,
                 role,
                 out,
+                force,
                 private,
                 version,
-            } => cmd::key::cmd_export(&store, &did, role.into(), out, private, version),
-        }
-        .map_err(|e| e.into()),
+            } => cmd::key::cmd_export(&store, &did, role.into(), out, private, version, force)
+                .map_err(|e| e.into()),
+        },
         Command::Pop { command } => match command {
             PopCommand::Create {
                 did,
