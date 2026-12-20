@@ -16,7 +16,7 @@ The `identifier` feature is enabled by default.
 
 ```toml
 [dependencies]
-swiyu-registries = { version = "0.4", features = ["identifier", "status"] }
+swiyu-registries = { version = "0.5", features = ["identifier", "status"] }
 ```
 
 ## Design
