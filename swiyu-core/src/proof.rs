@@ -190,14 +190,7 @@ impl TryFrom<&Value> for DataIntegrityProof {
             message: "proof is not a JSON object".into(),
         })?;
 
-        let proof_type = string_field(obj, "type")?;
-        if proof_type != PROOF_TYPE {
-            return Err(ProofError::InvalidField {
-                field: "type",
-                message: format!("expected '{PROOF_TYPE}', got '{proof_type}'"),
-            });
-        }
-
+        check_type(obj)?;
         let cryptosuite = Cryptosuite::from_str(&string_field(obj, "cryptosuite")?)?;
         let verification_method = string_field(obj, "verificationMethod")?;
         let proof_purpose = ProofPurpose::from_str(&string_field(obj, "proofPurpose")?)?;
@@ -214,6 +207,17 @@ impl TryFrom<&Value> for DataIntegrityProof {
             proof_value,
         })
     }
+}
+
+pub(crate) fn check_type(proof: &Map<String, Value>) -> Result<(), ProofError> {
+    let proof_type = string_field(proof, "type")?;
+    if proof_type != PROOF_TYPE {
+        return Err(ProofError::InvalidField {
+            field: "type",
+            message: format!("expected '{PROOF_TYPE}', got '{proof_type}'"),
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn string_field(

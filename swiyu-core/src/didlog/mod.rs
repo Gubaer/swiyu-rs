@@ -19,6 +19,9 @@ pub enum DIDLogError {
     MissingField(String),
     #[error("invalid field type: {0}")]
     InvalidFieldType(String),
+    /// A field that did:webvh 1.0 does not define.
+    #[error("unknown field: {0}")]
+    UnknownField(String),
     /// A line of the JSON Lines log is not JSON.
     #[error("line {line}: {source}")]
     Json {
@@ -34,6 +37,21 @@ pub enum DIDLogError {
         source: Box<DIDLogError>,
     },
 }
+
+const ENTRY_FIELDS: [&str; 5] = ["versionId", "versionTime", "parameters", "state", "proof"];
+
+const PARAMETER_FIELDS: [&str; 10] = [
+    "method",
+    "scid",
+    "updateKeys",
+    "prerotation",
+    "nextKeyHashes",
+    "portable",
+    "deactivated",
+    "ttl",
+    "witness",
+    "watchers",
+];
 
 /// The parameters field of a log entry, controlling DID generation and verification.
 #[derive(Debug, Clone)]
@@ -326,6 +344,7 @@ impl TryFrom<&Value> for LogParameters {
         let obj = v.as_object().ok_or_else(|| {
             DIDLogError::InvalidFieldType("parameters must be a JSON object".into())
         })?;
+        reject_unknown_fields(obj, &PARAMETER_FIELDS)?;
 
         Ok(Self {
             method: string_field(obj, "method")?,
@@ -400,6 +419,7 @@ impl TryFrom<&Value> for DIDLogEntry {
         let obj = v
             .as_object()
             .ok_or_else(|| DIDLogError::InvalidFormat("log entry must be a JSON object".into()))?;
+        reject_unknown_fields(obj, &ENTRY_FIELDS)?;
 
         let version_id = string_field(obj, "versionId")?
             .ok_or_else(|| DIDLogError::MissingField("versionId".into()))?;
@@ -557,6 +577,17 @@ impl FromStr for DIDLog {
         }
         Ok(DIDLog { entries })
     }
+}
+
+// The entry hash and the proof are checked against the typed entry, which has no place for an
+// unknown field. If it were ignored, anyone could add one to a signed entry unnoticed.
+fn reject_unknown_fields(obj: &Map<String, Value>, known: &[&str]) -> DIDLogResult<()> {
+    for name in obj.keys() {
+        if !known.contains(&name.as_str()) {
+            return Err(DIDLogError::UnknownField(name.clone()));
+        }
+    }
+    Ok(())
 }
 
 // --- helpers for parsing optional typed fields from a JSON object ---
@@ -958,6 +989,21 @@ mod tests {
             DIDLogEntry::try_from(&v).unwrap_err(),
             DIDLogError::InvalidFieldType(_)
         ));
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let mut extra_entry_field = entry_json();
+        extra_entry_field["note"] = json!("not signed");
+        let mut extra_parameter = entry_json();
+        extra_parameter["parameters"]["note"] = json!("not signed");
+
+        for value in [extra_entry_field, extra_parameter] {
+            match DIDLogEntry::try_from(&value) {
+                Err(DIDLogError::UnknownField(name)) => assert_eq!(name, "note"),
+                other => panic!("expected UnknownField, got {other:?}"),
+            }
+        }
     }
 
     #[test]

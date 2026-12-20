@@ -7,6 +7,8 @@
 //!   it against the SCID encoded in the DID,
 //! - re-derives the entryHash for every entry and matches it against the
 //!   versionId,
+//! - requires proofs of the type `DataIntegrityProof` with the purpose
+//!   `assertionMethod`,
 //! - verifies each entry's `eddsa-jcs-2022` proof signature using the
 //!   authorized keys in `parameters.updateKeys` (carried forward from the
 //!   previous entry unless rotated),
@@ -34,7 +36,7 @@ use crate::didlog::scid::{derive_entry_hash, derive_key_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry, LogParameters};
 use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
-use crate::proof::{self, Cryptosuite, ProofError, eddsa_jcs_2022_hash};
+use crate::proof::{self, Cryptosuite, ProofError, ProofPurpose, eddsa_jcs_2022_hash};
 
 // How far a `versionTime` may be ahead of the local clock, because clocks differ.
 const CLOCK_TOLERANCE: Duration = Duration::minutes(5);
@@ -148,7 +150,8 @@ impl DIDLog {
     /// preliminary form, the `entryHash` for every entry, and verifying every
     /// entry's `eddsa-jcs-2022` proof signature against the authorized keys in
     /// `parameters.updateKeys` (carried forward across entries unless rotated).
-    /// Stops at the first failure.
+    /// A proof must have the type `DataIntegrityProof` and the purpose
+    /// `assertionMethod`. Stops at the first failure.
     ///
     /// While key pre-rotation is active, i.e. the previous entry has non-empty
     /// `parameters.nextKeyHashes`, an entry must state its `updateKeys` and
@@ -452,6 +455,10 @@ fn verify_proof(
         entry: entry_index,
         message: "proof is not a JSON object".into(),
     })?;
+    proof::check_type(proof).map_err(invalid_proof)?;
+    // A key may sign for several purposes; only this one is meant for log entries.
+    let proof_purpose = proof::string_field(proof, "proofPurpose").map_err(invalid_proof)?;
+    ProofPurpose::from_str(&proof_purpose).map_err(invalid_proof)?;
     // Other cryptosuites are signed over a different hash.
     let cryptosuite = proof::string_field(proof, "cryptosuite").map_err(invalid_proof)?;
     Cryptosuite::from_str(&cryptosuite).map_err(invalid_proof)?;
@@ -844,6 +851,22 @@ mod tests {
             matches!(error, DIDLogVerifyError::InvalidProof { entry: 0, .. }),
             "got {error:?}"
         );
+    }
+
+    #[test]
+    fn proof_with_another_type_or_purpose_is_rejected() {
+        for (name, value) in [
+            ("type", json!("Ed25519Signature2020")),
+            ("type", Value::Null),
+            ("proofPurpose", json!("authentication")),
+            ("proofPurpose", Value::Null),
+        ] {
+            let error = verify_with_proof_field(name, value);
+            assert!(
+                matches!(error, DIDLogVerifyError::InvalidProof { entry: 0, .. }),
+                "{name}: got {error:?}"
+            );
+        }
     }
 
     #[test]

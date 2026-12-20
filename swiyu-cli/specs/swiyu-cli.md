@@ -1261,6 +1261,8 @@ code. No stack traces or internal details are shown to the user.
 | Token endpoint response exceeds size cap | 1       | `error: cannot read the response of the token endpoint: response exceeds <bytes> bytes` |
 | `trust verify`: decompressed status list exceeds size cap | 2 | `error: decompressed 'lst' exceeds <bytes> bytes` |
 | Log file is not valid JSONL            | 1         | `error: '<source>': line <n>: <parse error>`                   |
+| DID log entry has a field that did:webvh 1.0 does not define | 1 | `error: DID log parse error: line <n>: unknown field: <name>` |
+| DID log proof has another type than `DataIntegrityProof` or another purpose than `assertionMethod` | 1 | `error: DID log failed verification: entry <n>: malformed proof: <reason>` |
 | Latest DID document in the log has no `id` | 1 | `error: the DID log cannot be verified: its latest DID document has no id` |
 | `--at` selector matches no entry       | 1         | `error: no entry matches '<selector>'`                         |
 | Both `--raw` and `--pretty` given      | 1         | `error: --raw and --pretty are mutually exclusive`             |
