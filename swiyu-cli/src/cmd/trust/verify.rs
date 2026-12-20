@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use swiyu_core::key_id::VerificationMethodId;
 
 use swiyu_core::did::DID;
-use swiyu_core::diddoc::DIDDoc;
+use swiyu_core::diddoc::{DIDDoc, VerificationRelationship};
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{ALG_ES256, CompactJws, JwsVerifyError, VerifyingKey};
 use swiyu_core::statuslist::{STATUSLIST_JWT_TYP, StatusList, StatusValue};
@@ -336,7 +336,7 @@ fn load_issuer_doc<'a>(
 
 #[derive(Debug, thiserror::Error)]
 pub enum IssuerKeyError {
-    #[error("no verification method with id '{0}'")]
+    #[error("no verification method with id '{0}' in assertionMethod")]
     MethodMissing(Box<VerificationMethodId>),
     #[error("cannot read the key of verification method '{kid}': {source}")]
     Key {
@@ -353,7 +353,7 @@ fn find_verifying_key(
     kid: &VerificationMethodId,
 ) -> Result<VerifyingKey, IssuerKeyError> {
     let method = doc
-        .verification_method_by_id(&kid.to_string())
+        .method_for(VerificationRelationship::AssertionMethod, &kid.to_string())
         .ok_or_else(|| IssuerKeyError::MethodMissing(Box::new(kid.clone())))?;
     let key = VerifyingKey::try_from(method).map_err(|source| IssuerKeyError::Key {
         kid: Box::new(kid.clone()),
@@ -738,6 +738,23 @@ mod tests {
         assert!(report.freshness_check.passed());
         assert!(context.issuer_docs.is_empty());
         assert!(context.status_lists.is_empty());
+    }
+
+    #[test]
+    fn authentication_key_of_the_issuer_is_not_accepted() {
+        let (_key, context) = trusted_issuer();
+        let document = &context.issuer_docs[&did(ISSUER)];
+        let kid = format!("{ISSUER}#auth-key-01").parse().unwrap();
+
+        assert!(
+            document
+                .verification_method_by_id(&format!("{ISSUER}#auth-key-01"))
+                .is_some()
+        );
+        assert!(matches!(
+            find_verifying_key(document, &kid),
+            Err(IssuerKeyError::MethodMissing(_))
+        ));
     }
 
     const NOW: u64 = 1_790_000_000;

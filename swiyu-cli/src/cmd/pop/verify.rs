@@ -8,7 +8,7 @@ use swiyu_core::key_id::{KeyId, KeyIdError, VerificationMethodId};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
+use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase, VerificationRelationship};
 use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -68,7 +68,9 @@ pub enum VerifyPopError {
     NotYetIssued { delta: String },
     #[error("payload.nonce '{actual}' does not match expected '{expected}'")]
     NonceMismatch { expected: String, actual: String },
-    #[error("no verification method with id '{0}' in DID document")]
+    #[error(
+        "no verification method with id '{0}' in authentication or assertionMethod of the DID document"
+    )]
     VerificationMethodMissing(String),
     #[error(
         "cannot tell the key role from kid '{0}' without the DID document; pass --did or --input"
@@ -302,7 +304,8 @@ fn resolve_context(
             }
             let document = loaded.log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
             let method = document
-                .verification_method_by_id(kid)
+                .method_for(VerificationRelationship::AssertionMethod, kid)
+                .or_else(|| document.method_for(VerificationRelationship::Authentication, kid))
                 .ok_or_else(|| VerifyPopError::VerificationMethodMissing(kid.to_string()))?;
             let key = VerifyingKey::try_from(method)?;
             Ok(Context {
@@ -840,18 +843,13 @@ mod tests {
     #[test]
     fn pop_verifies_with_and_without_the_did_log() {
         let (_dir, store, log_path, entry) = make_real_did();
-        let jwt = produce_jwt(
-            &store,
-            &entry,
-            Some(&log_path),
-            KeyRole::Assertion,
-            "n",
-            3600,
-        );
+        for role in [KeyRole::Assertion, KeyRole::Authentication] {
+            let jwt = produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600);
 
-        cmd_verify_pop(&store, args(&jwt)).expect("verifies via the key store");
-        let mut with_log = args(&jwt);
-        with_log.input = Some(log_path);
-        cmd_verify_pop(&store, with_log).expect("verifies via the DID document");
+            cmd_verify_pop(&store, args(&jwt)).expect("verifies via the key store");
+            let mut with_log = args(&jwt);
+            with_log.input = Some(log_path.clone());
+            cmd_verify_pop(&store, with_log).expect("verifies via the DID document");
+        }
     }
 }

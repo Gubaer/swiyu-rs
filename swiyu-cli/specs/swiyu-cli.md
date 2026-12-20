@@ -763,6 +763,8 @@ The `kid` in the JWT header takes one of two shapes:
 
   In all three branches, the DID derived from the resolved log/keystore must equal the DID
   part of the kid. `payload.iss` must equal the kid's DID.
+  In the DID document, the key must be referenced from `authentication` or `assertionMethod`.
+
 
 #### Validation order
 
@@ -1050,11 +1052,11 @@ Each statement is verified independently. The five checks (in order):
 
 1. **Issuer**: the DID part of the header's `kid` equals `--trust-issuer`.
 2. **Subject**: `sub` equals the DID being verified.
-3. **Signature**: fetch and verify the issuer's DID log from the identifier registry (hash chain and proofs), take the DID document of the latest entry, find the verification method whose id equals `kid`, and verify the ES256 JWS over `<header>.<payload>` with its JWK. Skipped if the issuer check failed, so no key of an unexpected issuer is ever fetched.
+3. **Signature**: fetch and verify the issuer's DID log from the identifier registry (hash chain and proofs), take the DID document of the latest entry, find the verification method in `assertionMethod` whose id equals `kid`, and verify the ES256 JWS over `<header>.<payload>` with its JWK. Skipped if the issuer check failed, so no key of an unexpected issuer is ever fetched.
 4. **Freshness**: `nbf ≤ now < exp` (Unix seconds; `nbf` only if present). Independent of the other checks.
 5. **Revocation (status list)**: skipped unless the signature check passed.
    1. Fetch the JWT at `status.status_list.uri`.
-   2. Check that its `typ` is `statuslist+jwt`, that its `alg` is `ES256` and that the DID part of its `kid` equals `--trust-issuer` (the Sandbox signs the status list with the trust statement issuer's DID), then verify its signature with that key.
+   2. Check that its `typ` is `statuslist+jwt`, that its `alg` is `ES256` and that the DID part of its `kid` equals `--trust-issuer` (the Sandbox signs the status list with the trust statement issuer's DID), then verify its signature with the key of that `kid`, which must also be in the issuer's `assertionMethod`.
    3. Check that `payload.sub` equals the URL the list was fetched from and that `nbf ≤ now < exp` (`sub` and `exp` are required, `nbf` is checked only if present). Otherwise an outdated list, or another list of the same issuer, could hide a revocation. The Sandbox sets all three; its lists are valid for seven days. A list that fails is an operational error, not a verdict.
    4. Read `payload.status_list.bits` (observed `2` in the Sandbox).
    5. Decompress `payload.status_list.lst` (zlib-deflate, base64url-encoded).
@@ -1151,7 +1153,7 @@ Markers:
 3. For each statement:
    1. Compares the `kid`'s DID with `--trust-issuer`.
    2. Compares `sub` with the verified DID.
-   3. Resolves the issuer DID's log via the identifier registry, locates the verification method by `kid`, and verifies the JWS signature.
+   3. Resolves the issuer DID's log via the identifier registry, locates the verification method in `assertionMethod` by `kid`, and verifies the JWS signature.
    4. Checks `nbf ≤ now < exp`.
    5. Fetches the status-list JWT, verifies its signature with the `--trust-issuer` key, checks that it is current and issued for this URL, decompresses `lst`, reads the bit / 2-bit value at `idx`.
 4. Aggregates verdicts; prints per-statement report.
@@ -1282,7 +1284,7 @@ code. No stack traces or internal details are shown to the user.
 | JWT expired                            | 1         | `error: JWT expired at <iso8601> (<delta> ago)`                |
 | `iat` further than 60s in the future   | 1         | `error: JWT has iat in the future (<delta> ahead)`             |
 | `--nonce` mismatch                     | 1         | `error: payload.nonce '<actual>' does not match expected '<expected>'` |
-| Verification method id missing in DID document | 1 | `error: no verification method with id '<kid>' in DID document` |
+| `kid` not in `authentication` or `assertionMethod` | 1 | `error: no verification method with id '<kid>' in authentication or assertionMethod of the DID document` |
 | DID derived from kid disagrees with `--did`/`--input` | 1 | `error: DID '<source>' does not match kid's DID '<kid-did>'` |
 | `did:key` multikey decoding failed     | 1         | `error: cannot decode did:key multikey: <reason>`              |
 

@@ -326,6 +326,18 @@ impl DIDDoc {
         methods
     }
 
+    /// The verification method with the given `id`, if the document allows its
+    /// key for `relationship`.
+    pub fn method_for(
+        &self,
+        relationship: VerificationRelationship,
+        id: &str,
+    ) -> Option<&VerificationMethod> {
+        self.methods_for(relationship)
+            .into_iter()
+            .find(|method| method.id() == id)
+    }
+
     pub fn service(&self) -> &[Service] {
         &self.service
     }
@@ -778,6 +790,22 @@ mod tests {
             doc.verification_method_by_id("did:webvh:abc123:example.com#key-2")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn method_for_finds_only_methods_of_the_relationship() {
+        let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
+        for id in [
+            "did:webvh:abc123:example.com#key-1",
+            "did:webvh:abc123:example.com#key-2",
+        ] {
+            let method = doc.method_for(VerificationRelationship::Authentication, id);
+            assert_eq!(method.unwrap().id(), id);
+            assert!(
+                doc.method_for(VerificationRelationship::AssertionMethod, id)
+                    .is_none()
+            );
+        }
     }
 
     #[test]
