@@ -11,7 +11,6 @@ target/
 
 .worktrees/
 
-.devcontainer/
 .vscode/
 .idea/
 

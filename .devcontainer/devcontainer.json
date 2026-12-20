@@ -1,7 +1,0 @@
-{
-  "build": {
-    "dockerfile": "Dockerfile"
-  },
-  "remoteUser": "claude",
-  "containerUser": "claude" 
-}
