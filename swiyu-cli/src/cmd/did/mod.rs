@@ -150,8 +150,6 @@ pub enum LogUpdateError {
     InvalidEntry(#[from] DIDLogVerifyError),
     #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
     AlreadyDeactivated,
-    #[error("could not extract a DID from the log (the latest DID document has no id)")]
-    DidNotInLog,
     #[error("the DID log's DID is invalid: {0}")]
     Did(#[from] DIDError),
     #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
@@ -241,18 +239,10 @@ impl LogUpdate {
         }
 
         let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
-        if loaded.log.entries().is_empty() {
-            return Err(LogUpdateError::EmptyLog);
-        }
-        if loaded
-            .log
-            .entries()
-            .last()
-            .is_some_and(DIDLogEntry::is_deactivation)
-        {
+        let did = loaded.log.did()?.ok_or(LogUpdateError::EmptyLog)?;
+        if loaded.log.is_deactivated() {
             return Err(LogUpdateError::AlreadyDeactivated);
         }
-        let did = loaded.log.did()?.ok_or(LogUpdateError::DidNotInLog)?;
         let publish_target = match registry_credentials {
             Some((partner_id, registry_url)) => {
                 let identifier = did

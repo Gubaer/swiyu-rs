@@ -1256,6 +1256,7 @@ code. No stack traces or internal details are shown to the user.
 | HTTPS response is non-2xx              | 1         | `error: '<url>' returned <status>: <body>`                     |
 | Response exceeds size cap              | 1         | `error: response from '<url>' exceeds <bytes> bytes`           |
 | Log file is not valid JSONL            | 1         | `error: '<source>': line <n>: <parse error>`                   |
+| Latest DID document in the log has no `id` | 1 | `error: the DID log cannot be verified: its latest DID document has no id` |
 | `--at` selector matches no entry       | 1         | `error: no entry matches '<selector>'`                         |
 | Both `--raw` and `--pretty` given      | 1         | `error: --raw and --pretty are mutually exclusive`             |
 | `--ttl` is zero or negative            | 1         | `error: --ttl must be a positive integer`                      |
@@ -1278,8 +1279,8 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: `--trust-issuer` and `SWIYU_TRUST_ISSUER_DID` both unset | 2 | `error: --trust-issuer or SWIYU_TRUST_ISSUER_DID is required` |
 | `trust verify`: cannot fetch the DID log of the verified DID | 2 | `error: cannot load the DID log of '<did>': <reason>` |
 | `trust verify`: cannot resolve issuer DID log | 2 | `error: cannot resolve issuer DID log for '<did>': <reason>` |
-| `trust verify`: status-list HTTPS fetch failed | 2 | `error: cannot fetch status list '<url>': <reason>` |
 | `trust verify`: the issuer DID is deactivated | 2 | `error: the DID of issuer '<did>' is deactivated; its keys are no longer valid` |
+| `trust verify`: status-list HTTPS fetch failed | 2 | `error: cannot fetch status list '<url>': <reason>` |
 | `trust verify`: status-list JWT malformed | 2 | `error: status list at '<url>' is malformed: <reason>` |
 | `trust verify`: status list expired, not yet valid, or issued for another URL | 2 | `error: status list at '<url>' cannot be used: <reason>` |
 | `trust verify`: status-list signature invalid | 2 | `error: status list signature verification failed` |
@@ -1291,8 +1292,8 @@ code. No stack traces or internal details are shown to the user.
 | `--nonce` mismatch                     | 1         | `error: payload.nonce '<actual>' does not match expected '<expected>'` |
 | `kid` not in `authentication` or `assertionMethod` | 1 | `error: no verification method with id '<kid>' in authentication or assertionMethod of the DID document` |
 | DID derived from kid disagrees with `--did`/`--input` | 1 | `error: DID '<source>' does not match kid's DID '<kid-did>'` |
-| `did:key` multikey decoding failed     | 1         | `error: cannot decode did:key multikey: <reason>`              |
 | `pop verify` with `--did`/`--input`: the DID is deactivated | 1 | `error: DID '<did>' is deactivated; its keys are no longer valid` |
+| `did:key` multikey decoding failed     | 1         | `error: cannot decode did:key multikey: <reason>`              |
 
 # Logging
 

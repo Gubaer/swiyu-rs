@@ -24,6 +24,8 @@ pub enum LogError {
     AmbiguousFormat,
     #[error("the DID log's DID is invalid: {0}")]
     Did(#[from] DIDError),
+    #[error("the DID log cannot be verified: its latest DID document has no id")]
+    DidMissing,
     #[error("--force is only meaningful with --out")]
     ForceWithoutOut,
     #[error("cannot read '{}': {source}", path.display())]
@@ -124,7 +126,7 @@ pub(crate) enum DIDLogSource {
     // Fetched over HTTPS; the log must verify as this DID.
     Did(DID),
     // Read from a local file; the log is verified against the DID in its own
-    // genesis entry.
+    // latest entry.
     File(PathBuf),
 }
 
@@ -185,7 +187,7 @@ impl PersistedDIDLog {
 //
 // `target_did` is the DID the user explicitly asked to resolve (`--did`); when
 // present, the log MUST authenticate as that DID. When absent (a `--input`
-// load), the log is verified against the DID it announces in its own genesis
+// load), the log is verified against the DID it announces in its own latest
 // state — this catches accidental tampering but does not provide cryptographic
 // provenance against an adversary who can rewrite the local file.
 fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
@@ -193,10 +195,9 @@ fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogEr
         Some(d) => d.clone(),
         None => match log.did()? {
             Some(d) => d,
-            None => {
-                debug!("skipping log verification (no DID in genesis state)");
-                return Ok(());
-            }
+            // Nothing to verify. The commands that need an entry report the empty log.
+            None if log.entries().is_empty() => return Ok(()),
+            None => return Err(LogError::DidMissing),
         },
     };
 
@@ -580,6 +581,22 @@ mod tests {
             Err(LogError::ReadInput { path, .. }) => assert_eq!(path, missing),
             _ => panic!("expected ReadInput"),
         }
+    }
+
+    #[test]
+    fn log_file_without_a_did_is_not_loaded() {
+        let (_directory, _store, input) = store_and_log();
+        let mut lines: Vec<Value> = ROTATED_LOG
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        lines[1]["state"].as_object_mut().unwrap().remove("id");
+        fs::write(&input, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+
+        assert!(matches!(
+            PersistedDIDLog::load(DIDLogSource::File(input)),
+            Err(LogError::DidMissing)
+        ));
     }
 
     #[test]
