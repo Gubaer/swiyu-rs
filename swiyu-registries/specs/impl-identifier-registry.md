@@ -149,7 +149,7 @@ The default `reqwest::Client` built by `IdentifierRegistryClient::new`:
 
 - request timeout: `30s` (covers transport + server-side handling; the registry typically responds well under a second).
 - connect timeout: `10s`.
-- TLS: rustls with webpki-roots (already pinned in `Cargo.toml`).
+- TLS: rustls, verifying against the certificate store of the operating system.
 - HTTPS-only: `https_only(true)` so a misconfigured `http://` base URL fails fast rather than silently downgrading.
 - User agent: `swiyu-registries/<crate version>`.
 

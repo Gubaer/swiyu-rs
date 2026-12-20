@@ -129,7 +129,7 @@ Each operation emits a single `tracing` span at `debug` level with the operation
 
 ## Configuration defaults
 
-`StatusRegistryClient::new` builds a default `reqwest::Client` with the same hardened settings as the identifier client: 30 s request timeout, 10 s connect timeout, HTTPS-only, rustls + webpki-roots, user agent `swiyu-registries/<crate version>`. Operators with different requirements pass a custom client to `with_http`.
+`StatusRegistryClient::new` builds a default `reqwest::Client` with the same hardened settings as the identifier client: 30 s request timeout, 10 s connect timeout, HTTPS-only, rustls with the certificate store of the operating system, user agent `swiyu-registries/<crate version>`. Operators with different requirements pass a custom client to `with_http`.
 
 ## Tests
 
