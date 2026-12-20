@@ -1,9 +1,9 @@
 target/
 **/target/
 
-.env
-.env.local
-.env.*.local
+# Patterns without `**/` only match in the workspace root, but `.env` lives in the crate folders.
+**/.env
+**/.env.*
 
 .git/
 .gitignore
@@ -14,7 +14,7 @@ target/
 .vscode/
 .idea/
 
-did.jsonl
+**/did.jsonl
 
 *.swp
 .DS_Store
