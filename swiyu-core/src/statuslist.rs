@@ -42,6 +42,11 @@ pub const SWIYU_STATUS_LIST_CAPACITY: u64 = 131_072;
 /// `application/statuslist+jwt`.
 pub const STATUSLIST_JWT_TYP: &str = "statuslist+jwt";
 
+/// Largest decompressed bitstring that is accepted, in bytes: 67 million slots
+/// at [`SWIYU_STATUS_LIST_BITS`]. zlib compresses up to 1000-fold, so without a
+/// limit a small status-list JWT could fill the memory.
+pub const MAX_BITSTRING_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StatusListError {
     /// A required field is missing from the payload.
@@ -59,6 +64,9 @@ pub enum StatusListError {
     /// zlib decompression of `lst` failed.
     #[error("decompressing 'lst' failed: {0}")]
     Decompress(#[source] io::Error),
+    /// The decompressed `lst` is longer than [`MAX_BITSTRING_BYTES`].
+    #[error("decompressed 'lst' exceeds {MAX_BITSTRING_BYTES} bytes")]
+    BitstringTooLarge,
     /// Slot index lies past the end of the bitstring.
     #[error("idx {idx} exceeds bitstring length ({slots} slots)")]
     IdxOutOfRange { idx: u64, slots: u64 },
@@ -380,8 +388,8 @@ impl StatusList {
 /// Parses the inner `status_list` object from a status-list JWT's
 /// payload: reads `bits` (default `1` per the IETF draft),
 /// base64url-decodes `lst`, and zlib-decompresses to obtain the raw
-/// bitstring. The caller is responsible for extracting `status_list`
-/// from the outer payload.
+/// bitstring of at most [`MAX_BITSTRING_BYTES`]. The caller is responsible
+/// for extracting `status_list` from the outer payload.
 impl TryFrom<&Value> for StatusList {
     type Error = StatusListError;
 
@@ -405,8 +413,12 @@ impl TryFrom<&Value> for StatusList {
             .map_err(|_| StatusListError::InvalidBase64)?;
         let mut bytes = Vec::new();
         ZlibDecoder::new(&compressed[..])
+            .take(MAX_BITSTRING_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(StatusListError::Decompress)?;
+        if bytes.len() > MAX_BITSTRING_BYTES {
+            return Err(StatusListError::BitstringTooLarge);
+        }
         Ok(Self { bits, bytes })
     }
 }
@@ -415,7 +427,8 @@ impl TryFrom<&Value> for StatusList {
 /// compresses the bitstring (default level), base64url-encodes
 /// (`URL_SAFE_NO_PAD`) the result, and emits `{ "bits": …, "lst": … }`.
 /// Caller wraps with `{ "status_list": <value> }` when they want the
-/// outer envelope. Round-trips exactly through `TryFrom<&Value>`.
+/// outer envelope. Round-trips exactly through `TryFrom<&Value>`, unless the
+/// bitstring exceeds [`MAX_BITSTRING_BYTES`].
 impl From<&StatusList> for Value {
     fn from(list: &StatusList) -> Self {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -727,6 +740,20 @@ mod tests {
         assert!(matches!(
             StatusList::try_from(&inner).unwrap_err(),
             StatusListError::Decompress(_)
+        ));
+    }
+
+    #[test]
+    fn bitstring_over_the_limit_is_rejected() {
+        let largest = inner_with(Some(2), &vec![0; MAX_BITSTRING_BYTES]);
+        assert_eq!(
+            StatusList::try_from(&largest).unwrap().as_bytes().len(),
+            MAX_BITSTRING_BYTES
+        );
+        let too_large = inner_with(Some(2), &vec![0; MAX_BITSTRING_BYTES + 1]);
+        assert!(matches!(
+            StatusList::try_from(&too_large).unwrap_err(),
+            StatusListError::BitstringTooLarge
         ));
     }
 

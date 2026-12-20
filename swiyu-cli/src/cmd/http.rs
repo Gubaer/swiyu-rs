@@ -65,8 +65,15 @@ pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, Fet
         return Ok(FetchOutcome::NotFound);
     }
     if !status.is_success() {
-        let body = response.text().unwrap_or_default();
-        let snippet: String = body.chars().take(FETCH_BODY_SNIPPET).collect();
+        // A character has at most four bytes. Without a readable body, the status is enough.
+        let mut body = Vec::new();
+        let _ = response
+            .take(4 * FETCH_BODY_SNIPPET as u64)
+            .read_to_end(&mut body);
+        let snippet = String::from_utf8_lossy(&body)
+            .chars()
+            .take(FETCH_BODY_SNIPPET)
+            .collect();
         return Err(FetchError::HttpStatus {
             url: url.to_string(),
             status: status.as_u16(),

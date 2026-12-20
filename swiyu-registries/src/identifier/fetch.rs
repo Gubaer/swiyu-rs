@@ -3,7 +3,7 @@ use tracing::field;
 
 use swiyu_core::did::DID;
 
-use crate::common::{RegistryError, ensure_success};
+use crate::common::{RegistryError, ensure_success, read_text};
 use crate::identifier::IdentifierRegistryClient;
 
 impl IdentifierRegistryClient {
@@ -29,6 +29,7 @@ impl IdentifierRegistryClient {
     /// - [`RegistryError::HttpStatus`] for any non-2xx response;
     ///   404 (unknown identifier) is non-retryable, 429 and 5xx are
     ///   retryable per [`RegistryError::is_retryable`].
+    /// - [`RegistryError::ResponseTooLarge`] if the log exceeds 1 MiB.
     pub async fn fetch_log(&self, did: &DID) -> Result<String, RegistryError> {
         self.fetch_log_at_url(&did.log_url()).await
     }
@@ -44,7 +45,7 @@ impl IdentifierRegistryClient {
                 .map_err(RegistryError::Transport)?;
             let response = ensure_success(response).await?;
 
-            response.text().await.map_err(RegistryError::Transport)
+            read_text(response).await
         }
         .instrument(span)
         .await

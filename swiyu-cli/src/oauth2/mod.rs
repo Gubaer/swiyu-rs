@@ -11,7 +11,7 @@ use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use swiyu_registries::common::AccessToken;
+use swiyu_registries::common::{AccessToken, RegistryError};
 
 use crate::unix_time;
 
@@ -50,6 +50,8 @@ pub enum OAuth2Error {
     RefreshRejected(String),
     #[error("token endpoint transport: {0}")]
     Transport(#[source] reqwest::Error),
+    #[error("cannot read the response of the token endpoint: {0}")]
+    Response(#[source] RegistryError),
     #[error("token endpoint returned HTTP {status}: {body}")]
     ServerError { status: u16, body: String },
     #[error("token endpoint response is not the expected JSON: {0}")]

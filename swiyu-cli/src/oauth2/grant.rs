@@ -4,6 +4,7 @@ use std::time::Duration;
 use reqwest::redirect::Policy;
 use serde::Deserialize;
 use serde_json::Value;
+use swiyu_registries::common::read_text;
 use zeroize::Zeroizing;
 
 use super::OAuth2Error;
@@ -46,7 +47,7 @@ pub(super) async fn refresh_token_grant(
         .map_err(OAuth2Error::Transport)?;
 
     let status = response.status();
-    let body = response.text().await.map_err(OAuth2Error::Transport)?;
+    let body = read_text(response).await.map_err(OAuth2Error::Response)?;
 
     if status.is_success() {
         return GrantResponse::from_str(&body).map_err(OAuth2Error::Decode);
@@ -107,6 +108,7 @@ fn format_oauth_error(status: u16, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use swiyu_registries::common::RegistryError;
     use wiremock::matchers::{body_string_contains, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -210,6 +212,24 @@ mod tests {
             OAuth2Error::ServerError { status: 307, .. }
         ));
         assert!(target.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn oversized_response_is_rejected() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("a".repeat(2 * 1024 * 1024)))
+            .mount(&server)
+            .await;
+
+        let error = refresh_token_grant(&credentials(server.uri()), "seed-refresh")
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error,
+            OAuth2Error::Response(RegistryError::ResponseTooLarge { .. })
+        ));
     }
 
     #[tokio::test]

@@ -13,6 +13,10 @@ pub enum RegistryError {
     #[error("registry returned HTTP {status}: {body}")]
     HttpStatus { status: u16, body: String },
 
+    /// Every method that reads a response body can return this.
+    #[error("response exceeds {max_bytes} bytes")]
+    ResponseTooLarge { max_bytes: usize },
+
     #[error("{context} is not the expected JSON: {source}")]
     Json {
         context: &'static str,
@@ -40,7 +44,8 @@ impl RegistryError {
             RegistryError::HttpStatus { status, .. } => {
                 *status == 429 || (500..600).contains(status)
             }
-            RegistryError::Json { .. }
+            RegistryError::ResponseTooLarge { .. }
+            | RegistryError::Json { .. }
             | RegistryError::TooManyPages { .. }
             | RegistryError::NoIdentifierInUrl(_) => false,
         }

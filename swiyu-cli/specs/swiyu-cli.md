@@ -1224,6 +1224,7 @@ What `trust onboard` does:
 - The process exits with code `0` on success, non-zero on failure.
 - PEM is the only key output format.
 - Control characters and bidirectional formatting characters in text from a server, a DID log or a JWT are shown as JSON escape sequences (`\u001b`, `\n`), so that they cannot change what the terminal displays or fake a line. `didlog show` and `didlog entry` do this only if stdout is a terminal; a pipe or a file gets the exact content.
+- A response body may have at most 1 MiB, and a decompressed status list at most 16 MiB.
 
 # Error handling
 
@@ -1256,6 +1257,9 @@ code. No stack traces or internal details are shown to the user.
 | HTTPS fetch failed (network/DNS/TLS)   | 1         | `error: cannot fetch '<url>': <reason>`                        |
 | HTTPS response is non-2xx              | 1         | `error: '<url>' returned <status>: <body>`                     |
 | Response exceeds size cap              | 1         | `error: response from '<url>' exceeds <bytes> bytes`           |
+| SWIYU API response exceeds size cap    | 1 (2 for `trust lookup` and `trust verify`) | `error: response exceeds <bytes> bytes` |
+| Token endpoint response exceeds size cap | 1       | `error: cannot read the response of the token endpoint: response exceeds <bytes> bytes` |
+| `trust verify`: decompressed status list exceeds size cap | 2 | `error: decompressed 'lst' exceeds <bytes> bytes` |
 | Log file is not valid JSONL            | 1         | `error: '<source>': line <n>: <parse error>`                   |
 | Latest DID document in the log has no `id` | 1 | `error: the DID log cannot be verified: its latest DID document has no id` |
 | `--at` selector matches no entry       | 1         | `error: no entry matches '<selector>'`                         |
