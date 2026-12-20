@@ -1,9 +1,9 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1
 #
 # Build context: the workspace root, not this directory.
 # Build with:  docker build -f swiyu-cli/Dockerfile -t swiyu-cli .
 
-FROM rust:1-alpine3.20 AS builder
+FROM rust:1-alpine3.25 AS builder
 
 RUN apk add --no-cache musl-dev
 
@@ -22,10 +22,10 @@ COPY swiyu-cli swiyu-cli
 # cached target dir before the RUN step ends.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
-    cargo build --release -p swiyu-cli && \
+    cargo build --release --locked -p swiyu-cli && \
     cp target/release/swiyu-cli /usr/local/bin/swiyu-cli
 
-FROM alpine:3.20
+FROM alpine:3.25
 
 LABEL org.opencontainers.image.title="swiyu-cli" \
       org.opencontainers.image.description="SWIYU did:webvh CLI" \
