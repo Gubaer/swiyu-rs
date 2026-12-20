@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-base64 = { version = "0.22", features = ["alloc"] }
+base64 = { version = "0.23", features = ["alloc"] }
 bs58 = "0.5"
 chrono = { version = "0.4", features = ["now"], default-features = false }
 ed25519-dalek = "3"
@@ -15,7 +15,7 @@ thiserror = "2"
 serde_json = "1"
 multihash-codetable = { version = "0.2", features = ["sha2"] }
 p256 = { version = "0.14", features = ["ecdsa"] }
-serde_jcs = "0.2"
+serde_jcs = "1"
 sha2 = "0.11"
 
 [lints]
