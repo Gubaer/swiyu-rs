@@ -1,8 +1,10 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use swiyu_cli::atomic_file;
+
+use crate::terminal;
 
 const MAX_PENDING_INDEX: u32 = 9999;
 
@@ -60,10 +62,16 @@ pub(crate) fn write_output(
                 source,
             })
         }
-        None => io::stdout()
-            .lock()
-            .write_all(content.as_bytes())
-            .map_err(OutputError::WriteStdout),
+        None => {
+            let mut stdout = io::stdout().lock();
+            // A pipe gets the exact bytes, e.g. those of `didlog show --raw`.
+            let written = if stdout.is_terminal() {
+                stdout.write_all(terminal::escape_lines(content).as_bytes())
+            } else {
+                stdout.write_all(content.as_bytes())
+            };
+            written.map_err(OutputError::WriteStdout)
+        }
     }
 }
 

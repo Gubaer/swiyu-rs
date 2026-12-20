@@ -15,6 +15,7 @@ use swiyu_core::truststatement::IdentityTrustStatement;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::http::{self, FetchOutcome};
 use crate::keystore::{DIDTarget, KeyStore};
+use crate::terminal;
 use crate::unix_time;
 
 use super::TrustError;
@@ -62,11 +63,11 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     }
 
     print_header(&context.subject, &context.expected_issuer);
-    println!(
+    terminal::print_line(&format!(
         "DID status:         {} {}",
         did_status_check.marker(),
         did_status_check.message()
-    );
+    ));
     for (index, report) in reports.iter().enumerate() {
         println!();
         print_report(index + 1, report);
@@ -528,10 +529,10 @@ fn print_header(did: &DID, expected_issuer: &DID) {
 
 fn print_report(number: usize, report: &Report<'_>) {
     let statement = report.statement;
-    println!(
+    terminal::print_line(&format!(
         "#{number}  identity trust statement ({})",
         statement.profile_version
-    );
+    ));
     println!(
         "  iat (issued at):    {}",
         unix_time::iso8601(statement.iat)
@@ -541,9 +542,9 @@ fn print_report(number: usize, report: &Report<'_>) {
     print_check("signature:", &report.signature_check);
     print_check("freshness:", &report.freshness_check);
     print_check("status:", &report.status_check);
-    println!("  entity name:        {}", statement.entity_name);
+    terminal::print_line(&format!("  entity name:        {}", statement.entity_name));
     for (language_tag, name) in &statement.entity_name_localized {
-        println!("                      {language_tag}: {name}");
+        terminal::print_line(&format!("                      {language_tag}: {name}"));
     }
     println!(
         "  state actor:        {}",
@@ -565,7 +566,11 @@ fn print_report(number: usize, report: &Report<'_>) {
 }
 
 fn print_check(label: &str, check: &Check) {
-    println!("  {label:<19} {} {}", check.marker(), check.message());
+    terminal::print_line(&format!(
+        "  {label:<19} {} {}",
+        check.marker(),
+        check.message()
+    ));
 }
 
 #[cfg(test)]

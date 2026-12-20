@@ -1,9 +1,8 @@
-use std::fmt::Write as _;
-
 use swiyu_core::did::DID;
 use swiyu_core::truststatement::IdentityTrustStatement;
 
 use crate::keystore::{DIDTarget, KeyStore};
+use crate::terminal;
 use crate::unix_time;
 
 use super::{TrustError, parse_statements};
@@ -45,7 +44,7 @@ fn process_statements(
     if raw {
         let pretty =
             serde_json::to_string_pretty(&jwts).expect("an array of strings is serialisable");
-        println!("{pretty}");
+        println!("{}", terminal::escape_lines(&pretty));
         return Ok(LookupOutcome::Found);
     }
 
@@ -53,69 +52,72 @@ fn process_statements(
     println!("Trust statements for {did}");
     for (index, statement) in statements.iter().enumerate() {
         println!();
-        print!("{}", describe_statement(index + 1, statement, did));
+        for line in describe_statement(index + 1, statement, did) {
+            terminal::print_line(&line);
+        }
     }
     Ok(LookupOutcome::Found)
 }
 
-fn describe_statement(n: usize, statement: &IdentityTrustStatement, requested_did: &DID) -> String {
-    // Writing to a String cannot fail.
-    let mut text = String::new();
-    let _ = writeln!(
-        text,
+// Returns separate lines, so that a line break in a claim cannot pass for a new line.
+fn describe_statement(
+    n: usize,
+    statement: &IdentityTrustStatement,
+    requested_did: &DID,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    lines.push(format!(
         "#{n}  identity trust statement ({})",
         statement.profile_version
-    );
-    let _ = writeln!(text, "  issuer:            {}", statement.issuer());
-    let _ = writeln!(text, "  signing key:       {}", statement.kid);
+    ));
+    lines.push(format!("  issuer:            {}", statement.issuer()));
+    lines.push(format!("  signing key:       {}", statement.kid));
     if statement.sub == *requested_did {
-        let _ = writeln!(text, "  subject:           {}", statement.sub);
+        lines.push(format!("  subject:           {}", statement.sub));
     } else {
-        let _ = writeln!(
-            text,
+        lines.push(format!(
             "  subject:           {} (not the requested DID)",
             statement.sub
-        );
+        ));
     }
-    let _ = writeln!(text, "  id (jti):          {}", statement.jti);
-    let _ = writeln!(
-        text,
+    lines.push(format!("  id (jti):          {}", statement.jti));
+    lines.push(format!(
         "  iat (issued at):   {}",
         unix_time::iso8601(statement.iat)
-    );
+    ));
     if let Some(not_before) = statement.nbf {
-        let _ = writeln!(
-            text,
+        lines.push(format!(
             "  nbf (not before):  {}",
             unix_time::iso8601(not_before)
-        );
+        ));
     }
-    let _ = writeln!(
-        text,
+    lines.push(format!(
         "  exp (expires):     {}",
         unix_time::iso8601(statement.exp)
-    );
-    let _ = writeln!(text, "  entity name:       {}", statement.entity_name);
+    ));
+    lines.push(format!("  entity name:       {}", statement.entity_name));
     for (language_tag, name) in &statement.entity_name_localized {
-        let _ = writeln!(text, "                     {language_tag}: {name}");
+        lines.push(format!("                     {language_tag}: {name}"));
     }
     let state_actor = if statement.is_state_actor {
         "yes"
     } else {
         "no"
     };
-    let _ = writeln!(text, "  state actor:       {state_actor}");
+    lines.push(format!("  state actor:       {state_actor}"));
     for (index, registry_id) in statement.registry_ids.iter().enumerate() {
         let label = if index == 0 { "registry ids:" } else { "" };
-        let _ = writeln!(
-            text,
+        lines.push(format!(
             "  {label:<18} {} {}",
             registry_id.type_, registry_id.value
-        );
+        ));
     }
-    let _ = writeln!(text, "  status:            idx={}", statement.status.idx());
-    let _ = writeln!(text, "                     {}", statement.status.uri());
-    text
+    lines.push(format!(
+        "  status:            idx={}",
+        statement.status.idx()
+    ));
+    lines.push(format!("                     {}", statement.status.uri()));
+    lines
 }
 
 #[cfg(test)]
@@ -184,7 +186,7 @@ mod tests {
             "is_state_actor": true,
             "registry_ids": [{ "type": "UID", "value": "CHE-123.456.789" }],
         }));
-        let text = describe_statement(1, &statement, &subject());
+        let text = describe_statement(1, &statement, &subject()).join("\n");
 
         assert!(text.starts_with("#1  identity trust statement (swiss-profile-trust:1.0.0)\n"));
         assert!(text.contains("  issuer:            did:webvh:QmIssuer:trust.example.com\n"));
@@ -203,7 +205,8 @@ mod tests {
             1,
             &statement,
             &DID::from_str("did:webvh:QmOther:other.example.com").unwrap(),
-        );
+        )
+        .join("\n");
         assert!(text.contains("(not the requested DID)"));
     }
 

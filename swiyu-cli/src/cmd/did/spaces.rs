@@ -4,6 +4,7 @@ use swiyu_registries::identifier::IdentifierEntry;
 use super::{RegistryArgsError, require_registry_credentials};
 use crate::cmd::block_on;
 use crate::swiyu::{self, SwiyuError};
+use crate::terminal;
 
 const NONE_MARKER: &str = "-";
 
@@ -36,14 +37,15 @@ fn render_spaces(entries: &[IdentifierEntry]) -> String {
     }
 
     let header = ["DID-SPACE", "STATUS", "CREATED", "DID"];
-    let mut rows: Vec<[&str; 4]> = Vec::new();
+    let mut rows = Vec::new();
     for entry in entries {
-        rows.push([
+        let cells = [
             &entry.id,
             &entry.status,
             entry.created_at.as_deref().unwrap_or(NONE_MARKER),
             entry.did.as_deref().unwrap_or(NONE_MARKER),
-        ]);
+        ];
+        rows.push(cells.map(terminal::escape));
     }
 
     let mut widths = header.map(str::len);
@@ -54,7 +56,7 @@ fn render_spaces(entries: &[IdentifierEntry]) -> String {
     }
 
     let mut text = String::new();
-    for row in [header].iter().chain(&rows) {
+    for row in [header.map(str::to_string)].iter().chain(&rows) {
         // The last column is not padded, so lines carry no trailing spaces.
         let line = format!(
             "{:<w0$}  {:<w1$}  {:<w2$}  {}",
@@ -154,6 +156,15 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn control_characters_of_the_registry_are_escaped() {
+        let entries = [entry("e1\n\u{1b}[2J", "INITIALIZED", None, None)];
+
+        let text = render_spaces(&entries);
+
+        assert!(text.contains("\ne1\\n\\u001b[2J  INITIALIZED  -"), "{text}");
     }
 
     #[test]

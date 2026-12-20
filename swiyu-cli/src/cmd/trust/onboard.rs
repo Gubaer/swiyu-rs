@@ -11,6 +11,7 @@ use crate::cmd::block_on;
 use crate::cmd::pop::{PopJwtError, create_pop_jwt};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{self, SwiyuError};
+use crate::terminal;
 
 pub struct OnboardArgs {
     pub trust_registry_api_url: Option<String>,
@@ -155,17 +156,22 @@ fn pending_with_keys<'a>(
 fn print_challenges(challenges: &[ProofOfPossessionChallenge]) {
     for challenge in challenges {
         match &challenge.verified_at {
-            Some(verified_at) => println!(
+            Some(verified_at) => terminal::print_line(&format!(
                 "  {:<13} {} (verified {verified_at})",
                 challenge.status, challenge.did
-            ),
-            None => println!("  {:<13} {}", challenge.status, challenge.did),
+            )),
+            None => {
+                terminal::print_line(&format!("  {:<13} {}", challenge.status, challenge.did));
+            }
         }
     }
 }
 
 fn print_submission_status(submission: &TrustOnboardingSubmission) {
-    println!("Submission {}: {}", submission.id, submission.status);
+    terminal::print_line(&format!(
+        "Submission {}: {}",
+        submission.id, submission.status
+    ));
     if submission.is_unsubmitted() {
         println!(
             "Next step: submit the application in the SWIYU Service Portal. Accepting the \

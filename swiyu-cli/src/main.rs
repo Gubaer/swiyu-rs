@@ -1,6 +1,7 @@
 mod cmd;
 mod oauth2;
 mod swiyu;
+mod terminal;
 mod unix_time;
 
 use std::error::Error;
@@ -436,7 +437,7 @@ fn main() {
     }
 
     if let Err(e) = run(cli) {
-        eprintln!("error: {e}");
+        eprintln!("error: {}", terminal::escape(&e.to_string()));
         process::exit(1);
     }
 }
@@ -684,7 +685,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 Ok(cmd::trust::lookup::LookupOutcome::Found) => Ok(()),
                 Ok(cmd::trust::lookup::LookupOutcome::NoStatements) => process::exit(1),
                 Err(e) => {
-                    eprintln!("error: {e}");
+                    eprintln!("error: {}", terminal::escape(&e.to_string()));
                     process::exit(2);
                 }
             },
@@ -703,7 +704,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 Ok(cmd::trust::verify::VerifyOutcome::Trusted) => Ok(()),
                 Ok(cmd::trust::verify::VerifyOutcome::Untrusted) => process::exit(1),
                 Err(e) => {
-                    eprintln!("error: {e}");
+                    eprintln!("error: {}", terminal::escape(&e.to_string()));
                     process::exit(2);
                 }
             },

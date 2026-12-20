@@ -1223,6 +1223,7 @@ What `trust onboard` does:
 - Error messages go to **stderr**.
 - The process exits with code `0` on success, non-zero on failure.
 - PEM is the only key output format.
+- Control characters and bidirectional formatting characters in text from a server, a DID log or a JWT are shown as JSON escape sequences (`\u001b`, `\n`), so that they cannot change what the terminal displays or fake a line. `didlog show` and `didlog entry` do this only if stdout is a terminal; a pipe or a file gets the exact content.
 
 # Error handling
 

@@ -14,6 +14,7 @@ use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALG
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
+use crate::terminal;
 use crate::unix_time;
 
 const IAT_SKEW_SECS: u64 = 60;
@@ -373,8 +374,8 @@ fn print_summary(summary: &Summary<'_>) {
         let mut out = io::stdout().lock();
         writeln!(out, "PoP is valid")?;
         writeln!(out, "  alg:              {}", summary.alg)?;
-        writeln!(out, "  kid:              {}", summary.kid)?;
-        writeln!(out, "  iss (issuer):     {}", summary.iss)?;
+        writeln!(out, "  kid:              {}", terminal::escape(summary.kid))?;
+        writeln!(out, "  iss (issuer):     {}", terminal::escape(summary.iss))?;
         writeln!(
             out,
             "  iat (issued at):  {}",
@@ -394,7 +395,11 @@ fn print_summary(summary: &Summary<'_>) {
                 human_duration(summary.exp - summary.now)
             )?;
         }
-        writeln!(out, "  nonce:            {}", summary.nonce)?;
+        writeln!(
+            out,
+            "  nonce:            {}",
+            terminal::escape(summary.nonce)
+        )?;
         Ok(())
     })();
 }
