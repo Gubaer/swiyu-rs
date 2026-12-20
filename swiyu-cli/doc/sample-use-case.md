@@ -115,6 +115,9 @@ DID-SPACE                             STATUS           CREATED                  
 
 A DID space is `NOT_INITIALIZED` until a DID log is uploaded to it, and `INITIALIZED` from then on; once the DID is deactivated, it becomes `USER_DEACTIVATED` (see [Deactivating a DID](#deactivating-a-did)). Each DID space holds exactly one DID: its ID becomes the last segment of the DID.
 
+> [!NOTE]
+> To keep things simple, this tutorial creates the DID without *key pre-rotation* ([What's that?](#what-is-key-pre-rotation)). Key pre-rotation protects a DID from being taken over with a stolen key; the Swiss profile recommends it.
+
 ```bash
 # create a new DID in the DID space that came with the swiyu profile
 swiyu-cli did create
@@ -437,6 +440,9 @@ During the lifecycle of a DID you may need to update one or all of its key pairs
 
 ### Rotating key pairs associated with a DID
 
+> [!NOTE]
+> We created the DID without *key pre-rotation* ([What's that?](#what-is-key-pre-rotation)), and the rotation below does not use it either. For a DID with key pre-rotation, `did rotate` needs additional options; they are described in the appendix.
+
 To rotate all three key pairs of the DID at once:
 
 ```bash
@@ -634,6 +640,82 @@ payload:
 The third part, the signature, is computed with the private assertion key over the first two parts exactly as they appear in the token (`<header>.<payload>`). Changing a single character in the header or payload makes the signature invalid.
 
 `swiyu-cli trust onboard` creates these tokens itself. To create and check a PoP by hand, for example to see what the token looks like, use `swiyu-cli pop create --did <DID> --nonce <nonce>` and `swiyu-cli pop verify --jwt <token> --did <DID>`.
+
+### What is key pre-rotation?
+
+**The problem.** Whoever holds the private **authorized key** of a DID controls its DID log: this key signs new entries. A thief who steals the current authorized key and can also publish to the Identifier Registry can append an entry that replaces the key with one of their own. From then on, only the thief can update the DID, and kacon gmbh is locked out. Rotating the key regularly reduces this risk, because a stolen key becomes useless once it has been replaced. It does not remove it: there is always one current key, and a thief who uses it before the next rotation takes over the DID.
+
+**The idea.** With key pre-rotation, the *next* authorized key is prepared in advance. Its public key is not published yet, only a **hash** of it: a fingerprint from which the key cannot be derived. The next entry in the DID log is only valid if
+
+1. it announces a key that matches a hash published in the previous entry, and
+2. it is signed with exactly this key.
+
+A thief who steals the current authorized key can do nothing with it: they would also need the prepared key. That only helps if the prepared key is kept somewhere else, for example on a USB stick in a safe. `swiyu-cli` therefore never puts it into the keystore before it is used.
+
+**What it looks like in the DID log.** The hashes are in `parameters.nextKeyHashes`. In the first log entry of a DID, next to the parameters we have seen above:
+
+```
+"parameters": {
+  "method": "did:webvh:1.0",
+  "portable": false,
+  "scid": "<SCID>",
+  "updateKeys": [ "<current authorized key>" ],
+  "nextKeyHashes": [ "<hash of the next authorized key>" ]
+}
+```
+
+Every further entry names the prepared key in `updateKeys` and publishes the hash of the key after it, so there is always one key prepared.
+
+**How to use it.** Create the DID with `--next-key-out`. `swiyu-cli` generates the next authorized key, publishes its hash and writes the private key to the given file, here on a USB stick:
+
+```bash
+swiyu-cli did create --next-key-out /media/usb/next-1.pem
+```
+
+For a rotation, pass the prepared key with `--authorized-key` and have the one after it generated with `--next-key-out`:
+
+```bash
+# rotate all three key pairs: --role generates new authentication and assertion keys,
+# --authorized-key replaces the authorized key with the prepared one
+swiyu-cli did rotate \
+    --did <DID> \
+    --role authentication --role assertion \
+    --authorized-key /media/usb/next-1.pem \
+    --next-key-out /media/usb/next-2.pem
+```
+
+There is no `--role authorized` here: that option generates a new key, but the new authorized key must be the prepared one. `swiyu-cli` therefore refuses `--role authorized` and `--role all` for a DID with key pre-rotation. Every update uses up a prepared key, even if only the authentication or the assertion key is rotated. Deactivating the DID needs the prepared key, too:
+
+```bash
+swiyu-cli did deactivate --did <DID> --authorized-key /media/usb/next-2.pem
+```
+
+Key pre-rotation can also be switched on later. For a DID without it, such as the one in this tutorial, the current authorized key signs the entry that publishes the first hash:
+
+```bash
+swiyu-cli did rotate --did <DID> --next-key-out /media/usb/next-1.pem
+```
+
+To switch it off again, pass `--end-pre-rotation` instead of `--next-key-out` in a rotation.
+
+> [!CAUTION]
+> If the prepared key is lost, the DID can **neither be changed nor deactivated** any more, not even with the current authorized key. Keep a backup, or prepare several keys: `--next-key-out` can be given more than once, and any one of the prepared keys can be used for the next entry. The files are **unencrypted**, like the keys in the keystore.
+
+**Why not just keep the current key offline?** The authorized key is only needed to change or deactivate the DID, not for day-to-day work such as signing credentials. Keeping it offline without key pre-rotation therefore already gives good protection. Key pre-rotation goes further in three ways:
+
+* It is a rule, not a habit: every verifier checks it. A leaked copy of the current key is not enough to change the DID.
+* The next public key stays hidden behind its hash until it is used, so it cannot be attacked even if the signature algorithm is broken one day.
+* It fits how `swiyu-cli` works: the current authorized key is always in the keystore, the prepared key is not.
+
+In both cases, the next key should not be generated on a computer that an attacker may control. `--next-key-out` generates it on the computer `swiyu-cli` runs on. To be stricter, generate the Ed25519 key pair on an offline computer and pass only the public key (a PEM file) with `--next-public-key`:
+
+```bash
+swiyu-cli did create --next-public-key next-1-public.pem
+```
+
+The private key is then needed on the computer with `swiyu-cli` only when the next entry is signed.
+
+**What it does not protect.** Key pre-rotation only secures control over the DID log. Someone who steals the assertion key can still sign in kacon gmbh's name until that key is rotated.
 
 [swiyu-onboarding]: https://swiyu-admin-ch.github.io/cookbooks/onboarding-base-and-trust-registry/
 [agov]: https://www.agov.admin.ch/de
