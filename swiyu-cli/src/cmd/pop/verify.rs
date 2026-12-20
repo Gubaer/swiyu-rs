@@ -399,12 +399,12 @@ mod tests {
     use crate::cmd::did::NextKeyArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
+    use crate::crypto::generate_eddsa_key_pair;
     use crate::keystore::{KeyStoreEntry, StagedKeys};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::Signer as _;
     use ed25519_dalek::SigningKey as Ed25519SigningKey;
     use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
-    use rand::rngs::OsRng;
     use serde_json::json;
     use std::path::Path;
     use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
@@ -552,11 +552,7 @@ mod tests {
 
         // Generate an unrelated keypair, sign manually, present a kid built from
         // the unrelated multikey.
-        let mut rng = OsRng;
-        use rand::RngCore;
-        let mut seed = [0u8; 32];
-        rng.fill_bytes(&mut seed);
-        let other_key = Ed25519SigningKey::from_bytes(&seed);
+        let (other_key, _) = generate_eddsa_key_pair();
         let pub_bytes = other_key.verifying_key().to_bytes();
         let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
         let kid = KeyId::DidKey(multikey).to_string();

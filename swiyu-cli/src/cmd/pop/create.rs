@@ -2,8 +2,9 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::Rng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 
 use super::{PopJwtError, create_pop_jwt};
 use crate::cmd::file::{self, OutputError};
@@ -64,7 +65,7 @@ pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), Creat
 
 fn generate_nonce() -> String {
     let mut bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut bytes);
+    UnwrapErr(SysRng).fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 

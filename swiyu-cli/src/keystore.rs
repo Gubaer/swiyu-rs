@@ -565,7 +565,7 @@ fn did_to_hash(did: &str) -> String {
 }
 
 fn p256_coords(key: &EcdsaVerifyingKey) -> P256PublicKey {
-    let point = key.to_encoded_point(false);
+    let point = key.to_sec1_point(false);
     let x: [u8; 32] = (*point.x().expect("uncompressed point has x")).into();
     let y: [u8; 32] = (*point.y().expect("uncompressed point has y")).into();
     P256PublicKey { x, y }

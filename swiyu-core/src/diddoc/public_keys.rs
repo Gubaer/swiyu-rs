@@ -98,7 +98,7 @@ impl ECKey {
     ///
     /// `x_bytes` and `y_bytes` are the 32-byte big-endian coordinates of the
     /// uncompressed public point, as obtained from
-    /// `p256::ecdsa::VerifyingKey::to_encoded_point(false)`.
+    /// `p256::ecdsa::VerifyingKey::to_sec1_point(false)`.
     /// Both coordinates are base64url-encoded without padding per [RFC 7518 §6.2][rfc7518].
     ///
     /// [rfc7518]: https://www.rfc-editor.org/rfc/rfc7518#section-6.2
@@ -794,7 +794,7 @@ mod tests {
         }
         let signing = SigningKey::from_bytes(&rng_seed.into()).unwrap();
         let verifying = signing.verifying_key();
-        let point = verifying.to_encoded_point(false);
+        let point = verifying.to_sec1_point(false);
         let x_bytes = point.x().unwrap();
         let y_bytes = point.y().unwrap();
         let key = ECKey::from_p256_coordinates(x_bytes, y_bytes);

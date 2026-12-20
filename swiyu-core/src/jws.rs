@@ -391,7 +391,7 @@ mod tests {
     }
 
     fn ecdsa_jwk_value(pk: &EcdsaVerifyingKey) -> Value {
-        let encoded = pk.to_encoded_point(false);
+        let encoded = pk.to_sec1_point(false);
         let bytes = encoded.as_bytes();
         let x_b64 = URL_SAFE_NO_PAD.encode(&bytes[1..33]);
         let y_b64 = URL_SAFE_NO_PAD.encode(&bytes[33..65]);

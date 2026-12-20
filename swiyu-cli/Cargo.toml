@@ -38,11 +38,10 @@ cli = [
 swiyu-core = { path = "../swiyu-core" }
 blake3 = "1"
 dirs = "6"
-ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8"] }
-p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-pkcs8 = { version = "0.10", features = ["pem"] }
-# pinned to 0.8: ed25519-dalek and p256 depend on rand_core 0.6, incompatible with rand 0.9+
-rand = "0.8"
+ed25519-dalek = { version = "3", features = ["rand_core", "pem"] }
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+pkcs8 = { version = "0.11", features = ["pem"] }
+rand = "0.10"
 tempfile = "3"
 thiserror = "2"
 tracing = "0.1"
@@ -59,10 +58,7 @@ chrono = { version = "0.4", features = ["clock"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 serde_jcs = { version = "0.2", optional = true }
-# pinned to 0.10: ed25519-dalek 2 and p256 0.13 require sha2 ^0.10, so bumping to
-# 0.11 would not remove 0.10 from the tree, only duplicate it. Move to 0.11 together
-# with the ed25519-dalek 3 / p256 0.14 crypto upgrade.
-sha2 = { version = "0.10", optional = true }
+sha2 = { version = "0.11", optional = true }
 tracing-subscriber = { version = "0.3", optional = true }
 
 [dev-dependencies]

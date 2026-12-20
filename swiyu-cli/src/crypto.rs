@@ -5,9 +5,11 @@ use std::path::Path;
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::{SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey};
+use p256::elliptic_curve::Generate;
 use pkcs8::spki::{DecodePublicKey, EncodePublicKey, Error as SpkiError};
 use pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use thiserror::Error;
 
 use crate::atomic_file;
@@ -29,7 +31,7 @@ pub type CryptoResult<T> = Result<T, CryptoError>;
 /// P-256 is fixed: while ECDSA supports multiple curves, P-256 is the curve
 /// mandated by the did:webvh specification for ECDSA keys.
 pub fn generate_ecdsa_key_pair() -> (EcdsaSigningKey, EcdsaVerifyingKey) {
-    let signing_key = EcdsaSigningKey::random(&mut OsRng);
+    let signing_key = EcdsaSigningKey::generate_from_rng(&mut UnwrapErr(SysRng));
     let verifying_key = *signing_key.verifying_key();
     (signing_key, verifying_key)
 }
@@ -40,7 +42,7 @@ pub fn generate_ecdsa_key_pair() -> (EcdsaSigningKey, EcdsaVerifyingKey) {
 /// Curve25519 is the curve mandated by the did:webvh specification for EdDSA
 /// keys.
 pub fn generate_eddsa_key_pair() -> (Ed25519SigningKey, Ed25519VerifyingKey) {
-    let signing_key = Ed25519SigningKey::generate(&mut OsRng);
+    let signing_key = Ed25519SigningKey::generate(&mut UnwrapErr(SysRng));
     let verifying_key = signing_key.verifying_key();
     (signing_key, verifying_key)
 }
@@ -119,6 +121,77 @@ pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
 mod tests {
     use super::*;
     use std::env;
+
+    // Key files as written with ed25519-dalek 2 and p256 0.13, for the private key [7; 32].
+    // Key stores in use contain files in exactly this format, so they must stay readable.
+    const EDDSA_PRIVATE_PEM: &str = "\
+-----BEGIN PRIVATE KEY-----
+MFECAQEwBQYDK2VwBCIEIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH
+gSEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=
+-----END PRIVATE KEY-----
+";
+    const EDDSA_PUBLIC_PEM: &str = "\
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=
+-----END PUBLIC KEY-----
+";
+    const ECDSA_PRIVATE_PEM: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgBwcHBwcHBwcHBwcH
+BwcHBwcHBwcHBwcHBwcHBwcHBwehRANCAAQeGFMv1HVMAvMEHZx1zrM7g//YGsfO
+T+iCzLHJi8WJbqRsMRxOL/QN2Wo2U+bkVEXTLf5Ibs7XXHqQxqGIgcCj
+-----END PRIVATE KEY-----
+";
+    const ECDSA_PUBLIC_PEM: &str = "\
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHhhTL9R1TALzBB2cdc6zO4P/2BrH
+zk/ogsyxyYvFiW6kbDEcTi/0DdlqNlPm5FRF0y3+SG7O11x6kMahiIHAow==
+-----END PUBLIC KEY-----
+";
+
+    #[test]
+    fn eddsa_key_file_format_is_stable() {
+        let dir = tempfile::tempdir().unwrap();
+        let private_path = dir.path().join("private.pem");
+        let public_path = dir.path().join("public.pem");
+
+        let key = parse_private_key_eddsa(EDDSA_PRIVATE_PEM).unwrap();
+        assert_eq!(key.to_bytes(), [7; 32]);
+
+        write_private_key_eddsa(&key, &private_path).unwrap();
+        write_public_key_eddsa(&key.verifying_key(), &public_path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&private_path).unwrap(),
+            EDDSA_PRIVATE_PEM
+        );
+        assert_eq!(fs::read_to_string(&public_path).unwrap(), EDDSA_PUBLIC_PEM);
+        assert_eq!(
+            read_public_key_eddsa(&public_path).unwrap(),
+            key.verifying_key()
+        );
+    }
+
+    #[test]
+    fn ecdsa_key_file_format_is_stable() {
+        let dir = tempfile::tempdir().unwrap();
+        let private_path = dir.path().join("private.pem");
+        let public_path = dir.path().join("public.pem");
+
+        let key = parse_private_key_ecdsa(ECDSA_PRIVATE_PEM).unwrap();
+        assert_eq!(key.to_bytes().as_slice(), [7; 32]);
+
+        write_private_key_ecdsa(&key, &private_path).unwrap();
+        write_public_key_ecdsa(key.verifying_key(), &public_path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&private_path).unwrap(),
+            ECDSA_PRIVATE_PEM
+        );
+        assert_eq!(fs::read_to_string(&public_path).unwrap(), ECDSA_PUBLIC_PEM);
+        assert_eq!(
+            &read_public_key_ecdsa(&public_path).unwrap(),
+            key.verifying_key()
+        );
+    }
 
     #[test]
     fn ecdsa_key_pair_signs_and_verifies() {

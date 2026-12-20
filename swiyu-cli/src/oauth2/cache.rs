@@ -103,7 +103,7 @@ impl TokenCache {
 
 pub(super) fn seed_sha256(bootstrap_refresh_token: &str) -> String {
     let digest = Sha256::digest(bootstrap_refresh_token.as_bytes());
-    format!("{digest:x}")
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
