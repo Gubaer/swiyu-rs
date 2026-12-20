@@ -9,6 +9,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase, VerificationRelationship};
+use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -85,6 +86,8 @@ pub enum VerifyPopError {
     NotFound(DID),
     #[error("DID log is empty")]
     EmptyLog,
+    #[error("DID '{0}' is deactivated; its keys are no longer valid")]
+    DIDDeactivated(DID),
     #[error("cannot read JWT from '{}': {source}", path.display())]
     ReadJwt {
         path: PathBuf,
@@ -272,13 +275,8 @@ fn resolve_context(
             let key = VerifyingKey::try_from(
                 &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
             )?;
-            let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
-                store,
-                args.did.clone(),
-                args.input.clone(),
-            )?)?;
-            let log_did = loaded.log.did()?.ok_or(VerifyPopError::EmptyLog)?;
-            let update_keys = loaded.log.update_keys();
+            let (log, log_did) = load_active_log(store, args)?;
+            let update_keys = log.update_keys();
             if !update_keys.iter().any(|k| k == multikey) {
                 return Err(VerifyPopError::MultikeyNotInUpdateKeys {
                     source_did: log_did,
@@ -290,19 +288,14 @@ fn resolve_context(
             })
         }
         KeyId::Method(VerificationMethodId { did: kid_did, .. }) if has_did_log => {
-            let loaded = PersistedDIDLog::load(DIDLogSource::from_args(
-                store,
-                args.did.clone(),
-                args.input.clone(),
-            )?)?;
-            let log_did = loaded.log.did()?.ok_or(VerifyPopError::EmptyLog)?;
+            let (log, log_did) = load_active_log(store, args)?;
             if log_did != *kid_did {
                 return Err(VerifyPopError::DidMismatch {
                     kid_did: Box::new(kid_did.clone()),
                     source_did: Box::new(log_did),
                 });
             }
-            let document = loaded.log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
+            let document = log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
             let method = document
                 .method_for(VerificationRelationship::AssertionMethod, kid)
                 .or_else(|| document.method_for(VerificationRelationship::Authentication, kid))
@@ -324,6 +317,21 @@ fn resolve_context(
             })
         }
     }
+}
+
+// Loads the log given by `--did` or `--input`, with the DID it belongs to. The document of a
+// deactivated DID may still list keys, so such a log is rejected before any key is looked up.
+fn load_active_log(
+    store: &KeyStore,
+    args: &VerifyPopArgs,
+) -> Result<(DIDLog, DID), VerifyPopError> {
+    let source = DIDLogSource::from_args(store, args.did.clone(), args.input.clone())?;
+    let log = PersistedDIDLog::load(source)?.log;
+    let did = log.did()?.ok_or(VerifyPopError::EmptyLog)?;
+    if log.is_deactivated() {
+        return Err(VerifyPopError::DIDDeactivated(did));
+    }
+    Ok((log, did))
 }
 
 // Without a DID document the role is taken from the key id, as swiyu-cli and
@@ -396,8 +404,9 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
-    use crate::cmd::did::NextKeyArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
+    use crate::cmd::did::deactivate::{DeactivateArgs, cmd_deactivate};
+    use crate::cmd::did::{LogUpdateArgs, NextKeyArgs};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
     use crate::crypto::generate_eddsa_key_pair;
     use crate::keystore::{KeyStoreEntry, StagedKeys};
@@ -850,6 +859,42 @@ mod tests {
             let mut with_log = args(&jwt);
             with_log.input = Some(log_path.clone());
             cmd_verify_pop(&store, with_log).expect("verifies via the DID document");
+        }
+    }
+
+    #[test]
+    fn pop_of_a_deactivated_did_is_rejected() {
+        let (_dir, store, log_path, entry) = make_real_did();
+        let roles = [
+            KeyRole::Authorized,
+            KeyRole::Assertion,
+            KeyRole::Authentication,
+        ];
+        let jwts = roles.map(|role| produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600));
+        cmd_deactivate(
+            &store,
+            DeactivateArgs {
+                log: LogUpdateArgs {
+                    did: None,
+                    input: Some(log_path.clone()),
+                    out: None,
+                    force: false,
+                    no_publish: true,
+                    partner_id: None,
+                    registry_url: None,
+                },
+                authorized_key: None,
+            },
+        )
+        .unwrap();
+
+        for jwt in &jwts {
+            let mut with_log = args(jwt);
+            with_log.input = Some(log_path.clone());
+            assert!(matches!(
+                cmd_verify_pop(&store, with_log),
+                Err(VerifyPopError::DIDDeactivated(_))
+            ));
         }
     }
 }

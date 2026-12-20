@@ -765,6 +765,8 @@ The `kid` in the JWT header takes one of two shapes:
 
   In the DID document, the key must be referenced from `authentication` or `assertionMethod`.
 
+With `--did` / `--input`, a deactivated DID is rejected for both shapes, because its DID document may still list keys. The key store does not know whether a DID is deactivated, so without these flags this is not checked.
+
   In all three branches, the DID derived from the resolved log/keystore must equal the DID
   part of the kid. `payload.iss` must equal the kid's DID.
 
@@ -1054,7 +1056,7 @@ Each statement is verified independently. The five checks (in order):
 
 1. **Issuer**: the DID part of the header's `kid` equals `--trust-issuer`.
 2. **Subject**: `sub` equals the DID being verified.
-3. **Signature**: fetch and verify the issuer's DID log from the identifier registry (hash chain and proofs), take the DID document of the latest entry, find the verification method in `assertionMethod` whose id equals `kid`, and verify the ES256 JWS over `<header>.<payload>` with its JWK. Skipped if the issuer check failed, so no key of an unexpected issuer is ever fetched.
+3. **Signature**: fetch and verify the issuer's DID log from the identifier registry (hash chain and proofs), reject a deactivated issuer DID (an operational error, not a verdict), take the DID document of the latest entry, find the verification method in `assertionMethod` whose id equals `kid`, and verify the ES256 JWS over `<header>.<payload>` with its JWK. Skipped if the issuer check failed, so no key of an unexpected issuer is ever fetched.
 4. **Freshness**: `nbf ≤ now < exp` (Unix seconds; `nbf` only if present). Independent of the other checks.
 5. **Revocation (status list)**: skipped unless the signature check passed.
    1. Fetch the JWT at `status.status_list.uri`.
@@ -1277,6 +1279,7 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: cannot fetch the DID log of the verified DID | 2 | `error: cannot load the DID log of '<did>': <reason>` |
 | `trust verify`: cannot resolve issuer DID log | 2 | `error: cannot resolve issuer DID log for '<did>': <reason>` |
 | `trust verify`: status-list HTTPS fetch failed | 2 | `error: cannot fetch status list '<url>': <reason>` |
+| `trust verify`: the issuer DID is deactivated | 2 | `error: the DID of issuer '<did>' is deactivated; its keys are no longer valid` |
 | `trust verify`: status-list JWT malformed | 2 | `error: status list at '<url>' is malformed: <reason>` |
 | `trust verify`: status list expired, not yet valid, or issued for another URL | 2 | `error: status list at '<url>' cannot be used: <reason>` |
 | `trust verify`: status-list signature invalid | 2 | `error: status list signature verification failed` |
@@ -1289,6 +1292,7 @@ code. No stack traces or internal details are shown to the user.
 | `kid` not in `authentication` or `assertionMethod` | 1 | `error: no verification method with id '<kid>' in authentication or assertionMethod of the DID document` |
 | DID derived from kid disagrees with `--did`/`--input` | 1 | `error: DID '<source>' does not match kid's DID '<kid-did>'` |
 | `did:key` multikey decoding failed     | 1         | `error: cannot decode did:key multikey: <reason>`              |
+| `pop verify` with `--did`/`--input`: the DID is deactivated | 1 | `error: DID '<did>' is deactivated; its keys are no longer valid` |
 
 # Logging
 

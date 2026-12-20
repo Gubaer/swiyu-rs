@@ -50,6 +50,8 @@ pub enum TrustError {
     },
     #[error("the DID log of issuer '{0}' is empty")]
     IssuerLogEmpty(Box<DID>),
+    #[error("the DID of issuer '{0}' is deactivated; its keys are no longer valid")]
+    IssuerDeactivated(Box<DID>),
     #[error("status list at '{url}' is malformed: {reason}")]
     StatusListMalformed { url: String, reason: String },
     #[error("status list at '{url}' is malformed: {source}")]

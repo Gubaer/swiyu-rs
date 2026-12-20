@@ -325,13 +325,19 @@ fn load_issuer_doc<'a>(
                 source: Box::new(source),
             })?
             .log;
-        let doc = log
-            .did_doc()?
-            .ok_or_else(|| VerifyError::IssuerLogEmpty(Box::new(issuer.clone())))?;
-        cache.insert(issuer.clone(), doc);
+        cache.insert(issuer.clone(), active_issuer_doc(issuer, &log)?);
     }
     // Inserted above if it was missing.
     Ok(cache.get(issuer).expect("the issuer is cached"))
+}
+
+// The document of a deactivated DID may still list keys, so it is not used.
+fn active_issuer_doc(issuer: &DID, log: &DIDLog) -> Result<DIDDoc, VerifyError> {
+    if log.is_deactivated() {
+        return Err(VerifyError::IssuerDeactivated(Box::new(issuer.clone())));
+    }
+    log.did_doc()?
+        .ok_or_else(|| VerifyError::IssuerLogEmpty(Box::new(issuer.clone())))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -754,6 +760,24 @@ mod tests {
         assert!(matches!(
             find_verifying_key(document, &kid),
             Err(IssuerKeyError::MethodMissing(_))
+        ));
+    }
+
+    #[test]
+    fn deactivated_issuer_is_rejected_even_if_its_document_lists_keys() {
+        let (_key, context) = trusted_issuer();
+        let document = Value::from(context.issuer_docs[&did(ISSUER)].clone());
+        let log_with = |parameters: Value| {
+            let mut entry: Value =
+                serde_json::from_str(&log_line("1-QmGenesis", parameters)).unwrap();
+            entry["state"] = document.clone();
+            DIDLog::from_str(&entry.to_string()).unwrap()
+        };
+
+        assert!(active_issuer_doc(&did(ISSUER), &log_with(json!({}))).is_ok());
+        assert!(matches!(
+            active_issuer_doc(&did(ISSUER), &log_with(json!({ "deactivated": true }))),
+            Err(VerifyError::IssuerDeactivated(_))
         ));
     }
 

@@ -484,6 +484,16 @@ impl DIDLog {
         }
     }
 
+    /// Whether the newest entry deactivates the DID. `false` for an empty log.
+    ///
+    /// The DID document of a deactivated DID may still list keys. They must no
+    /// longer be trusted.
+    pub fn is_deactivated(&self) -> bool {
+        self.entries
+            .last()
+            .is_some_and(DIDLogEntry::is_deactivation)
+    }
+
     /// Returns the update keys in force after the newest entry. An entry
     /// without `updateKeys` keeps the previous entry's keys, so this is the
     /// value of the newest entry that sets them; empty if none does.
