@@ -25,19 +25,15 @@ use super::TrustError;
 pub(crate) struct VerifyContext {
     // Fetches the status lists.
     http_client: Client,
-    // The DID in every statement's `kid` must equal this, and the status list a
-    // statement points to must be signed by it.
-    pub(crate) expected_issuer: DID,
     pub(crate) issuer_docs: HashMap<DID, DIDDoc>,
-    // Holds only lists whose signature has been verified.
-    pub(crate) status_lists: HashMap<String, StatusList>,
+    // By issuer and URL. Holds only lists verified to be signed by that issuer.
+    pub(crate) status_lists: HashMap<(DID, String), StatusList>,
 }
 
 impl VerifyContext {
-    pub(crate) fn new(http_client: Client, expected_issuer: DID) -> Self {
+    pub(crate) fn new(http_client: Client) -> Self {
         Self {
             http_client,
-            expected_issuer,
             issuer_docs: HashMap::new(),
             status_lists: HashMap::new(),
         }
@@ -125,12 +121,14 @@ pub(crate) fn check_freshness(validity: &ValidityPeriod, now: u64) -> Check {
     ))
 }
 
+// `issuer` is the issuer of the statement, which must have signed the status list too.
 pub(crate) fn check_status(
     pointer: &StatusListPointer,
+    issuer: &DID,
     now: u64,
     context: &mut VerifyContext,
 ) -> Result<Check, TrustError> {
-    let list = load_status_list(pointer.uri(), now, context)?;
+    let list = load_status_list(pointer.uri(), issuer, now, context)?;
     let bits = list.bits();
     let idx = pointer.idx();
     Ok(match list.value_at(idx)? {
@@ -202,10 +200,12 @@ fn find_verifying_key(
 
 fn load_status_list<'a>(
     url: &str,
+    issuer: &DID,
     now: u64,
     context: &'a mut VerifyContext,
 ) -> Result<&'a StatusList, TrustError> {
-    if !context.status_lists.contains_key(url) {
+    let key = (issuer.clone(), url.to_string());
+    if !context.status_lists.contains_key(&key) {
         let text = match http::fetch_text(&context.http_client, url)? {
             FetchOutcome::Ok(t) => t,
             FetchOutcome::NotFound => {
@@ -215,15 +215,16 @@ fn load_status_list<'a>(
                 });
             }
         };
-        let list = parse_and_verify_status_list(url, text.trim(), now, context)?;
-        context.status_lists.insert(url.to_string(), list);
+        let list = parse_and_verify_status_list(url, text.trim(), issuer, now, context)?;
+        context.status_lists.insert(key.clone(), list);
     }
-    Ok(context.status_lists.get(url).expect("just inserted"))
+    Ok(context.status_lists.get(&key).expect("just inserted"))
 }
 
 fn parse_and_verify_status_list(
     url: &str,
     jwt: &str,
+    issuer: &DID,
     now: u64,
     context: &mut VerifyContext,
 ) -> Result<StatusList, TrustError> {
@@ -248,8 +249,6 @@ fn parse_and_verify_status_list(
         });
     }
 
-    // The status list must be signed by the statement's issuer. A status list
-    // is only checked for a statement whose issuer is the expected one.
     let alg = header
         .get("alg")
         .and_then(Value::as_str)
@@ -271,12 +270,12 @@ fn parse_and_verify_status_list(
         kid: kid.to_string(),
         source,
     })?;
-    if kid.did != context.expected_issuer {
+    if kid.did != *issuer {
         return Err(TrustError::StatusListMalformed {
             url: url.to_string(),
             reason: format!(
-                "kid's DID '{}' does not match expected issuer '{}'",
-                kid.did, context.expected_issuer
+                "kid's DID '{}' does not match expected issuer '{issuer}'",
+                kid.did
             ),
         });
     }
@@ -467,7 +466,7 @@ mod tests {
             &generate_ecdsa_key_pair().0,
         );
         assert!(matches!(
-            parse_and_verify_status_list("url", &jwt, NOW, &mut context),
+            parse_and_verify_status_list("url", &jwt, &did(ISSUER), NOW, &mut context),
             Err(TrustError::StatusListSignatureInvalid)
         ));
     }
@@ -493,7 +492,7 @@ mod tests {
                 &status_list_payload("url", StatusValue::Valid),
                 &key,
             );
-            let result = parse_and_verify_status_list("url", &jwt, NOW, &mut context);
+            let result = parse_and_verify_status_list("url", &jwt, &did(ISSUER), NOW, &mut context);
             assert!(
                 matches!(result, Err(TrustError::StatusListMalformed { .. })),
                 "{header}"
@@ -512,7 +511,7 @@ mod tests {
             &key,
         );
         assert!(matches!(
-            parse_and_verify_status_list("url", &jwt, NOW, &mut context),
+            parse_and_verify_status_list("url", &jwt, &did(ISSUER), NOW, &mut context),
             Err(TrustError::StatusListIssuerKey { .. })
         ));
     }
@@ -524,7 +523,7 @@ mod tests {
         payload.as_object_mut().unwrap().remove("status_list");
         let jwt = signed_jwt(&status_list_header(), &payload, &key);
         assert!(matches!(
-            parse_and_verify_status_list("url", &jwt, NOW, &mut context),
+            parse_and_verify_status_list("url", &jwt, &did(ISSUER), NOW, &mut context),
             Err(TrustError::StatusListMalformed { .. })
         ));
     }
@@ -543,7 +542,7 @@ mod tests {
             let mut payload = status_list_payload("url", StatusValue::Valid);
             payload[claim] = value;
             let jwt = signed_jwt(&status_list_header(), &payload, &key);
-            let result = parse_and_verify_status_list("url", &jwt, NOW, &mut context);
+            let result = parse_and_verify_status_list("url", &jwt, &did(ISSUER), NOW, &mut context);
             assert!(
                 matches!(result, Err(TrustError::StatusListNotUsable { .. })),
                 "{payload}"

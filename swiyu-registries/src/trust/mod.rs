@@ -3,6 +3,7 @@
 mod fetch;
 mod onboarding;
 
+pub use fetch::SubjectStatementType;
 pub use onboarding::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
 
 use crate::common::{RegistryError, default_http_client};

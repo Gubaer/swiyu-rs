@@ -83,7 +83,7 @@ Follow section 2 *Subscribe to Swiyu Trust Infrastructure APIs* of the cookbook 
 
 * in the repository, copy `swiyu-cli/.env.example` to `swiyu-cli/.env`
 * edit `.env` and fill in `SWIYU_PARTNER_ID` and the credentials `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, and `SWIYU_BOOTSTRAP_REFRESH_TOKEN` from the previous steps (the names follow the SWIYU onboarding cookbook; `.env.example` explains the API-specific sets that override them)
-* the URLs of the Sandbox (Public Beta) — `SWIYU_TOKEN_URL`, the identifier and trust registry URLs — and the DID of the SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID`) are already filled in
+* the URLs of the Sandbox (Public Beta) — `SWIYU_TOKEN_URL`, the identifier and trust registry URLs — and the DIDs of the SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID`) and of the SWIYU public transparency statement issuer (`SWIYU_TRANSPARENCY_ISSUER_DID`) are already filled in
 
 If you work with `direnv`, it automatically populates environment variables from `.env`. Otherwise, load `.env` manually. `.env` sets plain shell variables; `set -a` exports them, so that `swiyu-cli` sees them:
 
@@ -319,7 +319,7 @@ swiyu-cli trust lookup \
 Output (on stderr; the command exits with code 1 when there are no statements):
 
 ```
-no trust statements found for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+no trust statements found for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3 (searched: identity, verification-query)
 ```
 
 ### Trust onboarding
@@ -384,7 +384,9 @@ swiyu-cli trust lookup \
 Output:
 
 ```
-Trust statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Trust registry statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+
+Identity trust statements (1)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
   issuer:            did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
@@ -414,9 +416,12 @@ swiyu-cli trust verify \
 Output:
 
 ```
-Trust statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
-Expected issuer:    did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
-DID status:         [ok]   active (latest versionId 1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu)
+Trust registry statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Trust issuer:         did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
+Transparency issuer:  did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04
+DID status:           [ok]   active (latest versionId 1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu)
+
+Identity trust statements (1)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
   iat (issued at):    2026-12-17T10:59:05Z
@@ -429,7 +434,7 @@ DID status:         [ok]   active (latest versionId 1-QmaXEEJg52JqbX8uWQk8meyxy8
   state actor:        no
   verdict:            [ok]    trusted
 
-Verdict: 1 trusted statement out of 1 — entity is trusted.
+Verdict: 1 trusted identity trust statement out of 1 — entity is trusted.
 ```
 
 The output confirms that the DID itself is active (its log verifies and does not end with a deactivation), and that the trust statement was issued by the expected SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID` from `.env`), is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
@@ -553,9 +558,12 @@ swiyu-cli trust verify \
 Output:
 
 ```
-Trust statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
-Expected issuer:    did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
-DID status:         [fail] deactivated (versionId 3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF, 2026-12-17T11:01:51Z)
+Trust registry statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+Trust issuer:         did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
+Transparency issuer:  did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04
+DID status:           [fail] deactivated (versionId 3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF, 2026-12-17T11:01:51Z)
+
+Identity trust statements (1)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
   iat (issued at):    2026-12-17T10:59:05Z
@@ -568,7 +576,7 @@ DID status:         [fail] deactivated (versionId 3-QmV2rKqhcA8Bz6DNw7yFXctFAjyb
   state actor:        no
   verdict:            [ok]    trusted
 
-Verdict: 1 trusted statement out of 1, but the DID is not active — entity is untrusted.
+Verdict: 1 trusted identity trust statement out of 1, but the DID is not active — entity is untrusted.
 ```
 
 Finally, the DID space: it now has the status `USER_DEACTIVATED` and still holds the deactivated DID, so it cannot take a new DID. A new DID for kacon gmbh needs a new DID space, created with `swiyu-cli did create --allocate`.

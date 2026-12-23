@@ -6,13 +6,23 @@
 //!
 //! - [`IdentityTrustStatement`]: the trust statement issuer vouches for the
 //!   real-world entity behind a DID.
+//! - [`VerificationQueryPublicStatement`]: a verifier makes public what it asks
+//!   holders for.
+//!
+//! [`TrustStatement`] is a statement of any of these types.
 //!
 //! Pure: no I/O, no async, no signature verification. Fetching from the trust
 //! registry and verifying signatures live in the consuming application.
 
 mod identity;
+mod verification_query;
 
 pub use identity::{IDENTITY_TRUST_STATEMENT_TYP, IdentityTrustStatement, RegistryId};
+pub use verification_query::{
+    ClaimPath, ClaimPathElement, ClaimQuery, CredentialQuery, CredentialQueryMeta, DcqlQuery,
+    PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
+    VerificationQueryContentError, VerificationQueryPublicStatement, VerificationRequest,
+};
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -22,7 +32,7 @@ use serde_json::{Map, Value};
 use crate::did::{DID, DIDError};
 use crate::jws::{self, CompactJws, CompactJwsError};
 use crate::key_id::{KeyIdError, VerificationMethodId};
-use crate::statuslist::StatusListError;
+use crate::statuslist::{StatusListError, StatusListPointer};
 
 // The `typ` of a Trust Protocol 1.0 statement, which is no longer supported.
 const TRUST_PROTOCOL_1_TYP: &str = "vc+sd-jwt";
@@ -43,6 +53,9 @@ pub enum TrustStatementError {
     /// The header `typ` is not the one of the expected statement type.
     #[error("typ '{typ}' is not '{expected}'")]
     UnexpectedTyp { typ: String, expected: &'static str },
+    /// The header `typ` is not the one of any supported statement type.
+    #[error("typ '{0}' is not a supported statement type")]
+    UnknownTyp(String),
     /// The header `profile_version` is not a Swiss Profile Trust 1.x.
     #[error("profile_version '{0}' is not supported (expected swiss-profile-trust:1.x)")]
     UnsupportedProfileVersion(String),
@@ -72,6 +85,12 @@ pub enum TrustStatementError {
     /// `status.status_list` is malformed.
     #[error("status: {0}")]
     StatusListPointer(#[source] StatusListError),
+    /// `request.type` is not `DCQL`.
+    #[error("request type '{0}' is not supported (expected DCQL)")]
+    UnsupportedRequestType(String),
+    /// `request` is not a scope with a DCQL query.
+    #[error("request: {0}")]
+    Request(#[source] serde_json::Error),
 }
 
 impl From<CompactJwsError> for TrustStatementError {
@@ -83,6 +102,62 @@ impl From<CompactJwsError> for TrustStatementError {
 impl From<StatusListError> for TrustStatementError {
     fn from(error: StatusListError) -> Self {
         Self::StatusListPointer(error)
+    }
+}
+
+/// A statement of any supported type. Parsing takes the type from the header
+/// `typ`.
+#[derive(Debug, Clone)]
+pub enum TrustStatement {
+    Identity(IdentityTrustStatement),
+    VerificationQuery(VerificationQueryPublicStatement),
+}
+
+impl TrustStatement {
+    pub fn envelope(&self) -> &StatementEnvelope {
+        match self {
+            Self::Identity(statement) => &statement.envelope,
+            Self::VerificationQuery(statement) => &statement.envelope,
+        }
+    }
+
+    /// The DID the statement is about.
+    pub fn subject(&self) -> &DID {
+        match self {
+            Self::Identity(statement) => &statement.sub,
+            Self::VerificationQuery(statement) => &statement.sub,
+        }
+    }
+
+    /// Where to check whether the statement has been revoked; `None` for a type
+    /// that cannot be revoked.
+    pub fn status(&self) -> Option<&StatusListPointer> {
+        match self {
+            Self::Identity(statement) => Some(&statement.status),
+            Self::VerificationQuery(_) => None,
+        }
+    }
+
+    /// The OpenID4VP `scope` of a verification query; `None` for other types.
+    pub fn scope(&self) -> Option<&str> {
+        match self {
+            Self::Identity(_) => None,
+            Self::VerificationQuery(statement) => Some(&statement.request.scope),
+        }
+    }
+}
+
+impl FromStr for TrustStatement {
+    type Err = TrustStatementError;
+
+    fn from_str(jwt: &str) -> Result<Self, Self::Err> {
+        let typ = header_string(&jws::decode_header(jwt)?, "typ")?;
+        match typ.as_str() {
+            IDENTITY_TRUST_STATEMENT_TYP => jwt.parse().map(Self::Identity),
+            VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP => jwt.parse().map(Self::VerificationQuery),
+            TRUST_PROTOCOL_1_TYP => Err(TrustStatementError::TrustProtocol1Statement),
+            _ => Err(TrustStatementError::UnknownTyp(typ)),
+        }
     }
 }
 
@@ -167,6 +242,15 @@ pub struct LocalizedText {
 }
 
 impl LocalizedText {
+    /// The length in characters of the longest text, default or translation.
+    pub fn longest_text_chars(&self) -> usize {
+        let mut longest = self.default.chars().count();
+        for text in self.localized.values() {
+            longest = longest.max(text.chars().count());
+        }
+        longest
+    }
+
     fn from_claims(payload: &Map<String, Value>, name: &str) -> Result<Self, TrustStatementError> {
         let default = required_string(payload, name)?;
         let prefix = format!("{name}#");
@@ -278,4 +362,27 @@ fn optional_u64(
 fn required_bool(payload: &Map<String, Value>, name: &str) -> Result<bool, TrustStatementError> {
     let value = required_claim(payload, name)?;
     value.as_bool().ok_or_else(|| wrong_type(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    // The integration tests cover the dispatch to the supported types with real statements.
+    #[test]
+    fn unsupported_statement_types_are_rejected() {
+        let parse = |typ: &str| {
+            let header = URL_SAFE_NO_PAD.encode(format!(r#"{{"typ":"{typ}","alg":"ES256"}}"#));
+            format!("{header}.e30.c2ln").parse::<TrustStatement>()
+        };
+        assert!(matches!(
+            parse("oauth-authz-req+jwt"),
+            Err(TrustStatementError::UnknownTyp(typ)) if typ == "oauth-authz-req+jwt"
+        ));
+        assert!(matches!(
+            parse("vc+sd-jwt"),
+            Err(TrustStatementError::TrustProtocol1Statement)
+        ));
+    }
 }

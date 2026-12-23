@@ -321,30 +321,54 @@ enum DidlogCommand {
 
 #[derive(Subcommand)]
 enum TrustCommand {
-    /// Look up the SWIYU trust statements for a DID and display them.
+    /// Look up the statements the SWIYU trust registry holds for a DID and display them, without
+    /// verifying them.
     Lookup {
         /// Subject DID — full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
         did: DIDTarget,
+        /// Only statements of this type. Repeatable. Default: all types.
+        #[arg(long = "type", value_enum)]
+        statement_types: Vec<cmd::trust::StatementType>,
+        /// Only verification query public statements with this OpenID4VP scope. Other statement
+        /// types are not affected.
+        #[arg(long)]
+        scope: Option<String>,
+        /// Also look up statements that are not active anymore, e.g. expired ones.
+        #[arg(long)]
+        include_inactive: bool,
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
-        /// Emit the registry response (JSON array) verbatim instead of a human-readable summary.
+        /// Print the statements as received instead of a human-readable summary: a JSON object with
+        /// one array of JWTs per statement type.
         #[arg(long)]
         raw: bool,
     },
-    /// Verify the SWIYU trust statements for a DID.
+    /// Verify the statements the SWIYU trust registry holds for a DID, or a single statement given
+    /// as JWT.
     Verify {
-        /// Subject DID — full DID string or 12-character BLAKE3 hash.
-        #[arg(long, required = true)]
-        did: DIDTarget,
+        /// Subject DID — full DID string or 12-character BLAKE3 hash. With --jwt or --jwt-file: the
+        /// DID the statement must be about.
+        #[arg(long)]
+        did: Option<DIDTarget>,
+        /// Verify this statement instead of those in the trust registry.
+        #[arg(long, conflicts_with = "jwt_file")]
+        jwt: Option<String>,
+        /// Verify the statement in this file instead of those in the trust registry.
+        #[arg(long)]
+        jwt_file: Option<PathBuf>,
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
-        /// DID of the SWIYU trust statement issuer. Every statement must be signed by it (the DID
-        /// in its `kid`), and so must the status list the statement points to.
+        /// DID of the SWIYU trust statement issuer. Every identity trust statement must be signed
+        /// by it (the DID in its `kid`), and so must the status list the statement points to.
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
         trust_issuer: Option<DID>,
+        /// DID of the SWIYU public transparency statement issuer. Every verification query public
+        /// statement must be signed by it.
+        #[arg(long, env = "SWIYU_TRANSPARENCY_ISSUER_DID")]
+        transparency_issuer: Option<DID>,
     },
     /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign
     /// a proof of possession per DID with its assertion key, and submit them all in one request.
@@ -672,12 +696,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         Command::Trust { command } => match command {
             TrustCommand::Lookup {
                 did,
+                statement_types,
+                scope,
+                include_inactive,
                 trust_registry_url,
                 raw,
             } => match cmd::trust::lookup::cmd_lookup(
                 &store,
                 cmd::trust::lookup::LookupArgs {
                     did,
+                    statement_types,
+                    scope,
+                    include_inactive,
                     trust_registry_url,
                     raw,
                 },
@@ -691,14 +721,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             },
             TrustCommand::Verify {
                 did,
+                jwt,
+                jwt_file,
                 trust_registry_url,
                 trust_issuer,
+                transparency_issuer,
             } => match cmd::trust::verify::cmd_verify(
                 &store,
                 cmd::trust::verify::VerifyArgs {
                     did,
+                    jwt,
+                    jwt_file,
                     trust_registry_url,
                     trust_issuer,
+                    transparency_issuer,
                 },
             ) {
                 Ok(cmd::trust::verify::VerifyOutcome::Trusted) => Ok(()),

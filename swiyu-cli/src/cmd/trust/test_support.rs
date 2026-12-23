@@ -64,6 +64,49 @@ pub(crate) fn build_identity_statement_jwt(subject: &str, payload_overrides: Val
     format!("{header_b64}.{payload_b64}.{signature_b64}")
 }
 
+// Builds a verification query public statement about `SUBJECT`, issued by `ISSUER` and signed with
+// `key`.
+pub(crate) fn build_verification_query_jwt(
+    scope: &str,
+    payload_overrides: Value,
+    key: &SigningKey,
+) -> String {
+    let header = json!({
+        "typ": "swiyu-verification-query-public-statement+jwt",
+        "profile_version": "swiss-profile-trust:1.0.0",
+        "alg": "ES256",
+        "kid": ISSUER_KEY_ID,
+    });
+    let mut payload = json!({
+        "sub": SUBJECT,
+        "jti": "ec2e8970-f646-4e43-9978-9834a2bd9587",
+        "iat": NOW - 3600,
+        "nbf": NOW - 3600,
+        "exp": NOW + 3600,
+        "purpose_name": "Age check",
+        "purpose_name#de-CH": "Alterskontrolle",
+        "purpose_description": "We check that you are over 18.",
+        "request": {
+            "type": "DCQL",
+            "scope": scope,
+            "query": {
+                "credentials": [{
+                    "id": "eid",
+                    "format": "dc+sd-jwt",
+                    "meta": { "vct_values": ["urn:vct:example", "example-sdjwt"] },
+                    "claims": [{ "path": ["age_over_18"] }, { "path": ["address", "town"] }]
+                }]
+            }
+        }
+    });
+    if let Some(overrides) = payload_overrides.as_object() {
+        for (claim, value) in overrides {
+            payload[claim] = value.clone();
+        }
+    }
+    signed_jwt(&header, &payload, key)
+}
+
 pub(crate) fn statement(payload_overrides: Value) -> IdentityTrustStatement {
     build_identity_statement_jwt(SUBJECT, payload_overrides)
         .parse()
@@ -97,7 +140,7 @@ pub(crate) fn trusted_issuer() -> (SigningKey, VerifyContext) {
         &staged.authentication_key_coords(),
         &staged.assertion_key_coords(),
     );
-    let mut context = VerifyContext::new(Client::new(), did(ISSUER));
+    let mut context = VerifyContext::new(Client::new());
     context.issuer_docs.insert(did(ISSUER), document);
     (signing_key, context)
 }

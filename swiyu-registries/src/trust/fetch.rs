@@ -6,17 +6,32 @@ use swiyu_core::did::DID;
 use crate::common::{ListPage, RegistryError, ensure_success, fetch_all_pages, read_json};
 use crate::trust::TrustRegistryClient;
 
-const IDENTITY_TRUST_STATEMENT_PATH: &str = "/api/v2/identity-trust-statement/";
+/// The statement types the registry lists per subject DID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubjectStatementType {
+    Identity,
+    VerificationQuery,
+}
+
+impl SubjectStatementType {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Identity => "/api/v2/identity-trust-statement/",
+            Self::VerificationQuery => "/api/v2/verification-query-public-statement/",
+        }
+    }
+}
 
 impl TrustRegistryClient {
-    /// Fetches the identity trust statements (Trust Protocol 2.0) the
-    /// registry holds for `subject`, following the registry's pagination.
-    /// They are returned as the raw JWT strings because callers need the
-    /// original string: to print it as-is, and to verify the signature over
-    /// its exact signing input.
+    /// Fetches the statements (Trust Protocol 2.0) of one type the registry
+    /// holds for `subject`, following the registry's pagination. They are
+    /// returned as the raw JWT strings because callers need the original
+    /// string: to print it as-is, and to verify the signature over its exact
+    /// signing input.
     ///
-    /// The registry only returns statements it deems active. A DID without
-    /// statements yields an empty `Vec`.
+    /// The registry only returns statements it deems active, unless
+    /// `include_inactive` is set. A DID without statements yields an empty
+    /// `Vec`.
     ///
     /// Idempotent and **unauthenticated**: any verifier may read this
     /// endpoint, and the client deliberately sends no `Authorization`
@@ -30,19 +45,23 @@ impl TrustRegistryClient {
     /// - [`RegistryError::Json`] when a page is not a list of JWT strings.
     /// - [`RegistryError::TooManyPages`] if the registry reports more than
     ///   50 pages.
-    pub async fn fetch_identity_trust_statements(
+    pub async fn fetch_statements(
         &self,
+        statement_type: SubjectStatementType,
         subject: &DID,
+        include_inactive: bool,
     ) -> Result<Vec<String>, RegistryError> {
         let subject = subject.to_string();
         let span = tracing::debug_span!(
-            "fetch_identity_trust_statements",
+            "fetch_statements",
+            statement_type = ?statement_type,
             subject = subject,
             status = field::Empty,
         );
         async move {
             fetch_all_pages("trust statements", async |page_number| {
-                self.fetch_statement_page(&subject, page_number).await
+                self.fetch_statement_page(statement_type, &subject, include_inactive, page_number)
+                    .await
             })
             .await
         }
@@ -52,15 +71,21 @@ impl TrustRegistryClient {
 
     async fn fetch_statement_page(
         &self,
+        statement_type: SubjectStatementType,
         subject: &str,
+        include_inactive: bool,
         page_number: u32,
     ) -> Result<ListPage<String>, RegistryError> {
-        let endpoint = format!("{}{IDENTITY_TRUST_STATEMENT_PATH}", self.base_url);
+        let endpoint = format!("{}{}", self.base_url, statement_type.path());
         let page_number = page_number.to_string();
+        let mut query = vec![("sub", subject), ("page", page_number.as_str())];
+        if include_inactive {
+            query.push(("filterActive", "false"));
+        }
         let response = self
             .http
             .get(&endpoint)
-            .query(&[("sub", subject), ("page", page_number.as_str())])
+            .query(&query)
             .header("Accept", "application/json")
             .send()
             .await
@@ -75,7 +100,7 @@ impl TrustRegistryClient {
 mod tests {
     use super::*;
     use serde_json::json;
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const SUBJECT: &str = "did:webvh:Qm123:host.example.com:api:v1:did:abc";
@@ -102,7 +127,7 @@ mod tests {
 
     async fn mount_page(server: &MockServer, page_number: &str, body: serde_json::Value) {
         Mock::given(method("GET"))
-            .and(path(IDENTITY_TRUST_STATEMENT_PATH))
+            .and(path(SubjectStatementType::Identity.path()))
             .and(query_param("sub", SUBJECT))
             .and(query_param("page", page_number))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -117,7 +142,7 @@ mod tests {
         mount_page(&server, "0", page(&["jwt-one", "jwt-two"], 0, 1)).await;
 
         let statements = client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap();
         assert_eq!(statements, vec!["jwt-one", "jwt-two"]);
@@ -130,10 +155,51 @@ mod tests {
         mount_page(&server, "1", page(&["jwt-two"], 1, 2)).await;
 
         let statements = client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap();
         assert_eq!(statements, vec!["jwt-one", "jwt-two"]);
+    }
+
+    #[tokio::test]
+    async fn verification_queries_have_their_own_endpoint() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/verification-query-public-statement/"))
+            .and(query_param("sub", SUBJECT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&["jwt"], 0, 1)))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let statements = client(&server)
+            .fetch_statements(SubjectStatementType::VerificationQuery, &subject(), false)
+            .await
+            .unwrap();
+        assert_eq!(statements, vec!["jwt"]);
+    }
+
+    #[tokio::test]
+    async fn inactive_statements_are_only_requested_on_demand() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(query_param("filterActive", "false"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&["expired"], 0, 1)))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(query_param_is_missing("filterActive"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[], 0, 0)))
+            .mount(&server)
+            .await;
+
+        for (include_inactive, expected) in [(false, vec![]), (true, vec!["expired"])] {
+            let statements = client(&server)
+                .fetch_statements(SubjectStatementType::Identity, &subject(), include_inactive)
+                .await
+                .unwrap();
+            assert_eq!(statements, expected);
+        }
     }
 
     #[tokio::test]
@@ -142,7 +208,7 @@ mod tests {
         mount_page(&server, "0", page(&[], 0, 0)).await;
 
         let statements = client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap();
         assert!(statements.is_empty());
@@ -159,7 +225,7 @@ mod tests {
             .await;
 
         let error = client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap_err();
         assert!(matches!(
@@ -172,13 +238,13 @@ mod tests {
     async fn bare_array_body_is_decode_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path(IDENTITY_TRUST_STATEMENT_PATH))
+            .and(path(SubjectStatementType::Identity.path()))
             .respond_with(ResponseTemplate::new(200).set_body_string(r#"["jwt-one"]"#))
             .mount(&server)
             .await;
 
         let error = client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap_err();
         assert!(matches!(error, RegistryError::Json { .. }));
@@ -189,13 +255,13 @@ mod tests {
     async fn server_error_is_retryable_http_status() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path(IDENTITY_TRUST_STATEMENT_PATH))
+            .and(path(SubjectStatementType::Identity.path()))
             .respond_with(ResponseTemplate::new(503).set_body_string("upstream down"))
             .mount(&server)
             .await;
 
         let error = client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap_err();
         assert!(matches!(
@@ -211,7 +277,7 @@ mod tests {
         mount_page(&server, "0", page(&[], 0, 0)).await;
 
         client(&server)
-            .fetch_identity_trust_statements(&subject())
+            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
             .await
             .unwrap();
 
@@ -222,7 +288,7 @@ mod tests {
         assert_eq!(received.len(), 1, "expected exactly one request");
         assert!(
             received[0].headers.get("authorization").is_none(),
-            "fetch_identity_trust_statements must not send an Authorization header",
+            "fetch_statements must not send an Authorization header",
         );
     }
 }

@@ -82,6 +82,7 @@ swiyu-cli() {
         -e SWIYU_IDENTIFIER_REGISTRY_URL \
         -e SWIYU_TRUST_REGISTRY_URL \
         -e SWIYU_TRUST_ISSUER_DID \
+        -e SWIYU_TRANSPARENCY_ISSUER_DID \
         ghcr.io/gubaer/swiyu-cli:swiyu-beta "$@"
 }
 ```
@@ -102,6 +103,7 @@ function swiyu-cli {
         -e SWIYU_IDENTIFIER_REGISTRY_URL `
         -e SWIYU_TRUST_REGISTRY_URL `
         -e SWIYU_TRUST_ISSUER_DID `
+        -e SWIYU_TRANSPARENCY_ISSUER_DID `
         ghcr.io/gubaer/swiyu-cli:swiyu-beta @args
 }
 ```
@@ -192,12 +194,10 @@ swiyu-cli pop verify --jwt "$(cat pop.jwt)"
 swiyu-cli pop verify --jwt-file pop.jwt --did did:webvh:Qmb7D2murY... --nonce "<challenge>"
 ```
 
-Look up the SWIYU trust granted to a DID — displays its identity trust
-statements (Trust Protocol 2.0): issuer, subject, validity, entity name with
-localized variants, state-actor flag, registry IDs (e.g. the Swiss UID) and
-status list pointer. Display only; signatures and revocation are not checked.
-Exit codes are `0` (statements found), `1` (none found — i.e. *untrusted*), `2`
-(operational error):
+Look up what the SWIYU trust registry says about a DID (Trust Protocol 2.0). Display only; signatures and revocation are not checked. Exit codes are `0` (statements found), `1` (none found), `2` (operational error). Two types of statements are shown:
+
+- identity trust statements: who is behind the DID (name, state-actor flag, registry IDs such as the Swiss UID),
+- verification query public statements (vqPS): what a verifier asks holders for, and why (purpose, OpenID4VP scope, requested credentials and claims).
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL set in .env.
@@ -206,24 +206,35 @@ swiyu-cli trust lookup --did did:webvh:QmdPxn...
 # Or via the flag.
 swiyu-cli trust lookup --did did:webvh:QmdPxn... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch
+
+# Only the vqPS with one scope, or the JWTs as received (a JSON object with an array per type).
+swiyu-cli trust lookup --did did:webvh:QmdPxn... --type verification-query --scope com.example.age_check
+swiyu-cli trust lookup --did did:webvh:QmdPxn... --raw | jq '.identity'
 ```
 
 Verify that a DID is currently vouched-for by SWIYU — checks per statement that
 it comes from the expected trust statement issuer, is about this DID, carries a
 valid ES256 signature, is fresh (`nbf`/`exp`), and is not revoked according to
 the issuer-signed status list. Reports a per-statement breakdown plus an overall
-verdict. Exit codes are `0` (trusted), `1` (untrusted — no statement passes all
-checks), `2` (operational error):
+verdict. Exit codes are `0` (trusted), `1` (untrusted — no identity trust
+statement passes all checks), `2` (operational error):
 
 ```sh
-# With SWIYU_TRUST_REGISTRY_URL and SWIYU_TRUST_ISSUER_DID set in .env.
+# With SWIYU_TRUST_REGISTRY_URL, SWIYU_TRUST_ISSUER_DID and SWIYU_TRANSPARENCY_ISSUER_DID set
+# in .env.
 swiyu-cli trust verify --did did:webvh:QmdPxn...
 
 # Or with the flags.
 swiyu-cli trust verify --did did:webvh:QmdPxn... \
     --trust-registry-url https://trust-reg.trust-infra.swiyu-int.admin.ch \
-    --trust-issuer did:webvh:QmdVPc...:4c131dc4-...
+    --trust-issuer did:webvh:QmdVPc...:4c131dc4-... \
+    --transparency-issuer did:webvh:QmNTHu...:5e5de412-...
+
+# A single statement, e.g. a vqPS taken from a presentation request.
+swiyu-cli trust verify --jwt-file vqps.jwt --did did:webvh:QmdPxn...
 ```
+
+The verdict depends on the identity trust statements only. The vqPS of the DID are verified and reported too, but they say what a verifier asks for, not who it is.
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the
 SWIYU Service Portal. swiyu-cli fetches a challenge per DID, signs a proof of

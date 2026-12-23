@@ -6,17 +6,19 @@ mod test_support;
 pub mod verify;
 
 use std::cmp::Reverse;
+use std::io;
+use std::path::PathBuf;
 
+use clap::ValueEnum;
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::DIDDocError;
 use swiyu_core::jws::CompactJwsError;
 use swiyu_core::key_id::KeyIdError;
 use swiyu_core::statuslist::StatusListError;
-use swiyu_core::truststatement::{IdentityTrustStatement, TrustStatementError};
+use swiyu_core::truststatement::{TrustStatement, TrustStatementError};
 use swiyu_registries::common::RegistryError;
-use swiyu_registries::trust::TrustRegistryClient;
+use swiyu_registries::trust::SubjectStatementType;
 
-use crate::cmd::block_on;
 use crate::cmd::didlog::LogError;
 use crate::cmd::http::FetchError;
 use crate::keystore::KeyStoreError;
@@ -28,8 +30,24 @@ pub enum TrustError {
     TrustRegistryUrlMissing,
     #[error("--trust-issuer or SWIYU_TRUST_ISSUER_DID is required")]
     TrustIssuerMissing,
-    #[error("trust statement #{n} is malformed: {source}")]
-    IdentityStatement {
+    #[error(
+        "--transparency-issuer or SWIYU_TRANSPARENCY_ISSUER_DID is required to verify verification \
+         query public statements"
+    )]
+    TransparencyIssuerMissing,
+    #[error("provide one of --did, --jwt or --jwt-file")]
+    NothingToVerify,
+    #[error("cannot read '{}': {source}", path.display())]
+    ReadJwt {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("cannot verify the JWT: {0}")]
+    Jwt(#[source] TrustStatementError),
+    #[error("{} #{n} is malformed: {source}", statement_type.title())]
+    Statement {
+        statement_type: StatementType,
         n: usize,
         #[source]
         source: TrustStatementError,
@@ -87,23 +105,96 @@ pub enum TrustError {
     DidDoc(#[from] DIDDocError),
 }
 
-pub(crate) fn fetch_statements(base_url: &str, did: &DID) -> Result<Vec<String>, TrustError> {
-    let client = TrustRegistryClient::new(base_url.to_string())?;
-    Ok(block_on(client.fetch_identity_trust_statements(did))?)
+// The statement types `trust lookup` and `trust verify` cover, in the order they are shown. As a
+// CLI argument, a type has the name that `trust lookup --raw` uses, too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum StatementType {
+    /// Identity trust statements.
+    Identity,
+    /// Verification query public statements (vqPS).
+    VerificationQuery,
 }
 
-// Parses the statements, newest first.
-pub(crate) fn parse_statements(jwts: &[String]) -> Result<Vec<IdentityTrustStatement>, TrustError> {
+impl StatementType {
+    fn name(self) -> String {
+        self.to_possible_value()
+            .expect("no variant is skipped")
+            .get_name()
+            .to_string()
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Identity => "identity trust statement",
+            Self::VerificationQuery => "verification query public statement",
+        }
+    }
+
+    fn section_title(self) -> &'static str {
+        match self {
+            Self::Identity => "Identity trust statements",
+            Self::VerificationQuery => "Verification query public statements",
+        }
+    }
+}
+
+impl From<StatementType> for SubjectStatementType {
+    fn from(statement_type: StatementType) -> Self {
+        match statement_type {
+            StatementType::Identity => Self::Identity,
+            StatementType::VerificationQuery => Self::VerificationQuery,
+        }
+    }
+}
+
+impl From<&TrustStatement> for StatementType {
+    fn from(statement: &TrustStatement) -> Self {
+        match statement {
+            TrustStatement::Identity(_) => Self::Identity,
+            TrustStatement::VerificationQuery(_) => Self::VerificationQuery,
+        }
+    }
+}
+
+// `index` is the position in the registry's list, for the error message.
+fn parse_statement(
+    statement_type: StatementType,
+    index: usize,
+    jwt: &str,
+) -> Result<TrustStatement, TrustError> {
+    // Parsed as the requested type, not by `typ`, so that the registry cannot pass off one type as
+    // another.
+    let parsed = match statement_type {
+        StatementType::Identity => jwt.parse().map(TrustStatement::Identity),
+        StatementType::VerificationQuery => jwt.parse().map(TrustStatement::VerificationQuery),
+    };
+    parsed.map_err(|source| TrustError::Statement {
+        statement_type,
+        n: index + 1,
+        source,
+    })
+}
+
+// Parses the statements, newest first. Verification queries with the same scope follow each other,
+// so that duplicates are easy to see.
+fn parse_statements(
+    statement_type: StatementType,
+    jwts: &[String],
+) -> Result<Vec<TrustStatement>, TrustError> {
     let mut statements = Vec::with_capacity(jwts.len());
     for (index, jwt) in jwts.iter().enumerate() {
-        let statement = jwt.parse::<IdentityTrustStatement>().map_err(|source| {
-            TrustError::IdentityStatement {
-                n: index + 1,
-                source,
-            }
-        })?;
-        statements.push(statement);
+        statements.push(parse_statement(statement_type, index, jwt)?);
     }
-    statements.sort_by_key(|statement| Reverse(statement.envelope.validity.iat));
+    statements.sort_by_key(|statement| Reverse(statement.envelope().validity.iat));
+
+    let scopes: Vec<Option<String>> = statements
+        .iter()
+        .map(|statement| statement.scope().map(String::from))
+        .collect();
+    statements.sort_by_key(|statement| {
+        scopes
+            .iter()
+            .position(|scope| scope.as_deref() == statement.scope())
+    });
     Ok(statements)
 }
