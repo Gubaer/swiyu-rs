@@ -68,10 +68,13 @@ fn describe_statement(
     let mut lines = Vec::new();
     lines.push(format!(
         "#{n}  identity trust statement ({})",
-        statement.profile_version
+        statement.envelope.profile_version
     ));
-    lines.push(format!("  issuer:            {}", statement.issuer()));
-    lines.push(format!("  signing key:       {}", statement.kid));
+    lines.push(format!(
+        "  issuer:            {}",
+        statement.envelope.issuer()
+    ));
+    lines.push(format!("  signing key:       {}", statement.envelope.kid));
     if statement.sub == *requested_did {
         lines.push(format!("  subject:           {}", statement.sub));
     } else {
@@ -80,12 +83,12 @@ fn describe_statement(
             statement.sub
         ));
     }
-    lines.push(format!("  id (jti):          {}", statement.jti));
+    lines.push(format!("  id (jti):          {}", statement.envelope.jti));
     lines.push(format!(
         "  iat (issued at):   {}",
-        unix_time::iso8601(statement.iat)
+        unix_time::iso8601(statement.envelope.validity.iat)
     ));
-    if let Some(not_before) = statement.nbf {
+    if let Some(not_before) = statement.envelope.validity.nbf {
         lines.push(format!(
             "  nbf (not before):  {}",
             unix_time::iso8601(not_before)
@@ -93,10 +96,13 @@ fn describe_statement(
     }
     lines.push(format!(
         "  exp (expires):     {}",
-        unix_time::iso8601(statement.exp)
+        unix_time::iso8601(statement.envelope.validity.exp)
     ));
-    lines.push(format!("  entity name:       {}", statement.entity_name));
-    for (language_tag, name) in &statement.entity_name_localized {
+    lines.push(format!(
+        "  entity name:       {}",
+        statement.entity_name.default
+    ));
+    for (language_tag, name) in &statement.entity_name.localized {
         lines.push(format!("                     {language_tag}: {name}"));
     }
     let state_actor = if statement.is_state_actor {
@@ -122,7 +128,7 @@ fn describe_statement(
 
 #[cfg(test)]
 mod tests {
-    use super::super::build_identity_statement_jwt;
+    use super::super::test_support::build_identity_statement_jwt;
     use super::*;
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
@@ -174,8 +180,8 @@ mod tests {
         let older = build_identity_statement_jwt(SUBJECT, json!({ "iat": 1000u64 }));
         let newer = build_identity_statement_jwt(SUBJECT, json!({ "iat": 2000u64 }));
         let statements = parse_statements(&[older, newer]).unwrap();
-        assert_eq!(statements[0].iat, 2000);
-        assert_eq!(statements[1].iat, 1000);
+        assert_eq!(statements[0].envelope.validity.iat, 2000);
+        assert_eq!(statements[1].envelope.validity.iat, 1000);
     }
 
     #[test]

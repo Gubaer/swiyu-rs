@@ -18,7 +18,7 @@ use std::str::FromStr;
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::jws::VerifyingKey;
 use swiyu_core::key_id::VerificationMethodId;
-use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId};
+use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId, ValidityPeriod};
 
 const STATEMENT: &str = include_str!("fixtures/identity_trust_statement.jwt");
 const ISSUER_LOG: &str = include_str!("fixtures/trust_statement_issuer_did.jsonl");
@@ -44,22 +44,33 @@ fn issuer_key(kid: &VerificationMethodId) -> VerifyingKey {
 fn real_statement_is_parsed() {
     let statement = statement();
 
-    assert_eq!(statement.issuer().to_string(), ISSUER);
+    assert_eq!(statement.envelope.issuer().to_string(), ISSUER);
     assert_eq!(
-        statement.kid.to_string(),
+        statement.envelope.kid.to_string(),
         format!("{ISSUER}#trust-statement-issuer-int-prod-assertion-01")
     );
-    assert_eq!(statement.profile_version, "swiss-profile-trust:1.0.0");
+    assert_eq!(
+        statement.envelope.profile_version,
+        "swiss-profile-trust:1.0.0"
+    );
     assert_eq!(
         statement.sub.to_string(),
         "did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1"
     );
-    assert_eq!(statement.jti, "4c2026fb-954d-4c29-ae02-d030bd35e5e8");
-    assert_eq!(statement.iat, 1796209749);
-    assert_eq!(statement.nbf, Some(1796209749));
-    assert_eq!(statement.exp, 1811930949);
-    assert_eq!(statement.entity_name, "Beta Credential Service");
-    assert!(statement.entity_name_localized.is_empty());
+    assert_eq!(
+        statement.envelope.jti,
+        "4c2026fb-954d-4c29-ae02-d030bd35e5e8"
+    );
+    assert_eq!(
+        statement.envelope.validity,
+        ValidityPeriod {
+            iat: 1796209749,
+            nbf: Some(1796209749),
+            exp: 1811930949,
+        }
+    );
+    assert_eq!(statement.entity_name.default, "Beta Credential Service");
+    assert!(statement.entity_name.localized.is_empty());
     assert!(statement.is_state_actor);
     assert_eq!(
         statement.registry_ids,
@@ -79,20 +90,23 @@ fn real_statement_is_parsed() {
 #[test]
 fn real_statement_signature_verifies_with_the_issuer_key() {
     let statement = statement();
-    let key = issuer_key(&statement.kid);
+    let key = issuer_key(&statement.envelope.kid);
 
-    key.verify(statement.signing_input.as_bytes(), &statement.signature)
-        .expect("the issuer signed the statement");
+    key.verify(
+        statement.envelope.signing_input.as_bytes(),
+        &statement.envelope.signature,
+    )
+    .expect("the issuer signed the statement");
 }
 
 #[test]
 fn altered_signing_input_does_not_verify() {
     let statement = statement();
-    let key = issuer_key(&statement.kid);
-    let altered = format!("{}A", statement.signing_input);
+    let key = issuer_key(&statement.envelope.kid);
+    let altered = format!("{}A", statement.envelope.signing_input);
 
     assert!(
-        key.verify(altered.as_bytes(), &statement.signature)
+        key.verify(altered.as_bytes(), &statement.envelope.signature)
             .is_err()
     );
 }
