@@ -361,11 +361,16 @@ enum TrustCommand {
         /// Verify the statement in this file instead of those in the trust registry.
         #[arg(long)]
         jwt_file: Option<PathBuf>,
+        /// Consider only the verification query public statements with this OpenID4VP scope for the
+        /// trust marker Transparent Verification.
+        #[arg(long, conflicts_with_all = ["jwt", "jwt_file"])]
+        scope: Option<String>,
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
-        /// DID of the SWIYU trust statement issuer. Every identity trust statement must be signed
-        /// by it (the DID in its `kid`), and so must the status list the statement points to.
+        /// DID of the SWIYU trust statement issuer. Every statement except the verification query
+        /// public statements must be signed by it (the DID in its `kid`), and so must the status
+        /// list the statement points to.
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
         trust_issuer: Option<DID>,
         /// DID of the SWIYU public transparency statement issuer. Every verification query public
@@ -797,6 +802,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 did,
                 jwt,
                 jwt_file,
+                scope,
                 trust_registry_url,
                 trust_issuer,
                 transparency_issuer,
@@ -806,6 +812,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     did,
                     jwt,
                     jwt_file,
+                    scope,
                     trust_registry_url,
                     trust_issuer,
                     transparency_issuer,

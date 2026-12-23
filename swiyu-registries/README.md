@@ -10,7 +10,7 @@ Each registry has its own submodule, gated behind a Cargo feature of the same na
 |---------------|---------------|------------------------------|-------------------------------------------------------------------------------------------------|
 | `identifier`  | `identifier`  | `IdentifierRegistryClient`   | Allocate identifier entries, publish DIDLog lines, fetch DIDLogs via the public resolver URL.   |
 | `status`      | `status`      | `StatusRegistryClient`       | Create, list, and update status-list entries.                                                   |
-| `trust`       | `trust`       | `TrustRegistryClient`        | Fetch identity trust statements and verification query public statements (Trust Protocol 2.0), submit trust-onboarding proofs of possession, submit verification query public statements and follow their publication. |
+| `trust`       | `trust`       | `TrustRegistryClient`        | Fetch the trust statements about a DID (Trust Protocol 2.0), submit trust-onboarding proofs of possession, submit verification query public statements and follow their publication. |
 
 The `identifier` feature is enabled by default.
 

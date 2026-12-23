@@ -114,6 +114,10 @@ pub enum StatementType {
     Identity,
     /// Verification query public statements (vqPS).
     VerificationQuery,
+    /// Protected verification authorization trust statements (pvaTS).
+    VerificationAuthorization,
+    /// Protected issuance authorization trust statements (piaTS).
+    IssuanceAuthorization,
 }
 
 impl StatementType {
@@ -128,6 +132,10 @@ impl StatementType {
         match self {
             Self::Identity => "identity trust statement",
             Self::VerificationQuery => "verification query public statement",
+            Self::VerificationAuthorization => {
+                "protected verification authorization trust statement"
+            }
+            Self::IssuanceAuthorization => "protected issuance authorization trust statement",
         }
     }
 
@@ -135,6 +143,8 @@ impl StatementType {
         match self {
             Self::Identity => "Identity trust statements",
             Self::VerificationQuery => "Verification query public statements",
+            Self::VerificationAuthorization => "Protected verification authorizations",
+            Self::IssuanceAuthorization => "Protected issuance authorizations",
         }
     }
 }
@@ -144,6 +154,8 @@ impl From<StatementType> for SubjectStatementType {
         match statement_type {
             StatementType::Identity => Self::Identity,
             StatementType::VerificationQuery => Self::VerificationQuery,
+            StatementType::VerificationAuthorization => Self::VerificationAuthorization,
+            StatementType::IssuanceAuthorization => Self::IssuanceAuthorization,
         }
     }
 }
@@ -153,6 +165,8 @@ impl From<&TrustStatement> for StatementType {
         match statement {
             TrustStatement::Identity(_) => Self::Identity,
             TrustStatement::VerificationQuery(_) => Self::VerificationQuery,
+            TrustStatement::VerificationAuthorization(_) => Self::VerificationAuthorization,
+            TrustStatement::IssuanceAuthorization(_) => Self::IssuanceAuthorization,
         }
     }
 }
@@ -168,6 +182,12 @@ fn parse_statement(
     let parsed = match statement_type {
         StatementType::Identity => jwt.parse().map(TrustStatement::Identity),
         StatementType::VerificationQuery => jwt.parse().map(TrustStatement::VerificationQuery),
+        StatementType::VerificationAuthorization => {
+            jwt.parse().map(TrustStatement::VerificationAuthorization)
+        }
+        StatementType::IssuanceAuthorization => {
+            jwt.parse().map(TrustStatement::IssuanceAuthorization)
+        }
     };
     parsed.map_err(|source| TrustError::Statement {
         statement_type,

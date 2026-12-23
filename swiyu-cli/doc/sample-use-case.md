@@ -319,7 +319,7 @@ swiyu-cli trust lookup \
 Output (on stderr; the command exits with code 1 when there are no statements):
 
 ```
-no trust statements found for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3 (searched: identity, verification-query)
+no trust statements found for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3 (searched: identity, verification-query, verification-authorization, issuance-authorization)
 ```
 
 ### Trust onboarding
@@ -433,6 +433,12 @@ Identity trust statements (1)
   entity name:        kacon gmbh
   state actor:        no
   verdict:            [ok]    trusted
+
+Trust markers this DID is equipped for (a wallet decides per interaction):
+  Verified Identity                [ok]   1 of 1 statement(s) valid
+  Compliant Actor                  [skip] not checked: swiyu-cli does not read the non-compliance list
+  Transparent Verification         [—]    no statement
+  Governed use case authorization  [—]    no statement
 
 Verdict: 1 trusted identity trust statement out of 1 — entity is trusted.
 ```
@@ -651,6 +657,12 @@ Identity trust statements (1)
   entity name:        kacon gmbh
   state actor:        no
   verdict:            [ok]    trusted
+
+Trust markers this DID is equipped for (a wallet decides per interaction):
+  Verified Identity                [fail] 1 of 1 statement(s) valid, but the DID is not active
+  Compliant Actor                  [skip] not checked: swiyu-cli does not read the non-compliance list
+  Transparent Verification         [—]    no statement
+  Governed use case authorization  [—]    no statement
 
 Verdict: 1 trusted identity trust statement out of 1, but the DID is not active — entity is untrusted.
 ```

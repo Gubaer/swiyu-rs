@@ -175,6 +175,19 @@ fn describe_statement(
         TrustStatement::VerificationQuery(statement) => {
             lines.extend(describe_verification_query(statement));
         }
+        TrustStatement::VerificationAuthorization(statement) => {
+            lines.push(field(
+                "authorized fields:",
+                statement.authorized_fields.join(", "),
+            ));
+        }
+        TrustStatement::IssuanceAuthorization(statement) => {
+            lines.push(field("may issue:", &statement.vct));
+            lines.extend(describe_text("credential name:", &statement.vct_name));
+            if let Some(reason) = &statement.reason {
+                lines.extend(describe_text("reason:", reason));
+            }
+        }
     }
     if let Some(status) = statement.status() {
         lines.push(field("status:", format!("idx={}", status.idx())));
@@ -253,7 +266,8 @@ fn field(label: &str, value: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        SUBJECT, build_identity_statement_jwt, build_verification_query_jwt, did,
+        SUBJECT, build_identity_statement_jwt, build_issuance_authorization_jwt,
+        build_verification_authorization_jwt, build_verification_query_jwt, did,
     };
     use super::*;
     use crate::crypto::generate_ecdsa_key_pair;
@@ -409,6 +423,30 @@ mod tests {
                      types: urn:vct:example, example-sdjwt
                      claims: age_over_18, address.town";
         assert!(text.ends_with(expected), "{text}");
+    }
+
+    #[test]
+    fn description_of_an_authorization_shows_what_is_allowed() {
+        let key = generate_ecdsa_key_pair().0;
+        let url = "https://status.example.com/1.jwt";
+
+        let verification = build_verification_authorization_jwt(&["ahv", "other"], url, &key);
+        let text = describe(&verification, SUBJECT);
+        assert!(
+            text.contains("\n  authorized fields: ahv, other\n"),
+            "{text}"
+        );
+        assert!(text.contains("\n  status:            idx=7\n"), "{text}");
+
+        let issuance = build_issuance_authorization_jwt("urn:vct:example", url, &key);
+        let expected = "\
+  may issue:         urn:vct:example
+  credential name:   Example ID
+                     de-CH: Beispiel-ID
+  reason:            Official issuer
+  status:            idx=7";
+        let text = describe(&issuance, SUBJECT);
+        assert!(text.contains(expected), "{text}");
     }
 
     #[test]

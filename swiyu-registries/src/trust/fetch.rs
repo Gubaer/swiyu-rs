@@ -11,6 +11,8 @@ use crate::trust::TrustRegistryClient;
 pub enum SubjectStatementType {
     Identity,
     VerificationQuery,
+    VerificationAuthorization,
+    IssuanceAuthorization,
 }
 
 impl SubjectStatementType {
@@ -18,6 +20,12 @@ impl SubjectStatementType {
         match self {
             Self::Identity => "/api/v2/identity-trust-statement/",
             Self::VerificationQuery => "/api/v2/verification-query-public-statement/",
+            Self::VerificationAuthorization => {
+                "/api/v2/protected-verification-authorization-trust-statement/"
+            }
+            Self::IssuanceAuthorization => {
+                "/api/v2/protected-issuance-authorization-trust-statement/"
+            }
         }
     }
 }
@@ -162,21 +170,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verification_queries_have_their_own_endpoint() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/v2/verification-query-public-statement/"))
-            .and(query_param("sub", SUBJECT))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(&["jwt"], 0, 1)))
-            .expect(1)
-            .mount(&server)
-            .await;
+    async fn every_other_type_has_its_own_endpoint() {
+        for (statement_type, endpoint) in [
+            (
+                SubjectStatementType::VerificationQuery,
+                "/api/v2/verification-query-public-statement/",
+            ),
+            (
+                SubjectStatementType::VerificationAuthorization,
+                "/api/v2/protected-verification-authorization-trust-statement/",
+            ),
+            (
+                SubjectStatementType::IssuanceAuthorization,
+                "/api/v2/protected-issuance-authorization-trust-statement/",
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path(endpoint))
+                .and(query_param("sub", SUBJECT))
+                .respond_with(ResponseTemplate::new(200).set_body_json(page(&["jwt"], 0, 1)))
+                .expect(1)
+                .mount(&server)
+                .await;
 
-        let statements = client(&server)
-            .fetch_statements(SubjectStatementType::VerificationQuery, &subject(), false)
-            .await
-            .unwrap();
-        assert_eq!(statements, vec!["jwt"]);
+            let statements = client(&server)
+                .fetch_statements(statement_type, &subject(), false)
+                .await
+                .unwrap();
+            assert_eq!(statements, vec!["jwt"]);
+        }
     }
 
     #[tokio::test]

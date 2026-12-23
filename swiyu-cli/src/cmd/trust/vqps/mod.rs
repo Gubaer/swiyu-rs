@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::truststatement::{TrustStatementError, VerificationQueryContentError};
+use swiyu_core::truststatement::{StatementContentError, TrustStatementError};
 use swiyu_registries::common::{AccessToken, RegistryError};
 use swiyu_registries::trust::{TrustRegistryClient, VqpsPublicationResult, VqpsSubmission};
 
@@ -56,7 +56,7 @@ pub enum VqpsError {
     #[error("scope '{0}' must not be empty or contain whitespace")]
     InvalidScope(String),
     #[error(transparent)]
-    Content(#[from] VerificationQueryContentError),
+    Content(#[from] StatementContentError),
     #[error(
         "{0}; the submission may exist nevertheless, so check with \
          'swiyu-cli trust vqps submissions' before submitting again"

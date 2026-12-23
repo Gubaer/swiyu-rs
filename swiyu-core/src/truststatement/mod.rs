@@ -8,6 +8,10 @@
 //!   real-world entity behind a DID.
 //! - [`VerificationQueryPublicStatement`]: a verifier makes public what it asks
 //!   holders for.
+//! - [`ProtectedVerificationAuthorization`]: a verifier may request protected
+//!   fields.
+//! - [`ProtectedIssuanceAuthorization`]: an issuer may issue a protected
+//!   credential type.
 //!
 //! [`TrustStatement`] is a statement of any of these types.
 //!
@@ -15,14 +19,22 @@
 //! registry and verifying signatures live in the consuming application.
 
 mod identity;
+mod issuance_authorization;
+mod verification_authorization;
 mod verification_query;
 
 pub use identity::{IDENTITY_TRUST_STATEMENT_TYP, IdentityTrustStatement, RegistryId};
+pub use issuance_authorization::{
+    ISSUANCE_REASON_MAX_CHARS, PROTECTED_ISSUANCE_AUTHORIZATION_TYP,
+    ProtectedIssuanceAuthorization, VCT_NAME_MAX_CHARS,
+};
+pub use verification_authorization::{
+    PROTECTED_VERIFICATION_AUTHORIZATION_TYP, ProtectedVerificationAuthorization,
+};
 pub use verification_query::{
     ClaimPath, ClaimPathElement, ClaimQuery, CredentialQuery, CredentialQueryMeta, DcqlQuery,
     PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
-    VerificationQueryContentError, VerificationQueryPublicStatement, VerificationRequest,
-    check_verification_query_content,
+    VerificationQueryPublicStatement, VerificationRequest, check_verification_query_content,
 };
 
 use std::collections::BTreeMap;
@@ -95,6 +107,24 @@ pub enum TrustStatementError {
     Request(#[source] serde_json::Error),
 }
 
+/// A rule of the Trust Protocol that the content of a well-formed statement
+/// breaks.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum StatementContentError {
+    #[error("{claim} has {length} characters, more than the {max} allowed")]
+    TextTooLong {
+        claim: &'static str,
+        length: usize,
+        max: usize,
+    },
+    #[error("the query asks for no credential")]
+    NoCredentialQuery,
+    #[error("credential query '{0}' names no credential type (meta.vct_values)")]
+    NoCredentialType(String),
+    #[error("authorized_fields names no field")]
+    NoAuthorizedField,
+}
+
 impl From<CompactJwsError> for TrustStatementError {
     fn from(error: CompactJwsError) -> Self {
         Self::Jws(error)
@@ -113,6 +143,8 @@ impl From<StatusListError> for TrustStatementError {
 pub enum TrustStatement {
     Identity(IdentityTrustStatement),
     VerificationQuery(VerificationQueryPublicStatement),
+    VerificationAuthorization(ProtectedVerificationAuthorization),
+    IssuanceAuthorization(ProtectedIssuanceAuthorization),
 }
 
 impl TrustStatement {
@@ -120,6 +152,8 @@ impl TrustStatement {
         match self {
             Self::Identity(statement) => &statement.envelope,
             Self::VerificationQuery(statement) => &statement.envelope,
+            Self::VerificationAuthorization(statement) => &statement.envelope,
+            Self::IssuanceAuthorization(statement) => &statement.envelope,
         }
     }
 
@@ -128,6 +162,8 @@ impl TrustStatement {
         match self {
             Self::Identity(statement) => &statement.sub,
             Self::VerificationQuery(statement) => &statement.sub,
+            Self::VerificationAuthorization(statement) => &statement.sub,
+            Self::IssuanceAuthorization(statement) => &statement.sub,
         }
     }
 
@@ -137,14 +173,18 @@ impl TrustStatement {
         match self {
             Self::Identity(statement) => Some(&statement.status),
             Self::VerificationQuery(_) => None,
+            Self::VerificationAuthorization(statement) => Some(&statement.status),
+            Self::IssuanceAuthorization(statement) => Some(&statement.status),
         }
     }
 
     /// The OpenID4VP `scope` of a verification query; `None` for other types.
     pub fn scope(&self) -> Option<&str> {
         match self {
-            Self::Identity(_) => None,
             Self::VerificationQuery(statement) => Some(&statement.request.scope),
+            Self::Identity(_)
+            | Self::VerificationAuthorization(_)
+            | Self::IssuanceAuthorization(_) => None,
         }
     }
 }
@@ -157,6 +197,10 @@ impl FromStr for TrustStatement {
         match typ.as_str() {
             IDENTITY_TRUST_STATEMENT_TYP => jwt.parse().map(Self::Identity),
             VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP => jwt.parse().map(Self::VerificationQuery),
+            PROTECTED_VERIFICATION_AUTHORIZATION_TYP => {
+                jwt.parse().map(Self::VerificationAuthorization)
+            }
+            PROTECTED_ISSUANCE_AUTHORIZATION_TYP => jwt.parse().map(Self::IssuanceAuthorization),
             TRUST_PROTOCOL_1_TYP => Err(TrustStatementError::TrustProtocol1Statement),
             _ => Err(TrustStatementError::UnknownTyp(typ)),
         }
@@ -302,6 +346,15 @@ impl LocalizedText {
         longest
     }
 
+    // Counts characters, not bytes, of every text.
+    fn check_length(&self, claim: &'static str, max: usize) -> Result<(), StatementContentError> {
+        let length = self.longest_text_chars();
+        if length > max {
+            return Err(StatementContentError::TextTooLong { claim, length, max });
+        }
+        Ok(())
+    }
+
     fn from_claims(payload: &Map<String, Value>, name: &str) -> Result<Self, TrustStatementError> {
         let default = required_string(payload, name)?;
         let prefix = format!("{name}#");
@@ -393,6 +446,15 @@ fn required_string(
 fn subject(payload: &Map<String, Value>) -> Result<DID, TrustStatementError> {
     let sub = required_string(payload, "sub")?;
     DID::from_str(&sub).map_err(|source| TrustStatementError::InvalidSubject { sub, source })
+}
+
+fn status_list_pointer(
+    payload: &Map<String, Value>,
+) -> Result<StatusListPointer, TrustStatementError> {
+    let pointer = required_claim(payload, "status")?
+        .get("status_list")
+        .ok_or_else(|| TrustStatementError::MissingClaim("status.status_list".into()))?;
+    Ok(StatusListPointer::try_from(pointer)?)
 }
 
 fn required_u64(payload: &Map<String, Value>, name: &str) -> Result<u64, TrustStatementError> {

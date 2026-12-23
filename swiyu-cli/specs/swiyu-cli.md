@@ -853,7 +853,7 @@ is left behind.
 
 ## `swiyu-cli trust`
 
-These subcommands inspect or verify the **trust** SWIYU grants to a DID — i.e. the SWIYU trust statement issuer vouching for the entity that owns the DID. SWIYU expresses this trust as **identity trust statements** (Trust Protocol 2.0): signed JWTs with the entity's name (default and localized), its state-actor flag and its registry identifiers (e.g. the Swiss UID). They are hosted in a dedicated **trust registry**, distinct from the identifier (DID) registry. The registry also holds **verification query public statements** (vqPS), with which a verifier makes public what it asks holders for, and why.
+These subcommands inspect or verify the **trust** SWIYU grants to a DID — i.e. the SWIYU trust statement issuer vouching for the entity that owns the DID. SWIYU expresses this trust as **identity trust statements** (Trust Protocol 2.0): signed JWTs with the entity's name (default and localized), its state-actor flag and its registry identifiers (e.g. the Swiss UID). They are hosted in a dedicated **trust registry**, distinct from the identifier (DID) registry. The registry also holds **verification query public statements** (vqPS), with which a verifier makes public what it asks holders for, and why, and **authorizations** for protected use cases: which protected fields a verifier may request (pvaTS), and which protected credential types an issuer may issue (piaTS).
 
 Trust Protocol 1.0 (`TrustStatementIdentityV1` SD-JWT VCs from `/api/v1/truststatements/identity/…`) is no longer supported; the Sandbox (Public Beta) removed that endpoint.
 
@@ -948,11 +948,23 @@ Parsing rules (in `swiyu-core`, `VerificationQueryPublicStatement`): the header 
 
 The registry may hold several active vqPS with the same scope for one DID; a new one does not replace an older one.
 
+### Protected authorizations (pvaTS, piaTS)
+
+Two compact JWS like the identity trust statement: signed by the trust statement issuer, about the DID in `sub`, with a `status`. They differ in `typ` and in one claim.
+
+| | Protected verification authorization (pvaTS) | Protected issuance authorization (piaTS) |
+|---|---|---|
+| `typ` | `swiyu-protected-verification-authorization-trust-statement+jwt` | `swiyu-protected-issuance-authorization-trust-statement+jwt` |
+| Says | the verifier may request protected fields | the issuer may issue a protected credential type |
+| Claim | `authorized_fields`: array of field names, e.g. `["personal_administrative_number"]` | `can_issue`: object with `vct`, `vct_name` and optionally `reason`; the last two may have translations (`vct_name#de-CH`) |
+
+Parsing (in `swiyu-core`, `ProtectedVerificationAuthorization` and `ProtectedIssuanceAuthorization`) checks the form. The rules for the content (at least one field; `vct_name` at most 40 and `reason` at most 1000 characters) are a check of `verify`, as for the vqPS.
+
 ### `swiyu-cli trust lookup`
 
 ```
 swiyu-cli trust lookup --did <did-or-hash>
-                     [--type identity|verification-query]...
+                     [--type <type>]...
                      [--scope <scope>]
                      [--include-inactive]
                      [--trust-registry-url <url>]
@@ -966,7 +978,7 @@ Fetches the statements that the SWIYU trust registry holds for a DID, decodes th
 | Flag | Env var | Required | Default | Description |
 |---|---|---|---|---|
 | `--did <did-or-hash>` | — | yes | — | Subject DID. Full DID string or 12-character BLAKE3 hash; the hash form is resolved via the local key store and is convenient for looking up your *own* DID during development. |
-| `--type <type>` | — | no | all types | Only statements of this type. Repeatable. |
+| `--type <type>` | — | no | all types | Only statements of this type: `identity`, `verification-query`, `verification-authorization` or `issuance-authorization`. Repeatable. |
 | `--scope <scope>` | — | no | — | Only vqPS with exactly this `request.scope`. Other statement types are not affected. |
 | `--include-inactive` | — | no | off | Also fetch statements the registry deems inactive, e.g. expired ones (`filterActive=false`). |
 | `--trust-registry-url <url>` | `SWIYU_TRUST_REGISTRY_URL` | one of these | — | Base URL of the SWIYU trust registry (e.g. `https://trust-reg.trust-infra.swiyu-int.admin.ch`). Environment-specific (int / pre-prod / prod). At least one of the flag or the env var must be set. |
@@ -979,6 +991,8 @@ The CLI sends GET requests to one endpoint per statement type:
 ```
 <trust-registry-url>/api/v2/identity-trust-statement/?sub=<percent-encoded-DID>&page=<n>
 <trust-registry-url>/api/v2/verification-query-public-statement/?sub=<percent-encoded-DID>&page=<n>
+<trust-registry-url>/api/v2/protected-verification-authorization-trust-statement/?sub=<percent-encoded-DID>&page=<n>
+<trust-registry-url>/api/v2/protected-issuance-authorization-trust-statement/?sub=<percent-encoded-DID>&page=<n>
 ```
 
 The endpoints are public — no `Authorization` header is sent. The response is a paged list object:
@@ -1034,6 +1048,7 @@ Verification query public statements (1)
                      claims: age_over_18
 ```
 
+- A protected verification authorization shows `authorized fields`, a protected issuance authorization `may issue` (the `vct`), `credential name` and `reason`.
 - vqPS with the same scope follow each other, so that duplicates are easy to see.
 - `credential` is repeated for every credential query. A claim path is shown as `address.street`, with `[]` for all elements of an array and `[0]` for a single one. A credential query without `claims` shows `(none named)`.
 - `entity name` shows the default name, followed by one line per localized name (`<language-tag>: <name>`), sorted by language tag.
@@ -1044,7 +1059,7 @@ Verification query public statements (1)
 For zero statements: a single line on **stderr** (so stdout is still empty for piping):
 
 ```
-no trust statements found for <did> (searched: identity, verification-query)
+no trust statements found for <did> (searched: identity, verification-query, verification-authorization, issuance-authorization)
 ```
 
 #### `--raw` output
@@ -1056,7 +1071,9 @@ A JSON object, pretty-printed, with one array of JWT strings per searched type, 
   "identity": [
     "eyJ0eXAiOiJzd2l5dS1pZGVudGl0eS10cnVzdC1zdGF0ZW1lbnQrand0Iiwi…"
   ],
-  "verification-query": []
+  "verification-query": [],
+  "verification-authorization": [],
+  "issuance-authorization": []
 }
 ```
 
@@ -1098,7 +1115,7 @@ fi
 
 - Signature verification (deferred to `verify`).
 - Revocation/status-list checks (deferred to `verify`).
-- Other statement types (protected issuance and verification authorizations, trust lists).
+- The trust lists (protected issuance, non-compliance).
 - Caching. Each invocation hits the registry.
 - Authentication. The endpoint is public; no access token or OAuth2 credentials are used.
 
@@ -1109,6 +1126,7 @@ swiyu-cli trust verify --did <did-or-hash>
                      [--trust-registry-url <url>]
                      [--trust-issuer <did>]
                      [--transparency-issuer <did>]
+                     [--scope <scope>]
 swiyu-cli trust verify (--jwt <jwt> | --jwt-file <file>)
                      [--did <did-or-hash>]
                      [--trust-issuer <did>]
@@ -1117,7 +1135,7 @@ swiyu-cli trust verify (--jwt <jwt> | --jwt-file <file>)
 
 With `--did` alone, fetches the statements about a DID, of every type, and runs full verification on each: issuer, subject, signature, freshness, revocation, content. It also checks that the DID itself is still active. Reports a per-statement verdict and an overall trust verdict for the DID.
 
-The overall verdict is **trusted** iff the DID is active and at least one identity trust statement passes all checks — matching the question "is this entity currently vouched-for by SWIYU right now?". vqPS are verified and reported, but do not count: they are published on the verifier's request and say what it asks for, not who it is.
+The overall verdict is **trusted** iff the DID is active and at least one identity trust statement passes all checks — matching the question "is this entity currently vouched-for by SWIYU right now?". The other statements are verified and reported, but do not count: a vqPS says what a verifier asks for, an authorization what the entity may do, neither who it is.
 
 With `--jwt` or `--jwt-file`, verifies that one statement instead, e.g. a vqPS taken from a presentation request. Its type is taken from the header `typ`. The trust registry is not contacted and the status of the subject DID is not checked. The subject check runs only if `--did` is given, too; without it, the subject is shown as not checked. The verdict is that of the statement.
 
@@ -1128,10 +1146,10 @@ With `--jwt` or `--jwt-file`, verifies that one statement instead, e.g. a vqPS t
 | `--did <did-or-hash>` | — | unless `--jwt` or `--jwt-file` is given | Subject DID. Same resolution as `lookup`. With `--jwt` or `--jwt-file`: the DID the statement must be about. |
 | `--jwt <jwt>`, `--jwt-file <file>` | — | no | The statement to verify. Mutually exclusive. |
 | `--trust-registry-url <url>` | `SWIYU_TRUST_REGISTRY_URL` | one of these, except with `--jwt` or `--jwt-file` | Base URL of the SWIYU trust registry. Same as `lookup`. |
-| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these | DID of the SWIYU trust statement issuer. Every identity trust statement must be signed by it (the DID in its `kid`), and so must the status list the statement points to. In the Sandbox (Public Beta): `did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37`. |
+| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these | DID of the SWIYU trust statement issuer. Every statement except the vqPS must be signed by it (the DID in its `kid`), and so must the status list the statement points to. In the Sandbox (Public Beta): `did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37`. |
 | `--transparency-issuer <did>` | `SWIYU_TRANSPARENCY_ISSUER_DID` | one of these | DID of the SWIYU public transparency statement issuer. Every vqPS must be signed by it. In the Sandbox (Public Beta): `did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04`. |
 
-With `--did` alone, both issuers are required, whether or not the DID has vqPS. With `--jwt` or `--jwt-file`, only the issuer for the type of the statement is.
+With `--did` alone, `--scope <scope>` limits the trust marker Transparent Verification to the vqPS with this scope, and both issuers are required, whether or not the DID has vqPS. With `--jwt` or `--jwt-file`, only the issuer for the type of the statement is.
 
 #### Validation per statement
 
@@ -1141,7 +1159,7 @@ Each statement is verified independently. The checks (in order):
 2. **Subject**: `sub` equals the DID being verified.
 3. **Signature**: fetch and verify the issuer's DID log from the identifier registry (hash chain and proofs), reject a deactivated issuer DID (an operational error, not a verdict), take the DID document of the latest entry, find the verification method in `assertionMethod` whose id equals `kid`, and verify the ES256 JWS over `<header>.<payload>` with its JWK. Skipped if the issuer check failed, so no key of an unexpected issuer is ever fetched.
 4. **Freshness**: `nbf ≤ now < exp` (Unix seconds; `nbf` only if present). Independent of the other checks.
-5. **Revocation (status list)**: identity trust statements only. Skipped unless the signature check passed.
+5. **Revocation (status list)**: not for vqPS, which have no status list. Skipped unless the signature check passed.
    1. Fetch the JWT at `status.status_list.uri`.
    2. Check that its `typ` is `statuslist+jwt`, that its `alg` is `ES256` and that the DID part of its `kid` equals `--trust-issuer` (the Sandbox signs the status list with the trust statement issuer's DID), then verify its signature with the key of that `kid`, which must also be in the issuer's `assertionMethod`.
    3. Check that `payload.sub` equals the URL the list was fetched from and that `nbf ≤ now < exp` (`sub` and `exp` are required, `nbf` is checked only if present). Otherwise an outdated list, or another list of the same issuer, could hide a revocation. The Sandbox sets all three; its lists are valid for seven days. A list that fails is an operational error, not a verdict.
@@ -1150,9 +1168,9 @@ Each statement is verified independently. The checks (in order):
    6. Read the value at `status.status_list.idx` from the bitstring.
    7. `0` = valid; non-zero = revoked / suspended / reserved (all treated as untrusted).
 
-6. **Content**: vqPS only. The purpose name has at most 40 characters and the description at most 1000, in every language, and every credential query names a credential type (`meta.vct_values`).
+6. **Content**: the content rules of the type; identity trust statements have none. vqPS: the purpose name has at most 40 characters and the description at most 1000, in every language, and every credential query names a credential type (`meta.vct_values`). pvaTS: at least one field. piaTS: `vct_name` at most 40 and `reason` at most 1000 characters.
 
-An identity trust statement is **trusted**, a vqPS **valid**, iff all checks that apply to it pass.
+An identity trust statement is **trusted**, any other statement **valid**, iff all checks that apply to it pass.
 
 #### DID status
 
@@ -1207,6 +1225,13 @@ Verification query public statements (1)
   scope:              ch.example.shop.age_over_18.v1
   verdict:            [ok]    valid
 
+Trust markers this DID is equipped for (a wallet decides per interaction):
+  Verified Identity                [ok]   1 of 1 statement(s) valid
+  Compliant Actor                  [skip] not checked: swiyu-cli does not read the non-compliance list
+  Transparent Verification         [ok]   1 of 1 statement(s) valid
+                                          scope ch.example.shop.age_over_18.v1
+  Governed use case authorization  [—]    no statement
+
 Verdict: 1 trusted identity trust statement out of 1 — entity is trusted.
 ```
 
@@ -1217,6 +1242,17 @@ DID status:           [fail] deactivated (versionId 3-QmV2rK…, 2026-12-17T11:0
 …
 Verdict: 1 trusted identity trust statement out of 1, but the DID is not active — entity is untrusted.
 ```
+
+After the statements, the output says which **trust markers** of the Trust Protocol the DID is equipped for. Whether an interaction earns a marker also depends on the request or offer, which only the wallet sees; swiyu-cli can only say whether the statements for it exist.
+
+| Marker | `[ok]` if there is a valid | Details |
+|---|---|---|
+| Verified Identity | identity trust statement | — |
+| Compliant Actor | (always `[skip]`: swiyu-cli does not read the non-compliance list) | — |
+| Transparent Verification | vqPS | their scopes |
+| Governed use case authorization | pvaTS or piaTS | the fields the DID may request, the credential types it may issue |
+
+`[fail]` means that there are statements but none is valid, or that the DID is not active, `[—]` that there are none. The markers do not influence the verdict or the exit code.
 
 Failure example (issuer mismatch):
 
@@ -1271,7 +1307,7 @@ Within a single invocation, the issuer DID document and each status-list JWT are
 - `--allow-expired` — for `verify` the question being asked is "currently trusted?", so an expired statement is semantically untrusted by design. Add only if a debugging use case emerges.
 - A separate `--status-issuer` flag — the Sandbox signs the status list with the same DID as the trust statement.
 - Discovering the trust statement issuer automatically. The issuer DID is configured explicitly.
-- Other statement types (protected issuance and verification authorizations, trust lists).
+- The trust lists (protected issuance, non-compliance).
 - Caching across invocations.
 - Authentication. All endpoints are public.
 

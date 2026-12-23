@@ -194,10 +194,12 @@ swiyu-cli pop verify --jwt "$(cat pop.jwt)"
 swiyu-cli pop verify --jwt-file pop.jwt --did did:webvh:Qmb7D2murY... --nonce "<challenge>"
 ```
 
-Look up what the SWIYU trust registry says about a DID (Trust Protocol 2.0). Display only; signatures and revocation are not checked. Exit codes are `0` (statements found), `1` (none found), `2` (operational error). Two types of statements are shown:
+Look up what the SWIYU trust registry says about a DID (Trust Protocol 2.0). Display only; signatures and revocation are not checked. Exit codes are `0` (statements found), `1` (none found), `2` (operational error). Four types of statements are shown:
 
 - identity trust statements: who is behind the DID (name, state-actor flag, registry IDs such as the Swiss UID),
-- verification query public statements (vqPS): what a verifier asks holders for, and why (purpose, OpenID4VP scope, requested credentials and claims).
+- verification query public statements (vqPS): what a verifier asks holders for, and why (purpose, OpenID4VP scope, requested credentials and claims),
+- protected verification authorizations (pvaTS): which protected fields a verifier may request,
+- protected issuance authorizations (piaTS): which protected credential types an issuer may issue.
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL set in .env.
@@ -234,7 +236,7 @@ swiyu-cli trust verify --did did:webvh:QmdPxn... \
 swiyu-cli trust verify --jwt-file vqps.jwt --did did:webvh:QmdPxn...
 ```
 
-The verdict depends on the identity trust statements only. The vqPS of the DID are verified and reported too, but they say what a verifier asks for, not who it is.
+The verdict depends on the identity trust statements only. The other statements are verified and reported too, but they say what an entity asks for or may do, not who it is. A summary shows which trust markers of the Trust Protocol the DID is equipped for; the marker Compliant Actor is not checked yet.
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the
 SWIYU Service Portal. swiyu-cli fetches a challenge per DID, signs a proof of

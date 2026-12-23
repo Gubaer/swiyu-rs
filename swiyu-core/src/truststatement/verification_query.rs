@@ -6,7 +6,10 @@ use serde_json::Value;
 
 use crate::did::DID;
 
-use super::{LocalizedText, StatementEnvelope, TrustStatementError, required_claim, subject};
+use super::{
+    LocalizedText, StatementContentError, StatementEnvelope, TrustStatementError, required_claim,
+    subject,
+};
 
 /// JWT header `typ` of a verification query public statement.
 pub const VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP: &str =
@@ -124,22 +127,6 @@ impl fmt::Display for ClaimPath {
     }
 }
 
-/// A rule of the Trust Protocol that the content of a verification query public
-/// statement breaks.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum VerificationQueryContentError {
-    #[error("{claim} has {length} characters, more than the {max} allowed")]
-    TextTooLong {
-        claim: &'static str,
-        length: usize,
-        max: usize,
-    },
-    #[error("the query asks for no credential")]
-    NoCredentialQuery,
-    #[error("credential query '{0}' names no credential type (meta.vct_values)")]
-    NoCredentialType(String),
-}
-
 /// Checks the rules of the Trust Protocol for the content of a verification
 /// query public statement, published or yet to be submitted: the length of the
 /// texts, and that every credential query names a credential type.
@@ -147,26 +134,15 @@ pub fn check_verification_query_content(
     purpose_name: &LocalizedText,
     purpose_description: &LocalizedText,
     query: &DcqlQuery,
-) -> Result<(), VerificationQueryContentError> {
-    for (claim, text, max) in [
-        ("purpose_name", purpose_name, PURPOSE_NAME_MAX_CHARS),
-        (
-            "purpose_description",
-            purpose_description,
-            PURPOSE_DESCRIPTION_MAX_CHARS,
-        ),
-    ] {
-        let length = text.longest_text_chars();
-        if length > max {
-            return Err(VerificationQueryContentError::TextTooLong { claim, length, max });
-        }
-    }
+) -> Result<(), StatementContentError> {
+    purpose_name.check_length("purpose_name", PURPOSE_NAME_MAX_CHARS)?;
+    purpose_description.check_length("purpose_description", PURPOSE_DESCRIPTION_MAX_CHARS)?;
     if query.credentials.is_empty() {
-        return Err(VerificationQueryContentError::NoCredentialQuery);
+        return Err(StatementContentError::NoCredentialQuery);
     }
     for credential in &query.credentials {
         if credential.meta.vct_values.is_empty() {
-            return Err(VerificationQueryContentError::NoCredentialType(
+            return Err(StatementContentError::NoCredentialType(
                 credential.id.clone(),
             ));
         }
@@ -177,7 +153,7 @@ pub fn check_verification_query_content(
 impl VerificationQueryPublicStatement {
     /// See [`check_verification_query_content`]. Not part of parsing, so that a
     /// statement breaking the rules can still be shown.
-    pub fn check_content(&self) -> Result<(), VerificationQueryContentError> {
+    pub fn check_content(&self) -> Result<(), StatementContentError> {
         check_verification_query_content(
             &self.purpose_name,
             &self.purpose_description,
@@ -345,7 +321,7 @@ mod tests {
         payload["purpose_name#de-CH"] = json!("ä".repeat(41));
         assert_eq!(
             parse(&payload).unwrap().check_content(),
-            Err(VerificationQueryContentError::TextTooLong {
+            Err(StatementContentError::TextTooLong {
                 claim: "purpose_name",
                 length: 41,
                 max: 40,
@@ -359,16 +335,14 @@ mod tests {
         without_type["request"]["query"]["credentials"][0]["meta"] = json!({});
         assert_eq!(
             parse(&without_type).unwrap().check_content(),
-            Err(VerificationQueryContentError::NoCredentialType(
-                "eid".into()
-            ))
+            Err(StatementContentError::NoCredentialType("eid".into()))
         );
 
         let mut without_credentials = payload();
         without_credentials["request"]["query"]["credentials"] = json!([]);
         assert_eq!(
             parse(&without_credentials).unwrap().check_content(),
-            Err(VerificationQueryContentError::NoCredentialQuery)
+            Err(StatementContentError::NoCredentialQuery)
         );
     }
 }

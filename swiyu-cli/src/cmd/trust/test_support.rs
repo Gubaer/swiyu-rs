@@ -107,6 +107,69 @@ pub(crate) fn build_verification_query_jwt(
     signed_jwt(&header, &payload, key)
 }
 
+// Builds a protected verification authorization about `SUBJECT`, issued by `ISSUER` and signed with
+// `key`.
+pub(crate) fn build_verification_authorization_jwt(
+    authorized_fields: &[&str],
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
+    build_authorization_jwt(
+        "swiyu-protected-verification-authorization-trust-statement+jwt",
+        "authorized_fields",
+        json!(authorized_fields),
+        status_list_url,
+        key,
+    )
+}
+
+// Builds a protected issuance authorization about `SUBJECT`, issued by `ISSUER` and signed with
+// `key`.
+pub(crate) fn build_issuance_authorization_jwt(
+    vct: &str,
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
+    let can_issue = json!({
+        "vct": vct,
+        "vct_name": "Example ID",
+        "vct_name#de-CH": "Beispiel-ID",
+        "reason": "Official issuer",
+    });
+    build_authorization_jwt(
+        "swiyu-protected-issuance-authorization-trust-statement+jwt",
+        "can_issue",
+        can_issue,
+        status_list_url,
+        key,
+    )
+}
+
+fn build_authorization_jwt(
+    typ: &str,
+    claim: &str,
+    value: Value,
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
+    let header = json!({
+        "typ": typ,
+        "profile_version": "swiss-profile-trust:1.0.0",
+        "alg": "ES256",
+        "kid": ISSUER_KEY_ID,
+    });
+    let payload = json!({
+        "sub": SUBJECT,
+        "jti": "be671e25-444c-4dc1-8875-a52ffbdfc65e",
+        "iat": NOW - 3600,
+        "nbf": NOW - 3600,
+        "exp": NOW + 3600,
+        "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } },
+        claim: value,
+    });
+    signed_jwt(&header, &payload, key)
+}
+
 pub(crate) fn statement(payload_overrides: Value) -> IdentityTrustStatement {
     build_identity_statement_jwt(SUBJECT, payload_overrides)
         .parse()

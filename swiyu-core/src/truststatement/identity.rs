@@ -6,8 +6,8 @@ use crate::did::DID;
 use crate::statuslist::StatusListPointer;
 
 use super::{
-    LocalizedText, StatementEnvelope, TrustStatementError, required_bool, required_claim, subject,
-    wrong_type,
+    LocalizedText, StatementEnvelope, TrustStatementError, required_bool, status_list_pointer,
+    subject, wrong_type,
 };
 
 /// JWT header `typ` of an identity trust statement.
@@ -48,16 +48,12 @@ impl FromStr for IdentityTrustStatement {
     fn from_str(jwt: &str) -> Result<Self, Self::Err> {
         let (envelope, payload) = StatementEnvelope::parse(jwt, IDENTITY_TRUST_STATEMENT_TYP)?;
 
-        let status_pointer = required_claim(&payload, "status")?
-            .get("status_list")
-            .ok_or_else(|| TrustStatementError::MissingClaim("status.status_list".into()))?;
-
         Ok(Self {
             sub: subject(&payload)?,
             entity_name: LocalizedText::from_claims(&payload, "entity_name")?,
             is_state_actor: required_bool(&payload, "is_state_actor")?,
             registry_ids: registry_ids(&payload)?,
-            status: StatusListPointer::try_from(status_pointer)?,
+            status: status_list_pointer(&payload)?,
             envelope,
         })
     }
