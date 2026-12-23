@@ -48,11 +48,29 @@ pub struct VerificationRequest {
     pub query: DcqlQuery,
 }
 
-/// The parts of a DCQL query that say what is asked for. Other members, such as
-/// `credential_sets`, are ignored.
+/// A DCQL query: the parts that say what is asked for, and the query as
+/// received.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Value")]
 pub struct DcqlQuery {
     pub credentials: Vec<CredentialQuery>,
+    /// The complete query, with the members that are not modelled, such as
+    /// `credential_sets`.
+    pub raw: Value,
+}
+
+impl TryFrom<Value> for DcqlQuery {
+    type Error = serde_json::Error;
+
+    fn try_from(raw: Value) -> Result<Self, Self::Error> {
+        #[derive(Deserialize)]
+        struct ModelledMembers {
+            credentials: Vec<CredentialQuery>,
+        }
+
+        let ModelledMembers { credentials } = ModelledMembers::deserialize(&raw)?;
+        Ok(Self { credentials, raw })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -122,36 +140,49 @@ pub enum VerificationQueryContentError {
     NoCredentialType(String),
 }
 
+/// Checks the rules of the Trust Protocol for the content of a verification
+/// query public statement, published or yet to be submitted: the length of the
+/// texts, and that every credential query names a credential type.
+pub fn check_verification_query_content(
+    purpose_name: &LocalizedText,
+    purpose_description: &LocalizedText,
+    query: &DcqlQuery,
+) -> Result<(), VerificationQueryContentError> {
+    for (claim, text, max) in [
+        ("purpose_name", purpose_name, PURPOSE_NAME_MAX_CHARS),
+        (
+            "purpose_description",
+            purpose_description,
+            PURPOSE_DESCRIPTION_MAX_CHARS,
+        ),
+    ] {
+        let length = text.longest_text_chars();
+        if length > max {
+            return Err(VerificationQueryContentError::TextTooLong { claim, length, max });
+        }
+    }
+    if query.credentials.is_empty() {
+        return Err(VerificationQueryContentError::NoCredentialQuery);
+    }
+    for credential in &query.credentials {
+        if credential.meta.vct_values.is_empty() {
+            return Err(VerificationQueryContentError::NoCredentialType(
+                credential.id.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl VerificationQueryPublicStatement {
-    /// Checks the rules of the Trust Protocol for the content: the length of the
-    /// texts, and that every credential query names a credential type. Not part
-    /// of parsing, so that a statement breaking them can still be shown.
+    /// See [`check_verification_query_content`]. Not part of parsing, so that a
+    /// statement breaking the rules can still be shown.
     pub fn check_content(&self) -> Result<(), VerificationQueryContentError> {
-        for (claim, text, max) in [
-            ("purpose_name", &self.purpose_name, PURPOSE_NAME_MAX_CHARS),
-            (
-                "purpose_description",
-                &self.purpose_description,
-                PURPOSE_DESCRIPTION_MAX_CHARS,
-            ),
-        ] {
-            let length = text.longest_text_chars();
-            if length > max {
-                return Err(VerificationQueryContentError::TextTooLong { claim, length, max });
-            }
-        }
-        let credentials = &self.request.query.credentials;
-        if credentials.is_empty() {
-            return Err(VerificationQueryContentError::NoCredentialQuery);
-        }
-        for credential in credentials {
-            if credential.meta.vct_values.is_empty() {
-                return Err(VerificationQueryContentError::NoCredentialType(
-                    credential.id.clone(),
-                ));
-            }
-        }
-        Ok(())
+        check_verification_query_content(
+            &self.purpose_name,
+            &self.purpose_description,
+            &self.request.query,
+        )
     }
 }
 
@@ -242,6 +273,8 @@ mod tests {
         assert_eq!(credential.format, "dc+sd-jwt");
         assert_eq!(credential.meta.vct_values, ["urn:vct:example"]);
         assert_eq!(credential.claims[0].path.to_string(), "age_over_18");
+        // With the members that are not modelled.
+        assert_eq!(statement.request.query.raw, payload()["request"]["query"]);
         assert_eq!(statement.check_content(), Ok(()));
     }
 

@@ -247,6 +247,41 @@ swiyu-cli trust onboard --dry-run   # fetch challenges and create the proofs onl
 swiyu-cli trust onboard
 ```
 
+Publish a verification query public statement (vqPS), which tells holders what a verifier asks for, and why. The verifier DID must have passed the trust onboarding. The content is a JSON file:
+
+```json
+{
+  "sub": "did:webvh:QmdPxn...",
+  "purpose_name": { "default": "Age check", "de-CH": "Alterskontrolle" },
+  "purpose_description": { "default": "We check that you are over 18 before selling alcohol." },
+  "scope": "ch.example.shop.age_over_18.v1",
+  "query": {
+    "credentials": [
+      {
+        "id": "eid",
+        "format": "dc+sd-jwt",
+        "meta": { "vct_values": ["urn:vct:ch.admin.bcs.betaid"] },
+        "claims": [{ "path": ["age_over_18"] }]
+      }
+    ]
+  }
+}
+```
+
+```sh
+# With SWIYU_TRUST_REGISTRY_API_URL and the trust registry credentials set in .env.
+swiyu-cli trust vqps submit --input age-check.json --dry-run   # check the file only
+swiyu-cli trust vqps submit --input age-check.json --out vqps.jwt
+
+# Or in two steps, without waiting for the publication.
+swiyu-cli trust vqps submit --input age-check.json --no-wait
+swiyu-cli trust vqps status --id f8a8ced4-... --wait --out vqps.jwt
+
+swiyu-cli trust vqps submissions
+```
+
+A published vqPS is public and cannot be revoked; it only expires.
+
 ## Configuration
 
 See [`.env.example`](./.env.example).

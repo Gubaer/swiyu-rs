@@ -35,7 +35,7 @@ Commands that call a protected SWIYU API (today: `did create`, `did rotate` and 
 | `SWIYU_CUSTOMER_KEY`, `SWIYU_CUSTOMER_SECRET`, `SWIYU_BOOTSTRAP_REFRESH_TOKEN`, `SWIYU_ACCESS_TOKEN` | Generic set, the fallback for every API without its own set |
 | `SWIYU_CLI_TOKEN_CACHE` | Token cache location (default `~/.swiyu-cli/tokens.json`) |
 
-`<API>` is `IDENTIFIER`, `TRUST` or `STATUS`. Only `IDENTIFIER` is read today; the trust and status names are reserved until a command calls an authenticated endpoint on those registries.
+`<API>` is `IDENTIFIER`, `TRUST` or `STATUS`. The `did` commands use `IDENTIFIER`, `trust onboard` and `trust vqps` use `TRUST`. The status names are reserved until a command calls an authenticated endpoint on that registry.
 
 Resolution, per API:
 
@@ -864,6 +864,9 @@ The current subcommand list:
 | `lookup` | Fetch and display the statements about a DID. **Does not** verify signatures or revocation. |
 | `verify` | Fetch, then perform full verification: issuer, subject, signature, freshness, revocation, content. Also verifies a single statement given as JWT. |
 | `onboard` | Trust onboarding: submit a proof of possession for every DID selected in the SWIYU Service Portal. |
+| `vqps submit` | Publish a verification query public statement. |
+| `vqps status` | Show one vqPS submission. |
+| `vqps submissions` | List the vqPS submissions of the business partner. |
 
 ### Identity trust statement
 
@@ -1315,6 +1318,103 @@ What `trust onboard` does:
 4. With `--dry-run`, stops here. Otherwise submits all proofs in one request and prints the per-DID status.
 5. If the submission's `status` is still `UNSUBMITTED`, says that the application must be submitted in the portal: accepting the proofs does not submit it. If a submitted DID did not come back as `VALID`, exits with an error naming it.
 
+### `swiyu-cli trust vqps submit`
+
+```
+swiyu-cli trust vqps submit --input <file> [--did <did-or-hash>] [--out <file>] [--force]
+                      [--no-wait] [--wait-timeout <seconds>] [--dry-run]
+                      [--trust-registry-api-url <url>] [--trust-registry-url <url>]
+```
+
+Publishes a [verification query public statement](#verification-query-public-statement-vqps) for a verifier. The trust registry signs it with the DID of the public transparency statement issuer; no key of the verifier is needed. A published vqPS cannot be revoked, it only expires.
+
+The verifier DID must have passed the trust onboarding.
+
+The input file:
+
+```json
+{
+  "sub": "did:webvh:QmdPxn…",
+  "purpose_name": { "default": "Age check", "de-CH": "Alterskontrolle" },
+  "purpose_description": { "default": "We check that you are over 18 before selling alcohol." },
+  "scope": "ch.example.shop.age_over_18.v1",
+  "query": {
+    "credentials": [
+      {
+        "id": "eid",
+        "format": "dc+sd-jwt",
+        "meta": { "vct_values": ["urn:vct:ch.admin.bcs.betaid"] },
+        "claims": [{ "path": ["age_over_18"] }]
+      }
+    ]
+  }
+}
+```
+
+| Field | Rules |
+|---|---|
+| `sub` | The verifier DID, `did:webvh`. May be left out if `--did` is given. |
+| `purpose_name`, `purpose_description` | A map with a `default` text and any number of translations, whose keys are language tags. No text may be empty. At most 40 characters per name and 1000 per description. |
+| `scope` | The OpenID4VP scope by which presentation requests refer to the query. Not empty, no whitespace. |
+| `query` | The DCQL query. At least one credential query, each with `id`, `format` and a non-empty `meta.vct_values`. Other members are passed on unchanged. |
+
+It is the request body of the API without `waitForPublication`. That field and any unknown one are rejected.
+
+| Flag | Env var | Default | Description |
+|---|---|---|---|
+| `--input <file>` | — | required | The content of the vqPS. |
+| `--did <did-or-hash>` | — | `sub` of the file | The verifier DID. If the file has a `sub`, both must be the same DID. |
+| `--out <file>` | — | — | Write the signed JWT to this file. Without it, the JWT is the last line of stdout. |
+| `--force` | — | off | Overwrite an existing `--out` file. |
+| `--no-wait` | — | off | Return as soon as the registry has accepted the submission. Not together with `--out` or `--wait-timeout`. |
+| `--wait-timeout <seconds>` | — | `120` | How long to wait for the publication. |
+| `--dry-run` | — | off | Check the file and print the request body; submit nothing. Needs no credentials. |
+| `--trust-registry-api-url <url>` | `SWIYU_TRUST_REGISTRY_API_URL` | — | Base URL of the authenticated trust registry API. Required, except with `--dry-run`. |
+| `--trust-registry-url <url>` | `SWIYU_TRUST_REGISTRY_URL` | — | Base URL of the public trust registry, for the check for a vqPS with the same scope. Without it, the check is skipped with a warning. |
+| _(no flag)_ | see [SWIYU API credentials](#swiyu-api-credentials) | — | The trust registry credentials, as for `trust onboard`. |
+
+What `trust vqps submit` does:
+
+1. Reads and checks the input file, and checks that `--out` can be written. A submission cannot be undone, so nothing that can fail before it is left for later.
+2. Looks for active vqPS of the DID with the same scope and warns about each on stderr. It submits nevertheless: the registry allows several, and replacing one is a good reason to submit again.
+3. `POST <api-url>/api/v1/trust/vqps-submissions` with `waitForPublication: false`, and prints the submission id. If the registry waited itself, a timeout would leave the user without the id.
+4. Asks for the status with `GET <api-url>/api/v1/trust/vqps-submissions/<id>` every 2 seconds until it is no longer `ACCEPTED` or `--wait-timeout` has passed. Network failures, 429 and 5xx only cause a warning and another try.
+5. Checks that `sub`, `scope` and `query` of the published vqPS are the submitted ones, and writes the JWT. The signature is not checked; `trust verify --jwt-file` does that.
+
+```
+Submitted vqPS for did:webvh:QmdPxn…
+  submission:   f8a8ced4-d11e-4a05-ac76-57f95eba36cd (version 0)
+  scope:        ch.example.shop.age_over_18.v1
+  status:       PUBLICATION_SUCCEEDED
+  id (jti):     07f289d5-8b1f-4604-bf72-53bdcb71ee05
+  expires:      2027-06-23T10:15:00Z
+JWT written to vqps.jwt
+Check it with: swiyu-cli trust verify --jwt-file vqps.jwt
+```
+
+Exit codes: `0` published, or accepted with `--no-wait`; `1` any error, including a failed publication and a timeout.
+
+### `swiyu-cli trust vqps status`
+
+```
+swiyu-cli trust vqps status --id <submission-id> [--wait] [--wait-timeout <seconds>]
+                      [--out <file>] [--force] [--trust-registry-api-url <url>]
+```
+
+Shows one submission: version, status (`ACCEPTED`, `PUBLICATION_SUCCEEDED` or `PUBLICATION_FAILED`), when it was created and updated, and the `jti` and expiry of the vqPS or the reason of the failure.
+
+`--wait` waits like `submit`, for `--wait-timeout` seconds (default `120`). `--out` writes the JWT of a published submission, e.g. after `submit --no-wait`.
+
+Exit codes: `0` the submission was read, whatever its status; `1` on error. With `--wait` or `--out`, a submission that is not published is an error, too.
+
+### `swiyu-cli trust vqps submissions`
+
+```
+swiyu-cli trust vqps submissions [--trust-registry-api-url <url>]
+```
+
+Lists all submissions of the business partner, the last updated first, with their status, version, id and the `jti` of the vqPS. The registry does not say which DID or scope a submission is for; `trust lookup --type verification-query` shows that for the published ones.
+
 # Output conventions
 
 - Normal output (key material, lists) goes to **stdout**.
@@ -1396,6 +1496,19 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: status-list bitstring decompression failed | 2 | `error: status list at '<url>' bitstring decompression failed: <reason>` |
 | `trust verify`: `idx` out of range in bitstring | 2 | `error: status list idx <n> exceeds bitstring length` |
 | `trust verify`: zero trusted identity trust statements, the DID is not active, or the given JWT is not valid | 1 | (none — verdict line on stdout) |
+| `trust vqps`: `--trust-registry-api-url` and `SWIYU_TRUST_REGISTRY_API_URL` both unset | 1 | `error: --trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required` |
+| `trust vqps submit`: input file is not valid JSON, lacks a field or has an unknown one | 1 | `error: '<file>' is not the content of a vqPS: <reason>` |
+| `trust vqps submit`: input file has `waitForPublication` | 1 | `error: remove 'waitForPublication' from the input file; …` |
+| `trust vqps submit`: neither `--did` nor `sub` | 1 | `error: no verifier DID; provide --did or 'sub' in the input file` |
+| `trust vqps submit`: `--did` and `sub` differ | 1 | `error: --did is <did>, but 'sub' in the input file is <did>` |
+| `trust vqps submit`: scope is empty or has whitespace | 1 | `error: scope '<scope>' must not be empty or contain whitespace` |
+| `trust vqps submit`: text too long | 1 | `error: <field> has <n> characters, more than the <max> allowed` |
+| `trust vqps submit`: the registry rejected the submission | 1 | `error: registry returned HTTP <status>: <body>` |
+| `trust vqps submit`: no usable answer to the submission (network failure, 5xx) | 1 | `error: <reason>; the submission may exist nevertheless, so check with 'swiyu-cli trust vqps submissions' before submitting again` |
+| `trust vqps submit`, `status --wait`: not published in time | 1 | `error: submission <id> is not published after <n> seconds; keep waiting with 'swiyu-cli trust vqps status --id <id> --wait'` |
+| `trust vqps submit`, `status --wait`: publication failed | 1 | `error: the publication of submission <id> failed: <reason>` |
+| `trust vqps submit`: the published vqPS differs | 1 | `error: submission <id>: the <claim> of the published statement is not the submitted one` |
+| `trust vqps status --out`: not published | 1 | `error: submission <id> has no published statement; its status is <status>` |
 | JWT expired                            | 1         | `error: JWT expired at <iso8601> (<delta> ago)`                |
 | `iat` further than 60s in the future   | 1         | `error: JWT has iat in the future (<delta> ahead)`             |
 | `--nonce` mismatch                     | 1         | `error: payload.nonce '<actual>' does not match expected '<expected>'` |

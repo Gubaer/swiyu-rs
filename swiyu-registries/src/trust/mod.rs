@@ -2,9 +2,11 @@
 
 mod fetch;
 mod onboarding;
+mod vqps_submission;
 
 pub use fetch::SubjectStatementType;
 pub use onboarding::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
+pub use vqps_submission::{VqpsPublicationResult, VqpsSubmission, VqpsSubmissionRequest};
 
 use crate::common::{RegistryError, default_http_client};
 

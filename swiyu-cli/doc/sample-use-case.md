@@ -439,6 +439,82 @@ Verdict: 1 trusted identity trust statement out of 1 — entity is trusted.
 
 The output confirms that the DID itself is active (its log verifies and does not end with a deactivation), and that the trust statement was issued by the expected SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID` from `.env`), is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
 
+## Publishing what a verifier asks for
+
+A participant that also *verifies* credentials tells holders beforehand what it asks for, and why, with a **verification query public statement (vqPS)** in the Trust Registry. kacon gmbh does not need one to issue credentials; it is shown here for completeness, with another DID that has passed the trust onboarding, too.
+
+The content goes into a JSON file, here `age-check.json`. The `query` names the credential and the claims to present, in the query language DCQL, and presentation requests refer to it by its `scope`:
+
+```json
+{
+  "sub": "did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f",
+  "purpose_name": {
+    "default": "Test: age check",
+    "de-CH": "Test: Alterskontrolle"
+  },
+  "purpose_description": {
+    "default": "Technical test in the SWIYU Sandbox. Checks whether the holder is over 18.",
+    "de-CH": "Technischer Test in der SWIYU-Sandbox. Prüft, ob die Person über 18 ist."
+  },
+  "scope": "test.age_over_18.v1",
+  "query": {
+    "credentials": [
+      {
+        "id": "betaid",
+        "format": "dc+sd-jwt",
+        "meta": { "vct_values": ["urn:vct:ch.admin.bcs.betaid"] },
+        "claims": [{ "path": ["age_over_18"] }]
+      }
+    ]
+  }
+}
+```
+
+> [!CAUTION]
+> A published vqPS is public and cannot be revoked; it only expires, in the Sandbox after about six months. Check the file with `--dry-run` first.
+
+```bash
+# check the file and show the request, without submitting it
+swiyu-cli trust vqps submit --input age-check.json --dry-run
+
+# submit it and wait until it is published
+swiyu-cli trust vqps submit --input age-check.json --out vqps.jwt
+
+# sample output
+Submitted vqPS for did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f
+  submission:   bace418b-3f91-4bf3-be59-593aa5a6c93a (version 0)
+  scope:        test.age_over_18.v1
+  status:       PUBLICATION_SUCCEEDED
+  id (jti):     9678e2e2-ea14-4f5b-9190-bcca5cfc0832
+  expires:      2027-06-22T23:00:00Z
+JWT written to vqps.jwt
+Check it with: swiyu-cli trust verify --jwt-file vqps.jwt
+```
+
+SWIYU signs the statement, so no key of the verifier is involved. The file `vqps.jwt` holds the signed statement, which the verifier passes along with its presentation requests. Like a wallet, we can verify it:
+
+```bash
+swiyu-cli trust verify --jwt-file vqps.jwt
+
+# sample output
+Expected issuer:      did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04
+
+#1  verification query public statement (swiss-profile-trust:1.0.0)
+  iat (issued at):    2026-12-23T15:18:25Z
+  subject:            did:webvh:QmQkcvuZ9EGF4LnNcQyFMmFYcxgWgAh2opoMALEx3DTCPc:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:6184dbd8-bfe7-408f-a547-e5732e147c6f (not checked without --did)
+  issuer:             [ok]   matches expected issuer
+  signature:          [ok]   valid (kid: did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04#public-transparency-issuer-int-prod-assertion-01)
+  freshness:          [ok]   now within nbf..exp (2026-12-23T00:00:00Z..2027-06-22T23:00:00Z)
+  content:            [ok]   purpose 21/40, description 74/1000 characters; credential types named
+  purpose:            Test: age check
+  scope:              test.age_over_18.v1
+  verdict:            [ok]    valid
+
+Verdict: the statement is valid.
+```
+
+`swiyu-cli trust lookup --did <DID>` now shows the vqPS, too, and `swiyu-cli trust vqps submissions` lists all submissions of the business partner.
+
 ## Using `swiyu-cli` to manage a DID
 
 During the lifecycle of a DID you may need to update one or all of its key pairs (key rotation). At the end of the lifecycle the DID can be deactivated.

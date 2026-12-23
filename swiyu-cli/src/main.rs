@@ -5,12 +5,15 @@ mod terminal;
 mod unix_time;
 
 use std::error::Error;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, ParseIntError};
 use std::path::PathBuf;
 use std::process;
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use swiyu_core::did::DID;
+
+use cmd::trust::vqps::{self, VqpsError};
 
 // The key store and crypto core live in the library crate. Re-importing them
 // here puts `keystore` and `crypto` in the crate root so the `cmd` submodules
@@ -383,6 +386,77 @@ enum TrustCommand {
         /// Fetch the challenges and create the proofs of possession, but do not submit them.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Publish verification query public statements (vqPS): what a verifier asks holders for, and
+    /// why.
+    Vqps {
+        #[command(subcommand)]
+        command: VqpsCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum VqpsCommand {
+    /// Submit a vqPS and wait until the trust registry has signed and published it. A published
+    /// vqPS cannot be revoked; it only expires.
+    Submit {
+        /// JSON file with the content of the vqPS: sub, purpose_name, purpose_description, scope
+        /// and query.
+        #[arg(long)]
+        input: PathBuf,
+        /// Verifier DID — full DID string or 12-character BLAKE3 hash. Default: `sub` of the input
+        /// file. If the file has a `sub`, both must be the same DID.
+        #[arg(long)]
+        did: Option<DIDTarget>,
+        /// Write the signed JWT to this file instead of stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Overwrite the file given with --out if it exists.
+        #[arg(long, requires = "out")]
+        force: bool,
+        /// Do not wait for the publication; print the submission id for `trust vqps status`.
+        #[arg(long, conflicts_with_all = ["out", "wait_timeout"])]
+        no_wait: bool,
+        /// How long to wait for the publication, in seconds.
+        #[arg(long, default_value = "120", value_parser = parse_seconds)]
+        wait_timeout: Duration,
+        /// Check the input file and print the request, but do not submit it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
+        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
+        trust_registry_api_url: Option<String>,
+        /// Base URL of the public SWIYU trust registry, to warn about an active vqPS with the same
+        /// scope.
+        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
+        trust_registry_url: Option<String>,
+    },
+    /// Show a submission.
+    Status {
+        /// Id of the submission.
+        #[arg(long, value_parser = parse_submission_id)]
+        id: String,
+        /// Wait until the submission is published or has failed.
+        #[arg(long)]
+        wait: bool,
+        /// How long to wait with --wait, in seconds.
+        #[arg(long, default_value = "120", value_parser = parse_seconds, requires = "wait")]
+        wait_timeout: Duration,
+        /// Write the signed JWT to this file.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Overwrite the file given with --out if it exists.
+        #[arg(long, requires = "out")]
+        force: bool,
+        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
+        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
+        trust_registry_api_url: Option<String>,
+    },
+    /// List all submissions of the business partner, the last updated first.
+    Submissions {
+        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
+        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
+        trust_registry_api_url: Option<String>,
     },
 }
 
@@ -757,7 +831,65 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 },
             )
             .map_err(|e| e.into()),
+            TrustCommand::Vqps { command } => run_vqps(&store, command).map_err(|e| e.into()),
         },
+    }
+}
+
+fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
+    match command {
+        VqpsCommand::Submit {
+            input,
+            did,
+            out,
+            force,
+            no_wait,
+            wait_timeout,
+            dry_run,
+            trust_registry_api_url,
+            trust_registry_url,
+        } => vqps::submit::cmd_submit(
+            store,
+            vqps::submit::SubmitArgs {
+                input,
+                did,
+                out,
+                force,
+                wait_timeout: if no_wait { None } else { Some(wait_timeout) },
+                dry_run,
+                trust_registry_api_url,
+                trust_registry_url,
+            },
+        ),
+        VqpsCommand::Status {
+            id,
+            wait,
+            wait_timeout,
+            out,
+            force,
+            trust_registry_api_url,
+        } => vqps::status::cmd_status(vqps::status::StatusArgs {
+            id,
+            wait_timeout: if wait { Some(wait_timeout) } else { None },
+            out,
+            force,
+            trust_registry_api_url,
+        }),
+        VqpsCommand::Submissions {
+            trust_registry_api_url,
+        } => vqps::status::cmd_submissions(trust_registry_api_url),
+    }
+}
+
+fn parse_seconds(s: &str) -> Result<Duration, ParseIntError> {
+    s.parse().map(Duration::from_secs)
+}
+
+fn parse_submission_id(s: &str) -> Result<String, String> {
+    if is_uuid(s) {
+        Ok(s.to_string())
+    } else {
+        Err(format!("not a valid UUID: '{s}'"))
     }
 }
 
@@ -816,5 +948,26 @@ mod tests {
             error.to_string(),
             format!("swiyu-cli {}\n", env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    fn parses(arguments: &str) -> bool {
+        Cli::try_parse_from(arguments.split(' ')).is_ok()
+    }
+
+    #[test]
+    fn vqps_options_that_exclude_or_need_each_other() {
+        let submit = "swiyu-cli trust vqps submit --input vqps.json";
+        assert!(parses(submit));
+        assert!(parses(&format!("{submit} --out vqps.jwt --force")));
+        assert!(parses(&format!("{submit} --no-wait")));
+        assert!(!parses(&format!("{submit} --no-wait --out vqps.jwt")));
+        assert!(!parses(&format!("{submit} --no-wait --wait-timeout 5")));
+        assert!(!parses(&format!("{submit} --force")));
+
+        let status = "swiyu-cli trust vqps status --id f8a8ced4-d11e-4a05-ac76-57f95eba36cd";
+        assert!(parses(status));
+        assert!(parses(&format!("{status} --wait --wait-timeout 5")));
+        assert!(!parses(&format!("{status} --wait-timeout 5")));
+        assert!(!parses("swiyu-cli trust vqps status --id ../other"));
     }
 }

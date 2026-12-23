@@ -4,6 +4,7 @@ pub mod onboard;
 #[cfg(test)]
 mod test_support;
 pub mod verify;
+pub mod vqps;
 
 use std::cmp::Reverse;
 use std::io;

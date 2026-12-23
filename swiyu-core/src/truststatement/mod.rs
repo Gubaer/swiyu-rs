@@ -22,12 +22,14 @@ pub use verification_query::{
     ClaimPath, ClaimPathElement, ClaimQuery, CredentialQuery, CredentialQueryMeta, DcqlQuery,
     PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
     VerificationQueryContentError, VerificationQueryPublicStatement, VerificationRequest,
+    check_verification_query_content,
 };
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 use crate::did::{DID, DIDError};
 use crate::jws::{self, CompactJws, CompactJwsError};
@@ -234,11 +236,60 @@ pub struct ValidityPeriod {
 
 /// A text with a default value and translations keyed by BCP 47 language tag.
 /// In a statement, the default is the claim `<name>` and a translation the
-/// claim `<name>#<language tag>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// claim `<name>#<language tag>`. The APIs of the trust registry use a map
+/// instead: `{"default": "<text>", "<language tag>": "<text>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "BTreeMap<String, String>")]
 pub struct LocalizedText {
     pub default: String,
     pub localized: BTreeMap<String, String>,
+}
+
+const DEFAULT_TEXT_KEY: &str = "default";
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LocalizedTextError {
+    #[error("there is no 'default' text")]
+    MissingDefault,
+    #[error("the '{0}' text is empty")]
+    EmptyText(String),
+    /// The tag cannot become part of a claim name.
+    #[error("'{0}' is not a language tag")]
+    InvalidLanguageTag(String),
+}
+
+/// Reads the map form.
+impl TryFrom<BTreeMap<String, String>> for LocalizedText {
+    type Error = LocalizedTextError;
+
+    fn try_from(mut texts: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        for (language_tag, text) in &texts {
+            if language_tag.is_empty()
+                || language_tag.contains(|c: char| c == '#' || c.is_whitespace())
+            {
+                return Err(LocalizedTextError::InvalidLanguageTag(language_tag.clone()));
+            }
+            if text.trim().is_empty() {
+                return Err(LocalizedTextError::EmptyText(language_tag.clone()));
+            }
+        }
+        let default = texts
+            .remove(DEFAULT_TEXT_KEY)
+            .ok_or(LocalizedTextError::MissingDefault)?;
+        Ok(Self {
+            default,
+            localized: texts,
+        })
+    }
+}
+
+/// Writes the map form.
+impl From<&LocalizedText> for Value {
+    fn from(text: &LocalizedText) -> Self {
+        let mut texts = json!(text.localized);
+        texts[DEFAULT_TEXT_KEY] = json!(text.default);
+        texts
+    }
 }
 
 impl LocalizedText {
@@ -384,5 +435,45 @@ mod tests {
             parse("vc+sd-jwt"),
             Err(TrustStatementError::TrustProtocol1Statement)
         ));
+    }
+
+    fn localized_text(map: Value) -> Result<LocalizedText, serde_json::Error> {
+        serde_json::from_value(map)
+    }
+
+    #[test]
+    fn the_map_form_of_a_localized_text_round_trips() {
+        let map = json!({ "default": "Age check", "de-CH": "Alterskontrolle", "en": "Age check" });
+
+        let text = localized_text(map.clone()).unwrap();
+
+        assert_eq!(text.default, "Age check");
+        assert_eq!(text.localized["de-CH"], "Alterskontrolle");
+        assert_eq!(Value::from(&text), map);
+    }
+
+    #[test]
+    fn malformed_maps_are_not_a_localized_text() {
+        for (map, expected) in [
+            (json!({ "de": "Text" }), "no 'default' text"),
+            (json!({ "default": " " }), "'default' text is empty"),
+            (json!({ "default": "Text", "de": "" }), "'de' text is empty"),
+            (
+                json!({ "default": "Text", "de#CH": "Text" }),
+                "'de#CH' is not a language tag",
+            ),
+            (
+                json!({ "default": "Text", "de CH": "Text" }),
+                "'de CH' is not a language tag",
+            ),
+            (
+                json!({ "default": "Text", "": "Text" }),
+                "'' is not a language tag",
+            ),
+            (json!({ "default": 1 }), "expected a string"),
+        ] {
+            let error = localized_text(map).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 }
