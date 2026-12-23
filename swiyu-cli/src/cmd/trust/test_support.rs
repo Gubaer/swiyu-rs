@@ -114,8 +114,9 @@ pub(crate) fn build_verification_authorization_jwt(
     status_list_url: &str,
     key: &SigningKey,
 ) -> String {
-    build_authorization_jwt(
+    build_statement_jwt(
         "swiyu-protected-verification-authorization-trust-statement+jwt",
+        true,
         "authorized_fields",
         json!(authorized_fields),
         status_list_url,
@@ -136,8 +137,9 @@ pub(crate) fn build_issuance_authorization_jwt(
         "vct_name#de-CH": "Beispiel-ID",
         "reason": "Official issuer",
     });
-    build_authorization_jwt(
+    build_statement_jwt(
         "swiyu-protected-issuance-authorization-trust-statement+jwt",
+        true,
         "can_issue",
         can_issue,
         status_list_url,
@@ -145,8 +147,46 @@ pub(crate) fn build_issuance_authorization_jwt(
     )
 }
 
-fn build_authorization_jwt(
+pub(crate) fn build_protected_issuance_list_jwt(
+    vct_values: &[&str],
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
+    build_statement_jwt(
+        "swiyu-protected-issuance-trust-list-statement+jwt",
+        false,
+        "vct_values",
+        json!(vct_values),
+        status_list_url,
+        key,
+    )
+}
+
+pub(crate) fn build_non_compliance_list_jwt(
+    actors: &[&str],
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
+    let entries: Vec<Value> = actors
+        .iter()
+        .map(|actor| {
+            json!({ "actor": actor, "flagged_at": "2026-12-01T08:00:00Z", "reason": "Phishing" })
+        })
+        .collect();
+    build_statement_jwt(
+        "swiyu-non-compliance-trust-list-statement+jwt",
+        false,
+        "non_compliant_actors",
+        json!(entries),
+        status_list_url,
+        key,
+    )
+}
+
+// Builds a statement with a status list whose content is the single claim `claim`.
+fn build_statement_jwt(
     typ: &str,
+    has_subject: bool,
     claim: &str,
     value: Value,
     status_list_url: &str,
@@ -158,7 +198,7 @@ fn build_authorization_jwt(
         "alg": "ES256",
         "kid": ISSUER_KEY_ID,
     });
-    let payload = json!({
+    let mut payload = json!({
         "sub": SUBJECT,
         "jti": "be671e25-444c-4dc1-8875-a52ffbdfc65e",
         "iat": NOW - 3600,
@@ -167,6 +207,9 @@ fn build_authorization_jwt(
         "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } },
         claim: value,
     });
+    if !has_subject {
+        payload.as_object_mut().unwrap().remove("sub");
+    }
     signed_jwt(&header, &payload, key)
 }
 

@@ -217,9 +217,11 @@ swiyu-cli trust lookup --did did:webvh:QmdPxn... --raw | jq '.identity'
 Verify that a DID is currently vouched-for by SWIYU — checks per statement that
 it comes from the expected trust statement issuer, is about this DID, carries a
 valid ES256 signature, is fresh (`nbf`/`exp`), and is not revoked according to
-the issuer-signed status list. Reports a per-statement breakdown plus an overall
-verdict. Exit codes are `0` (trusted), `1` (untrusted — no identity trust
-statement passes all checks), `2` (operational error):
+the issuer-signed status list. Also checks that the DID is active and not on the
+non-compliance list. Reports a per-statement breakdown plus an overall verdict.
+Exit codes are `0` (trusted), `1` (untrusted — the DID is not active or is on the
+non-compliance list, or no identity trust statement passes all checks), `2`
+(operational error, e.g. the non-compliance list is not available):
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL, SWIYU_TRUST_ISSUER_DID and SWIYU_TRANSPARENCY_ISSUER_DID set
@@ -236,7 +238,17 @@ swiyu-cli trust verify --did did:webvh:QmdPxn... \
 swiyu-cli trust verify --jwt-file vqps.jwt --did did:webvh:QmdPxn...
 ```
 
-The verdict depends on the identity trust statements only. The other statements are verified and reported too, but they say what an entity asks for or may do, not who it is. A summary shows which trust markers of the Trust Protocol the DID is equipped for; the marker Compliant Actor is not checked yet.
+Of the statements, only the identity trust statements count for the verdict. The others are verified and reported too, but they say what an entity asks for or may do, not who it is. A summary shows which trust markers of the Trust Protocol the DID is equipped for.
+
+Show the two trust lists of the ecosystem, verified: the credential types that only an authorized issuer may issue, and the non-compliant actors. Exit codes are `0` (both valid), `1` (a list fails a check), `2` (operational error):
+
+```sh
+# With SWIYU_TRUST_REGISTRY_URL and SWIYU_TRUST_ISSUER_DID set in .env.
+swiyu-cli trust lists
+
+# The JWTs as received, not verified.
+swiyu-cli trust lists --raw | jq -r '."non-compliance"'
+```
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the
 SWIYU Service Portal. swiyu-cli fetches a challenge per DID, signs a proof of

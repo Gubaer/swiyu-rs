@@ -5,7 +5,8 @@ use clap::ValueEnum;
 use swiyu_core::did::DID;
 use swiyu_core::didlog::DIDLog;
 use swiyu_core::truststatement::{
-    PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, StatementContentError, TrustStatement,
+    NonComplianceTrustList, PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS,
+    StatementContentError, TrustList, TrustStatement, TrustStatementError,
 };
 use swiyu_registries::trust::TrustRegistryClient;
 
@@ -16,8 +17,9 @@ use crate::keystore::{DIDTarget, KeyStore};
 use crate::terminal;
 use crate::unix_time;
 
-use super::checks::{
-    Check, VerifyContext, check_freshness, check_issuer, check_status, verify_signature,
+use super::checks::{Check, EnvelopeChecks, VerifyContext, check_envelope};
+use super::trust_list::{
+    check_list, fetch_non_compliance_list, fetch_protected_issuance_list, print_list,
 };
 use super::{StatementType, TrustError, parse_statements};
 
@@ -81,9 +83,9 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     }
 }
 
-// Verifies everything the trust registry says about `did`. Whether the entity is trusted depends on
-// the identity trust statements only: a verification query is published on the verifier's request
-// and says nothing about who the verifier is.
+// Verifies everything the trust registry says about `did`. Of the statements, only the identity
+// trust statements decide whether the entity is trusted: the others say what it asks for or may do,
+// not who it is.
 fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError> {
     let base_url = args
         .trust_registry_url
@@ -121,6 +123,11 @@ fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError
         )?);
     }
 
+    let non_compliance_list = fetch_non_compliance_list(&client)?;
+    let compliance_check =
+        check_compliance(did, &non_compliance_list, trust_issuer, now, &mut context)?;
+    let protected_types = protected_types(&client, &reports, trust_issuer, now, &mut context);
+
     println!("Trust registry statements for {did}");
     println!("Trust issuer:         {trust_issuer}");
     println!("Transparency issuer:  {transparency_issuer}");
@@ -131,29 +138,51 @@ fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError
             check.message()
         ));
     }
+    terminal::print_line(&format!(
+        "Non-compliance:       {} {}",
+        compliance_check.marker(),
+        compliance_check.message()
+    ));
     print_sections(&reports);
     println!();
 
     let did_is_active = did_status_check.is_none_or(|check| check.passed());
     println!("Trust markers this DID is equipped for (a wallet decides per interaction):");
-    for marker in trust_markers(did_is_active, &reports, args.scope.as_deref()) {
+    for marker in trust_markers(
+        did_is_active,
+        &compliance_check,
+        &reports,
+        protected_types.as_deref(),
+        args.scope.as_deref(),
+    ) {
         for line in marker.lines() {
             terminal::print_line(&line);
         }
     }
     println!();
-    let (outcome, verdict) = entity_verdict(did_is_active, &reports);
+    let (outcome, verdict) = entity_verdict(did_is_active, compliance_check.passed(), &reports);
     println!("Verdict: {verdict}");
     Ok(outcome)
 }
 
-// Verifies a single statement, whose type is taken from its `typ`.
+// Verifies a single statement or trust list, whose type is taken from its `typ`.
 fn verify_jwt(
     jwt: &str,
     subject: Option<&DID>,
     args: &VerifyArgs,
 ) -> Result<VerifyOutcome, VerifyError> {
-    let statement: TrustStatement = jwt.parse().map_err(TrustError::Jwt)?;
+    let statement: TrustStatement = match jwt.parse() {
+        Ok(statement) => statement,
+        // It may still be a trust list.
+        Err(TrustStatementError::UnknownTyp(_)) => {
+            let list: TrustList = jwt.parse().map_err(TrustError::Jwt)?;
+            if subject.is_some() {
+                return Err(TrustError::ListHasNoSubject);
+            }
+            return verify_list(&list, args);
+        }
+        Err(error) => return Err(TrustError::Jwt(error)),
+    };
     let expected_issuer = args.expected_issuer((&statement).into())?;
     let mut context = VerifyContext::new(http::https_client()?);
     let report = verify_one(
@@ -177,18 +206,35 @@ fn verify_jwt(
     }
 }
 
+fn verify_list(list: &TrustList, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError> {
+    let trust_issuer = args
+        .trust_issuer
+        .as_ref()
+        .ok_or(TrustError::TrustIssuerMissing)?;
+    let mut context = VerifyContext::new(http::https_client()?);
+    let checks = check_list(list, trust_issuer, unix_time::now(), &mut context)?;
+
+    println!("Expected issuer:      {trust_issuer}");
+    println!();
+    print_list(list, &checks);
+    println!();
+    if checks.passed() {
+        println!("Verdict: the trust list is valid.");
+        Ok(VerifyOutcome::Trusted)
+    } else {
+        println!("Verdict: the trust list is not valid.");
+        Ok(VerifyOutcome::Untrusted)
+    }
+}
+
 // ── Verification ─────────────────────────────────────────────────────────────
 
 #[derive(Debug)]
 struct Report<'s> {
     statement: &'s TrustStatement,
-    issuer_check: Check,
+    envelope_checks: EnvelopeChecks,
     // `None` if the statement may be about any DID.
     subject_check: Option<Check>,
-    signature_check: Check,
-    freshness_check: Check,
-    // `None` for a type without status list.
-    status_check: Option<Check>,
     // `None` for a type without rules for its content.
     content_check: Option<Check>,
 }
@@ -196,14 +242,10 @@ struct Report<'s> {
 impl Report<'_> {
     // The checks that apply to the statement, with their labels.
     fn checks(&self) -> Vec<(&'static str, &Check)> {
-        let mut checks = vec![("issuer:", &self.issuer_check)];
+        let mut checks = self.envelope_checks.labelled();
         if let Some(check) = &self.subject_check {
-            checks.push(("subject:", check));
-        }
-        checks.push(("signature:", &self.signature_check));
-        checks.push(("freshness:", &self.freshness_check));
-        if let Some(check) = &self.status_check {
-            checks.push(("status:", check));
+            // After the issuer.
+            checks.insert(1, ("subject:", check));
         }
         if let Some(check) = &self.content_check {
             checks.push(("content:", check));
@@ -223,27 +265,6 @@ fn verify_one<'s>(
     now: u64,
     context: &mut VerifyContext,
 ) -> Result<Report<'s>, VerifyError> {
-    let envelope = statement.envelope();
-    let issuer_check = check_issuer(envelope, expected_issuer);
-
-    // The issuer's key is only fetched for an issuer that is trusted anyway.
-    let signature_check = if issuer_check.passed() {
-        verify_signature(envelope, context)?
-    } else {
-        Check::Skip("(issuer mismatch)".into())
-    };
-
-    // The status list is only meaningful if the signature is trusted.
-    let status_check = match statement.status() {
-        None => None,
-        Some(pointer) if signature_check.passed() => {
-            Some(check_status(pointer, expected_issuer, now, context)?)
-        }
-        Some(_) => Some(Check::Skip(
-            "(would only matter if signature were trusted)".into(),
-        )),
-    };
-
     let content_check = match statement {
         TrustStatement::Identity(_) => None,
         TrustStatement::VerificationQuery(statement) => Some(content_check(
@@ -267,12 +288,48 @@ fn verify_one<'s>(
 
     Ok(Report {
         statement,
-        issuer_check,
+        envelope_checks: check_envelope(
+            statement.envelope(),
+            statement.status(),
+            expected_issuer,
+            now,
+            context,
+        )?,
         subject_check: subject.map(|subject| check_subject(statement, subject)),
-        signature_check,
-        freshness_check: check_freshness(&envelope.validity, now),
-        status_check,
         content_check,
+    })
+}
+
+// A list that is not valid is an error, not a failed check: it says nothing about the DID, and
+// without a valid list there is no verdict.
+fn check_compliance(
+    did: &DID,
+    list: &NonComplianceTrustList,
+    trust_issuer: &DID,
+    now: u64,
+    context: &mut VerifyContext,
+) -> Result<Check, VerifyError> {
+    let checks = check_envelope(
+        &list.envelope,
+        Some(&list.status),
+        trust_issuer,
+        now,
+        context,
+    )?;
+    for (label, check) in checks.labelled() {
+        if !check.passed() {
+            return Err(TrustError::NonComplianceListInvalid(format!(
+                "{label} {}",
+                check.message()
+            )));
+        }
+    }
+    Ok(match list.entry_of(did) {
+        None => Check::Ok("not on the non-compliance list".to_string()),
+        Some(entry) => Check::Fail(format!(
+            "on the non-compliance list since {}: {}",
+            entry.flagged_at, entry.reason.default
+        )),
     })
 }
 
@@ -321,7 +378,11 @@ fn content_check(result: Result<(), StatementContentError>, message: String) -> 
     }
 }
 
-fn entity_verdict(did_is_active: bool, reports: &[Report<'_>]) -> (VerifyOutcome, String) {
+fn entity_verdict(
+    did_is_active: bool,
+    is_compliant: bool,
+    reports: &[Report<'_>],
+) -> (VerifyOutcome, String) {
     let identity_reports: Vec<&Report<'_>> = reports
         .iter()
         .filter(|report| StatementType::from(report.statement) == StatementType::Identity)
@@ -336,11 +397,19 @@ fn entity_verdict(did_is_active: bool, reports: &[Report<'_>]) -> (VerifyOutcome
         if trusted == 1 { "" } else { "s" }
     );
 
-    // A valid trust statement does not make a deactivated DID usable.
+    // A valid trust statement makes up for neither.
+    let mut objections = Vec::new();
     if !did_is_active {
+        objections.push("is not active");
+    }
+    if !is_compliant {
+        objections.push("is on the non-compliance list");
+    }
+    if !objections.is_empty() {
+        let objections = objections.join(" and ");
         return (
             VerifyOutcome::Untrusted,
-            format!("{count}, but the DID is not active — entity is untrusted."),
+            format!("{count}, but the DID {objections} — entity is untrusted."),
         );
     }
     if trusted > 0 {
@@ -409,7 +478,9 @@ impl TrustMarker {
 
 fn trust_markers(
     did_is_active: bool,
+    compliance_check: &Check,
     reports: &[Report<'_>],
+    protected_types: Option<&[String]>,
     scope: Option<&str>,
 ) -> Vec<TrustMarker> {
     let mut identity = Vec::new();
@@ -430,20 +501,20 @@ fn trust_markers(
 
     let mut transparent_verification =
         TrustMarker::from_reports("Transparent Verification", did_is_active, &queries);
-    transparent_verification.details = valid_details(&queries);
+    transparent_verification.details = valid_details(&queries, protected_types);
     let mut authorization = TrustMarker::from_reports(
         "Governed use case authorization",
         did_is_active,
         &authorizations,
     );
-    authorization.details = valid_details(&authorizations);
+    authorization.details = valid_details(&authorizations, protected_types);
 
     vec![
         TrustMarker::from_reports("Verified Identity", did_is_active, &identity),
         TrustMarker {
             name: "Compliant Actor",
-            symbol: Check::Skip(String::new()).marker(),
-            message: "not checked: swiyu-cli does not read the non-compliance list".to_string(),
+            symbol: compliance_check.marker(),
+            message: compliance_check.message().to_string(),
             details: Vec::new(),
         },
         transparent_verification,
@@ -451,8 +522,44 @@ fn trust_markers(
     ]
 }
 
+// The credential types that need an authorization to be issued. Only fetched if there is an
+// authorization to compare them with. They only add a remark, so that a problem with the list is no
+// reason to withhold the verdict: it gives a warning and `None`.
+fn protected_types(
+    client: &TrustRegistryClient,
+    reports: &[Report<'_>],
+    trust_issuer: &DID,
+    now: u64,
+    context: &mut VerifyContext,
+) -> Option<Vec<String>> {
+    let has_issuance_authorization = reports.iter().any(|report| {
+        StatementType::from(report.statement) == StatementType::IssuanceAuthorization
+    });
+    if !has_issuance_authorization {
+        return None;
+    }
+    let checked = fetch_protected_issuance_list(client).and_then(|list| {
+        let checks = check_envelope(
+            &list.envelope,
+            Some(&list.status),
+            trust_issuer,
+            now,
+            context,
+        )?;
+        Ok((list, checks))
+    });
+    let problem = match checked {
+        Ok((list, checks)) if checks.passed() => return Some(list.vct_values),
+        Ok(_) => "it is not valid; see 'swiyu-cli trust lists'".to_string(),
+        Err(error) => error.to_string(),
+    };
+    let message = format!("warning: the protected issuance trust list is not used: {problem}");
+    eprintln!("{}", terminal::escape(&message));
+    None
+}
+
 // What the valid statements are good for, each thing once.
-fn valid_details(reports: &[&Report<'_>]) -> Vec<String> {
+fn valid_details(reports: &[&Report<'_>], protected_types: Option<&[String]>) -> Vec<String> {
     let mut details = Vec::new();
     for report in reports.iter().filter(|report| report.passed()) {
         let statement_details = match report.statement {
@@ -466,7 +573,14 @@ fn valid_details(reports: &[&Report<'_>]) -> Vec<String> {
                 .map(|field| format!("may request {field}"))
                 .collect(),
             TrustStatement::IssuanceAuthorization(statement) => {
-                vec![format!("may issue {}", statement.vct)]
+                let is_protected =
+                    protected_types.is_none_or(|types| types.contains(&statement.vct));
+                let remark = if is_protected {
+                    ""
+                } else {
+                    " (not a protected type, needs no authorization)"
+                };
+                vec![format!("may issue {}{remark}", statement.vct)]
             }
         };
         for detail in statement_details {
@@ -582,8 +696,9 @@ fn print_report(number: usize, report: &Report<'_>) {
 mod tests {
     use super::super::test_support::{
         ISSUER, NOW, SUBJECT, build_identity_statement_jwt, build_issuance_authorization_jwt,
-        build_verification_authorization_jwt, build_verification_query_jwt, did, log_line, serve,
-        serve_status_list, signed_statement, statement, trusted_issuer,
+        build_non_compliance_list_jwt, build_verification_authorization_jwt,
+        build_verification_query_jwt, did, log_line, serve, serve_status_list, signed_statement,
+        statement, trusted_issuer,
     };
     use std::str::FromStr;
 
@@ -690,9 +805,12 @@ mod tests {
         .unwrap();
 
         assert!(!report.passed());
-        assert!(matches!(report.signature_check, Check::Skip(_)));
-        assert!(matches!(report.status_check, Some(Check::Skip(_))));
-        assert!(report.freshness_check.passed());
+        assert!(matches!(report.envelope_checks.signature, Check::Skip(_)));
+        assert!(matches!(
+            report.envelope_checks.status,
+            Some(Check::Skip(_))
+        ));
+        assert!(report.envelope_checks.freshness.passed());
         assert!(context.issuer_docs.is_empty());
         assert!(context.status_lists.is_empty());
     }
@@ -731,9 +849,9 @@ mod tests {
 
             let report = verify(&statement, &mut context).unwrap();
 
-            assert!(report.signature_check.passed(), "{report:?}");
+            assert!(report.envelope_checks.signature.passed(), "{report:?}");
             assert!(
-                matches!(report.status_check, Some(Check::Fail(_))),
+                matches!(report.envelope_checks.status, Some(Check::Fail(_))),
                 "{report:?}"
             );
             assert!(!report.passed());
@@ -750,8 +868,11 @@ mod tests {
         let report = verify(&statement, &mut context).unwrap();
 
         assert!(!report.passed());
-        assert!(matches!(report.signature_check, Check::Fail(_)));
-        assert!(matches!(report.status_check, Some(Check::Skip(_))));
+        assert!(matches!(report.envelope_checks.signature, Check::Fail(_)));
+        assert!(matches!(
+            report.envelope_checks.status,
+            Some(Check::Skip(_))
+        ));
     }
 
     #[test]
@@ -782,7 +903,7 @@ mod tests {
         let report = verify(&statement, &mut context).unwrap();
 
         assert!(report.passed(), "{report:?}");
-        assert!(report.status_check.is_none());
+        assert!(report.envelope_checks.status.is_none());
         assert!(context.status_lists.is_empty());
     }
 
@@ -793,7 +914,7 @@ mod tests {
 
         let report = verify(&statement, &mut context).unwrap();
 
-        assert!(report.signature_check.passed());
+        assert!(report.envelope_checks.signature.passed());
         assert!(!report.passed());
         assert_eq!(
             report.content_check.unwrap().message(),
@@ -822,7 +943,7 @@ mod tests {
         let identity = TrustStatement::Identity(signed_statement(&server.uri(), &key));
         let mut report = |statement| verify(statement, &mut context).unwrap();
 
-        let (outcome, verdict) = entity_verdict(true, &[report(&query)]);
+        let (outcome, verdict) = entity_verdict(true, true, &[report(&query)]);
         assert_eq!(outcome, VerifyOutcome::Untrusted);
         assert!(
             verdict.starts_with("0 trusted identity trust statements out of 0"),
@@ -830,8 +951,23 @@ mod tests {
         );
 
         let reports = [report(&identity), report(&forged_query)];
-        assert_eq!(entity_verdict(true, &reports).0, VerifyOutcome::Trusted);
-        assert_eq!(entity_verdict(false, &reports).0, VerifyOutcome::Untrusted);
+        assert_eq!(
+            entity_verdict(true, true, &reports).0,
+            VerifyOutcome::Trusted
+        );
+        for (did_is_active, is_compliant, objection) in [
+            (false, true, "but the DID is not active —"),
+            (true, false, "but the DID is on the non-compliance list —"),
+            (
+                false,
+                false,
+                "but the DID is not active and is on the non-compliance list —",
+            ),
+        ] {
+            let (outcome, verdict) = entity_verdict(did_is_active, is_compliant, &reports);
+            assert_eq!(outcome, VerifyOutcome::Untrusted);
+            assert!(verdict.contains(objection), "{verdict}");
+        }
     }
 
     #[test]
@@ -861,7 +997,7 @@ mod tests {
 
         let report = verify(&statement, &mut context).unwrap();
 
-        assert!(report.signature_check.passed());
+        assert!(report.envelope_checks.signature.passed());
         assert!(!report.passed());
     }
 
@@ -870,10 +1006,18 @@ mod tests {
         reports: &[Report<'_>],
         scope: Option<&str>,
     ) -> Vec<String> {
-        trust_markers(did_is_active, reports, scope)
-            .iter()
-            .flat_map(TrustMarker::lines)
-            .collect()
+        let protected_types = ["urn:vct:example".to_string()];
+        let compliance_check = Check::Ok("not on the non-compliance list".into());
+        trust_markers(
+            did_is_active,
+            &compliance_check,
+            reports,
+            Some(&protected_types),
+            scope,
+        )
+        .iter()
+        .flat_map(TrustMarker::lines)
+        .collect()
     }
 
     #[test]
@@ -888,6 +1032,7 @@ mod tests {
             build_verification_query_jwt("forged", json!({}), &forger),
             build_verification_authorization_jwt(&["ahv"], &url, &key),
             build_issuance_authorization_jwt("urn:vct:example", &url, &key),
+            build_issuance_authorization_jwt("urn:vct:unprotected", &url, &key),
             build_issuance_authorization_jwt("urn:vct:forged", &url, &forger),
         ]
         .iter()
@@ -902,13 +1047,14 @@ mod tests {
             marker_lines(true, &reports, None),
             [
                 "  Verified Identity                [—]    no statement",
-                "  Compliant Actor                  [skip] not checked: swiyu-cli does not read the \
-                 non-compliance list",
+                "  Compliant Actor                  [ok]   not on the non-compliance list",
                 "  Transparent Verification         [ok]   2 of 3 statement(s) valid",
                 "                                          scope age",
-                "  Governed use case authorization  [ok]   2 of 3 statement(s) valid",
+                "  Governed use case authorization  [ok]   3 of 4 statement(s) valid",
                 "                                          may request ahv",
                 "                                          may issue urn:vct:example",
+                "                                          may issue urn:vct:unprotected (not a \
+                 protected type, needs no authorization)",
             ]
         );
 
@@ -925,14 +1071,73 @@ mod tests {
     }
 
     #[test]
+    fn a_did_on_the_non_compliance_list_is_not_compliant() {
+        let (key, mut context) = trusted_issuer();
+        let server = serve_status_list(StatusValue::Valid, &key);
+        let mut check = |actors: &[&str]| {
+            let jwt = build_non_compliance_list_jwt(actors, &server.uri(), &key);
+            let list = jwt.parse().unwrap();
+            check_compliance(&did(SUBJECT), &list, &did(ISSUER), NOW, &mut context).unwrap()
+        };
+
+        assert!(check(&["did:webvh:QmOther:actor.example.com"]).passed());
+        let listed = check(&["did:webvh:QmOther:actor.example.com", SUBJECT]);
+        assert!(!listed.passed());
+        assert_eq!(
+            listed.message(),
+            "on the non-compliance list since 2026-12-01T08:00:00Z: Phishing"
+        );
+    }
+
+    #[test]
+    fn a_non_compliance_list_that_is_not_valid_is_an_error_not_a_verdict() {
+        let (key, mut context) = trusted_issuer();
+        let server = serve_status_list(StatusValue::Revoked, &key);
+        let forger = generate_ecdsa_key_pair().0;
+        for (signing_key, problem) in [(&forger, "signature:"), (&key, "status: revoked")] {
+            let jwt = build_non_compliance_list_jwt(&[], &server.uri(), signing_key);
+            let list = jwt.parse().unwrap();
+            match check_compliance(&did(SUBJECT), &list, &did(ISSUER), NOW, &mut context) {
+                Err(TrustError::NonComplianceListInvalid(message)) => {
+                    assert!(message.starts_with(problem), "{message}");
+                }
+                other => panic!("expected NonComplianceListInvalid, got {other:?}"),
+            }
+        }
+    }
+
+    // The list names another issuer than expected, so nothing is fetched.
+    #[test]
+    fn a_trust_list_can_be_verified_as_jwt() {
+        let key = generate_ecdsa_key_pair().0;
+        let mut args = verify_args();
+        args.jwt = Some(build_non_compliance_list_jwt(
+            &[],
+            "https://status.example.com/1.jwt",
+            &key,
+        ));
+        args.trust_issuer = Some(did("did:webvh:QmOther:trust.example.com"));
+        assert!(matches!(
+            verify_jwt(args.jwt.as_deref().unwrap(), Some(&did(SUBJECT)), &args),
+            Err(TrustError::ListHasNoSubject)
+        ));
+
+        args.did = None;
+        assert_eq!(run(args).unwrap(), VerifyOutcome::Untrusted);
+    }
+
+    #[test]
     fn an_inactive_did_is_equipped_for_nothing() {
         let (key, mut context) = trusted_issuer();
         let statement = verification_query(json!({}), &key);
         let reports = [verify(&statement, &mut context).unwrap()];
 
-        let markers = trust_markers(false, &reports, None);
+        let lines = marker_lines(false, &reports, None);
 
-        assert!(markers.iter().all(|marker| !marker.symbol.contains("ok")));
+        // Compliance does not depend on the DID being active.
+        let supported: Vec<&String> = lines.iter().filter(|line| line.contains("[ok]")).collect();
+        assert_eq!(supported.len(), 1);
+        assert!(supported[0].contains("Compliant Actor"));
     }
 
     fn verify_args() -> VerifyArgs {

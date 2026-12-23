@@ -3,8 +3,13 @@ use tracing::field;
 
 use swiyu_core::did::DID;
 
-use crate::common::{ListPage, RegistryError, ensure_success, fetch_all_pages, read_json};
+use crate::common::{
+    ListPage, RegistryError, ensure_success, fetch_all_pages, read_json, read_text,
+};
 use crate::trust::TrustRegistryClient;
+
+const PROTECTED_ISSUANCE_TRUST_LIST_PATH: &str = "/api/v2/protected-issuance-trust-list";
+const NON_COMPLIANCE_TRUST_LIST_PATH: &str = "/api/v2/non-compliance-trust-list";
 
 /// The statement types the registry lists per subject DID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +77,40 @@ impl TrustRegistryClient {
                     .await
             })
             .await
+        }
+        .instrument(span)
+        .await
+    }
+
+    /// Fetches the current protected issuance trust list (Trust Protocol 2.0) as
+    /// the raw JWT string. Idempotent and **unauthenticated**.
+    ///
+    /// Errors:
+    /// - [`RegistryError::Transport`] for network failures.
+    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
+    /// - [`RegistryError::ResponseTooLarge`] if the list exceeds 1 MiB.
+    pub async fn fetch_protected_issuance_trust_list(&self) -> Result<String, RegistryError> {
+        self.fetch_trust_list(PROTECTED_ISSUANCE_TRUST_LIST_PATH)
+            .await
+    }
+
+    /// Fetches the current non-compliance trust list, like
+    /// [`fetch_protected_issuance_trust_list`][Self::fetch_protected_issuance_trust_list].
+    pub async fn fetch_non_compliance_trust_list(&self) -> Result<String, RegistryError> {
+        self.fetch_trust_list(NON_COMPLIANCE_TRUST_LIST_PATH).await
+    }
+
+    async fn fetch_trust_list(&self, path: &str) -> Result<String, RegistryError> {
+        let span = tracing::debug_span!("fetch_trust_list", path, status = field::Empty);
+        async move {
+            let response = self
+                .http
+                .get(format!("{}{path}", self.base_url))
+                .send()
+                .await
+                .map_err(RegistryError::Transport)?;
+            let jwt = read_text(ensure_success(response).await?).await?;
+            Ok(jwt.trim().to_string())
         }
         .instrument(span)
         .await
@@ -200,6 +239,42 @@ mod tests {
                 .unwrap();
             assert_eq!(statements, vec!["jwt"]);
         }
+    }
+
+    #[tokio::test]
+    async fn trust_lists_are_returned_as_text() {
+        let server = MockServer::start().await;
+        for (endpoint, body) in [
+            ("/api/v2/protected-issuance-trust-list", "protected-jwt\n"),
+            ("/api/v2/non-compliance-trust-list", "non-compliance-jwt"),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        let client = client(&server);
+        let protected = client.fetch_protected_issuance_trust_list().await.unwrap();
+        let non_compliance = client.fetch_non_compliance_trust_list().await.unwrap();
+
+        assert_eq!(protected, "protected-jwt");
+        assert_eq!(non_compliance, "non-compliance-jwt");
+    }
+
+    #[tokio::test]
+    async fn a_missing_trust_list_is_an_error() {
+        let server = MockServer::start().await;
+        let error = client(&server)
+            .fetch_non_compliance_trust_list()
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RegistryError::HttpStatus { status: 404, .. }
+        ));
     }
 
     #[tokio::test]

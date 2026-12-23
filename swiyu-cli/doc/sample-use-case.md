@@ -420,6 +420,7 @@ Trust registry statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1
 Trust issuer:         did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
 Transparency issuer:  did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04
 DID status:           [ok]   active (latest versionId 1-QmaXEEJg52JqbX8uWQk8meyxy8qgBcEXNCDi6MuoMAaLJu)
+Non-compliance:       [ok]   not on the non-compliance list
 
 Identity trust statements (1)
 
@@ -436,14 +437,14 @@ Identity trust statements (1)
 
 Trust markers this DID is equipped for (a wallet decides per interaction):
   Verified Identity                [ok]   1 of 1 statement(s) valid
-  Compliant Actor                  [skip] not checked: swiyu-cli does not read the non-compliance list
+  Compliant Actor                  [ok]   not on the non-compliance list
   Transparent Verification         [—]    no statement
   Governed use case authorization  [—]    no statement
 
 Verdict: 1 trusted identity trust statement out of 1 — entity is trusted.
 ```
 
-The output confirms that the DID itself is active (its log verifies and does not end with a deactivation), and that the trust statement was issued by the expected SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID` from `.env`), is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
+The output confirms that the DID itself is active (its log verifies and does not end with a deactivation), that it is not on SWIYU's list of non-compliant actors, and that the trust statement was issued by the expected SWIYU trust statement issuer (`SWIYU_TRUST_ISSUER_DID` from `.env`), is about the verified DID, is still valid (within `nbf..exp` and not revoked), and the signatures check out.
 
 ## Publishing what a verifier asks for
 
@@ -644,6 +645,7 @@ Trust registry statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1
 Trust issuer:         did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
 Transparency issuer:  did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04
 DID status:           [fail] deactivated (versionId 3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF, 2026-12-17T11:01:51Z)
+Non-compliance:       [ok]   not on the non-compliance list
 
 Identity trust statements (1)
 
@@ -660,7 +662,7 @@ Identity trust statements (1)
 
 Trust markers this DID is equipped for (a wallet decides per interaction):
   Verified Identity                [fail] 1 of 1 statement(s) valid, but the DID is not active
-  Compliant Actor                  [skip] not checked: swiyu-cli does not read the non-compliance list
+  Compliant Actor                  [ok]   not on the non-compliance list
   Transparent Verification         [—]    no statement
   Governed use case authorization  [—]    no statement
 

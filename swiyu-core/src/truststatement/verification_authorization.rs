@@ -1,13 +1,11 @@
 use std::str::FromStr;
 
-use serde_json::Value;
-
 use crate::did::DID;
 use crate::statuslist::StatusListPointer;
 
 use super::{
-    StatementContentError, StatementEnvelope, TrustStatementError, required_claim,
-    status_list_pointer, subject, wrong_type,
+    StatementContentError, StatementEnvelope, TrustStatementError, required_strings,
+    status_list_pointer, subject,
 };
 
 /// JWT header `typ` of a protected verification authorization trust statement.
@@ -52,32 +50,18 @@ impl FromStr for ProtectedVerificationAuthorization {
             StatementEnvelope::parse(jwt, PROTECTED_VERIFICATION_AUTHORIZATION_TYP)?;
         Ok(Self {
             sub: subject(&payload)?,
-            authorized_fields: field_names(required_claim(&payload, "authorized_fields")?)?,
+            authorized_fields: required_strings(&payload, "authorized_fields")?,
             status: status_list_pointer(&payload)?,
             envelope,
         })
     }
 }
 
-fn field_names(claim: &Value) -> Result<Vec<String>, TrustStatementError> {
-    let entries = claim
-        .as_array()
-        .ok_or_else(|| wrong_type("authorized_fields"))?;
-    let mut names = Vec::new();
-    for entry in entries {
-        let name = entry
-            .as_str()
-            .ok_or_else(|| wrong_type("authorized_fields"))?;
-        names.push(name.to_string());
-    }
-    Ok(names)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn payload() -> Value {
         json!({

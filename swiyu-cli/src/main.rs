@@ -348,17 +348,17 @@ enum TrustCommand {
         #[arg(long)]
         raw: bool,
     },
-    /// Verify the statements the SWIYU trust registry holds for a DID, or a single statement given
-    /// as JWT.
+    /// Verify the statements the SWIYU trust registry holds for a DID and check the non-compliance
+    /// list, or verify a single statement or trust list given as JWT.
     Verify {
         /// Subject DID — full DID string or 12-character BLAKE3 hash. With --jwt or --jwt-file: the
         /// DID the statement must be about.
         #[arg(long)]
         did: Option<DIDTarget>,
-        /// Verify this statement instead of those in the trust registry.
+        /// Verify this statement or trust list instead of those in the trust registry.
         #[arg(long, conflicts_with = "jwt_file")]
         jwt: Option<String>,
-        /// Verify the statement in this file instead of those in the trust registry.
+        /// Verify the statement or trust list in this file instead of those in the trust registry.
         #[arg(long)]
         jwt_file: Option<PathBuf>,
         /// Consider only the verification query public statements with this OpenID4VP scope for the
@@ -377,6 +377,20 @@ enum TrustCommand {
         /// statement must be signed by it.
         #[arg(long, env = "SWIYU_TRANSPARENCY_ISSUER_DID")]
         transparency_issuer: Option<DID>,
+    },
+    /// Fetch, verify and show the two trust lists of the ecosystem: the protected credential types
+    /// and the non-compliant actors.
+    Lists {
+        /// Base URL of the SWIYU trust registry.
+        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
+        trust_registry_url: Option<String>,
+        /// DID of the SWIYU trust statement issuer, which must have signed both lists. Not needed
+        /// with --raw.
+        #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
+        trust_issuer: Option<DID>,
+        /// Print the lists as received, without verifying them: a JSON object with the two JWTs.
+        #[arg(long)]
+        raw: bool,
     },
     /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign
     /// a proof of possession per DID with its assertion key, and submit them all in one request.
@@ -820,6 +834,22 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             ) {
                 Ok(cmd::trust::verify::VerifyOutcome::Trusted) => Ok(()),
                 Ok(cmd::trust::verify::VerifyOutcome::Untrusted) => process::exit(1),
+                Err(e) => {
+                    eprintln!("error: {}", terminal::escape(&e.to_string()));
+                    process::exit(2);
+                }
+            },
+            TrustCommand::Lists {
+                trust_registry_url,
+                trust_issuer,
+                raw,
+            } => match cmd::trust::lists::cmd_lists(cmd::trust::lists::ListsArgs {
+                trust_registry_url,
+                trust_issuer,
+                raw,
+            }) {
+                Ok(cmd::trust::lists::ListsOutcome::Valid) => Ok(()),
+                Ok(cmd::trust::lists::ListsOutcome::Invalid) => process::exit(1),
                 Err(e) => {
                     eprintln!("error: {}", terminal::escape(&e.to_string()));
                     process::exit(2);

@@ -1,8 +1,10 @@
 mod checks;
+pub mod lists;
 pub mod lookup;
 pub mod onboard;
 #[cfg(test)]
 mod test_support;
+mod trust_list;
 pub mod verify;
 pub mod vqps;
 
@@ -53,6 +55,17 @@ pub enum TrustError {
         #[source]
         source: TrustStatementError,
     },
+    #[error("a trust list is not about a DID; remove --did")]
+    ListHasNoSubject,
+    #[error("the {title} is malformed: {source}")]
+    List {
+        title: &'static str,
+        #[source]
+        source: TrustStatementError,
+    },
+    // Without the list, nobody can tell whether the entity is trusted.
+    #[error("the non-compliance trust list cannot be used: {0}")]
+    NonComplianceListInvalid(String),
     #[error("cannot load the DID log of '{did}': {source}")]
     SubjectResolution {
         did: Box<DID>,

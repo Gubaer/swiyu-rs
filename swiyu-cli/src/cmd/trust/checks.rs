@@ -67,7 +67,71 @@ impl Check {
     }
 }
 
-pub(crate) fn check_issuer(envelope: &StatementEnvelope, expected_issuer: &DID) -> Check {
+// The result of the checks that do not depend on the type of the statement.
+#[derive(Debug)]
+pub(crate) struct EnvelopeChecks {
+    pub(crate) issuer: Check,
+    pub(crate) signature: Check,
+    pub(crate) freshness: Check,
+    // `None` for a statement without status list.
+    pub(crate) status: Option<Check>,
+}
+
+impl EnvelopeChecks {
+    // The checks with their labels, in the order they are shown.
+    pub(crate) fn labelled(&self) -> Vec<(&'static str, &Check)> {
+        let mut checks = vec![
+            ("issuer:", &self.issuer),
+            ("signature:", &self.signature),
+            ("freshness:", &self.freshness),
+        ];
+        if let Some(check) = &self.status {
+            checks.push(("status:", check));
+        }
+        checks
+    }
+
+    pub(crate) fn passed(&self) -> bool {
+        self.labelled().iter().all(|(_, check)| check.passed())
+    }
+}
+
+pub(crate) fn check_envelope(
+    envelope: &StatementEnvelope,
+    status: Option<&StatusListPointer>,
+    expected_issuer: &DID,
+    now: u64,
+    context: &mut VerifyContext,
+) -> Result<EnvelopeChecks, TrustError> {
+    let issuer_check = check_issuer(envelope, expected_issuer);
+
+    // The issuer's key is only fetched for an issuer that is trusted anyway.
+    let signature_check = if issuer_check.passed() {
+        verify_signature(envelope, context)?
+    } else {
+        Check::Skip("(issuer mismatch)".into())
+    };
+
+    // The status list is only meaningful if the signature is trusted.
+    let status_check = match status {
+        None => None,
+        Some(pointer) if signature_check.passed() => {
+            Some(check_status(pointer, expected_issuer, now, context)?)
+        }
+        Some(_) => Some(Check::Skip(
+            "(would only matter if signature were trusted)".into(),
+        )),
+    };
+
+    Ok(EnvelopeChecks {
+        issuer: issuer_check,
+        signature: signature_check,
+        freshness: check_freshness(&envelope.validity, now),
+        status: status_check,
+    })
+}
+
+fn check_issuer(envelope: &StatementEnvelope, expected_issuer: &DID) -> Check {
     if envelope.issuer() == expected_issuer {
         Check::Ok("matches expected issuer".into())
     } else {
@@ -78,7 +142,7 @@ pub(crate) fn check_issuer(envelope: &StatementEnvelope, expected_issuer: &DID) 
     }
 }
 
-pub(crate) fn verify_signature(
+fn verify_signature(
     envelope: &StatementEnvelope,
     context: &mut VerifyContext,
 ) -> Result<Check, TrustError> {
@@ -98,7 +162,7 @@ pub(crate) fn verify_signature(
     }
 }
 
-pub(crate) fn check_freshness(validity: &ValidityPeriod, now: u64) -> Check {
+fn check_freshness(validity: &ValidityPeriod, now: u64) -> Check {
     if let Some(not_before) = validity.nbf
         && now < not_before
     {
@@ -122,7 +186,7 @@ pub(crate) fn check_freshness(validity: &ValidityPeriod, now: u64) -> Check {
 }
 
 // `issuer` is the issuer of the statement, which must have signed the status list too.
-pub(crate) fn check_status(
+fn check_status(
     pointer: &StatusListPointer,
     issuer: &DID,
     now: u64,

@@ -13,13 +13,22 @@
 //! - [`ProtectedIssuanceAuthorization`]: an issuer may issue a protected
 //!   credential type.
 //!
-//! [`TrustStatement`] is a statement of any of these types.
+//! [`TrustStatement`] is a statement of any of these types. All are about one
+//! DID.
+//!
+//! Two further statements, a [`TrustList`] each, are about the ecosystem:
+//!
+//! - [`ProtectedIssuanceTrustList`]: the credential types that need an
+//!   authorization to be issued.
+//! - [`NonComplianceTrustList`]: the known bad actors.
 //!
 //! Pure: no I/O, no async, no signature verification. Fetching from the trust
 //! registry and verifying signatures live in the consuming application.
 
 mod identity;
 mod issuance_authorization;
+mod non_compliance_list;
+mod protected_issuance_list;
 mod verification_authorization;
 mod verification_query;
 
@@ -28,6 +37,10 @@ pub use issuance_authorization::{
     ISSUANCE_REASON_MAX_CHARS, PROTECTED_ISSUANCE_AUTHORIZATION_TYP,
     ProtectedIssuanceAuthorization, VCT_NAME_MAX_CHARS,
 };
+pub use non_compliance_list::{
+    NON_COMPLIANCE_TRUST_LIST_TYP, NonComplianceTrustList, NonCompliantActor,
+};
+pub use protected_issuance_list::{PROTECTED_ISSUANCE_TRUST_LIST_TYP, ProtectedIssuanceTrustList};
 pub use verification_authorization::{
     PROTECTED_VERIFICATION_AUTHORIZATION_TYP, ProtectedVerificationAuthorization,
 };
@@ -202,6 +215,44 @@ impl FromStr for TrustStatement {
             }
             PROTECTED_ISSUANCE_AUTHORIZATION_TYP => jwt.parse().map(Self::IssuanceAuthorization),
             TRUST_PROTOCOL_1_TYP => Err(TrustStatementError::TrustProtocol1Statement),
+            _ => Err(TrustStatementError::UnknownTyp(typ)),
+        }
+    }
+}
+
+/// One of the two statements about the whole ecosystem. Parsing takes the type
+/// from the header `typ`.
+#[derive(Debug, Clone)]
+pub enum TrustList {
+    ProtectedIssuance(ProtectedIssuanceTrustList),
+    NonCompliance(NonComplianceTrustList),
+}
+
+impl TrustList {
+    pub fn envelope(&self) -> &StatementEnvelope {
+        match self {
+            Self::ProtectedIssuance(list) => &list.envelope,
+            Self::NonCompliance(list) => &list.envelope,
+        }
+    }
+
+    /// Where to check whether the list has been revoked.
+    pub fn status(&self) -> &StatusListPointer {
+        match self {
+            Self::ProtectedIssuance(list) => &list.status,
+            Self::NonCompliance(list) => &list.status,
+        }
+    }
+}
+
+impl FromStr for TrustList {
+    type Err = TrustStatementError;
+
+    fn from_str(jwt: &str) -> Result<Self, Self::Err> {
+        let typ = header_string(&jws::decode_header(jwt)?, "typ")?;
+        match typ.as_str() {
+            PROTECTED_ISSUANCE_TRUST_LIST_TYP => jwt.parse().map(Self::ProtectedIssuance),
+            NON_COMPLIANCE_TRUST_LIST_TYP => jwt.parse().map(Self::NonCompliance),
             _ => Err(TrustStatementError::UnknownTyp(typ)),
         }
     }
@@ -441,6 +492,26 @@ fn required_string(
         .as_str()
         .map(String::from)
         .ok_or_else(|| wrong_type(name))
+}
+
+fn required_array<'a>(
+    payload: &'a Map<String, Value>,
+    name: &str,
+) -> Result<&'a Vec<Value>, TrustStatementError> {
+    let value = required_claim(payload, name)?;
+    value.as_array().ok_or_else(|| wrong_type(name))
+}
+
+fn required_strings(
+    payload: &Map<String, Value>,
+    name: &str,
+) -> Result<Vec<String>, TrustStatementError> {
+    let mut strings = Vec::new();
+    for entry in required_array(payload, name)? {
+        let string = entry.as_str().ok_or_else(|| wrong_type(name))?;
+        strings.push(string.to_string());
+    }
+    Ok(strings)
 }
 
 fn subject(payload: &Map<String, Value>) -> Result<DID, TrustStatementError> {
