@@ -129,7 +129,7 @@ impl From<DIDJwk> for DIDDoc {
 /// `s` is expected to be a bare DID. As a convenience for callers that pass a
 /// DID URL (e.g. `did:jwk:...#0`, the verification method id of the embedded
 /// key), any fragment or query component is stripped before decoding and
-/// discarded; [`DIDJwk::as_str`] returns the bare DID.
+/// discarded; the parsed value displays as the bare DID.
 ///
 /// The base64url suffix must be unpadded (RFC 4648 §5). The decoded JSON must
 /// be a public JWK with `kty` of `OKP` (curve `Ed25519`) or `EC` (curve
