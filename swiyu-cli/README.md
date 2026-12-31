@@ -240,20 +240,15 @@ swiyu-cli trust verify --jwt-file vqps.jwt --did did:webvh:QmdPxn...
 
 Of the statements, only the identity trust statements count for the verdict. The others are verified and reported too, but they say what an entity asks for or may do, not who it is. A summary shows which trust markers of the Trust Protocol the DID is equipped for.
 
-Show the two trust lists of the ecosystem, verified: the credential types that only an authorized issuer may issue, and the non-compliant actors. To get only one of them, name it: `protected-issuance` (alias `pi`) or `non-compliance` (aliases `nc`, `non-compliant`). Exit codes are `0` (all shown lists valid), `1` (a shown list fails a check), `2` (operational error):
+Show the two trust lists, verified. Each covers the whole ecosystem, not one DID, and has its own command: `trust non-compliance` shows the actors known to break the rules, `trust protected-issuance` the protected credential types, which only an authorized issuer may issue. To check a DID against the non-compliance list, or to see its authorizations, use `trust verify`. Exit codes are `0` (list valid), `1` (the list fails a check), `2` (operational error):
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL and SWIYU_TRUST_ISSUER_DID set in .env.
-swiyu-cli trust lists
+swiyu-cli trust non-compliance
+swiyu-cli trust protected-issuance
 
-# Only the non-compliant actors.
-swiyu-cli trust lists non-compliance
-
-# The decoded header and payload of its JWT as JSON, not verified.
-swiyu-cli trust lists non-compliance --raw
-
-# Both JWTs as received, not verified, in a JSON object.
-swiyu-cli trust lists --raw | jq -r '."non-compliance"'
+# The decoded header and payload of the JWT as JSON, not verified.
+swiyu-cli trust non-compliance --raw
 ```
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the

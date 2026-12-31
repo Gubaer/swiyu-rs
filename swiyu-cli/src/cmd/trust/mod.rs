@@ -1,7 +1,7 @@
 mod checks;
-pub mod lists;
 pub mod lookup;
 pub mod onboard;
+pub mod show_list;
 #[cfg(test)]
 mod test_support;
 mod trust_list;
@@ -184,14 +184,9 @@ impl From<&TrustStatement> for StatementType {
     }
 }
 
-// The doc comments are the help texts of the CLI argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy)]
 pub enum TrustListKind {
-    /// The protected credential types (alias: pi).
-    #[value(alias = "pi")]
     ProtectedIssuance,
-    /// The non-compliant actors (aliases: nc, non-compliant).
-    #[value(aliases = ["nc", "non-compliant"])]
     NonCompliance,
 }
 

@@ -550,7 +550,7 @@ fn protected_types(
     });
     let problem = match checked {
         Ok((list, checks)) if checks.passed() => return Some(list.vct_values),
-        Ok(_) => "it is not valid; see 'swiyu-cli trust lists'".to_string(),
+        Ok(_) => "it is not valid; see 'swiyu-cli trust protected-issuance'".to_string(),
         Err(error) => error.to_string(),
     };
     let message = format!("warning: the protected issuance trust list is not used: {problem}");

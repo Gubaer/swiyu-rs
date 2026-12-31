@@ -1,4 +1,5 @@
-// Fetching, verifying and showing the two trust lists, for `trust lists` and `trust verify`.
+// Fetching, verifying and showing the two trust lists, for `trust non-compliance`,
+// `trust protected-issuance` and `trust verify`.
 
 use swiyu_core::did::DID;
 use swiyu_core::truststatement::{NonComplianceTrustList, ProtectedIssuanceTrustList, TrustList};

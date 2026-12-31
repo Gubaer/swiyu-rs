@@ -863,7 +863,8 @@ The current subcommand list:
 |---|---|
 | `lookup` | Fetch and display the statements about a DID. **Does not** verify signatures or revocation. |
 | `verify` | Fetch, then perform full verification: issuer, subject, signature, freshness, revocation, content. Also checks the non-compliance list. Verifies a single statement or trust list given as JWT, too. |
-| `lists` | Fetch, verify and display the two trust lists of the ecosystem, or one of them: protected credential types and non-compliant actors. |
+| `non-compliance` | Fetch, verify and display the non-compliance trust list: the actors known to break the rules of the ecosystem. |
+| `protected-issuance` | Fetch, verify and display the protected issuance trust list: the credential types that only an authorized issuer may issue. |
 | `onboard` | Trust onboarding: submit a proof of possession for every DID selected in the SWIYU Service Portal. |
 | `vqps submit` | Publish a verification query public statement. |
 | `vqps status` | Show one vqPS submission. |
@@ -1128,7 +1129,7 @@ fi
 
 - Signature verification (deferred to `verify`).
 - Revocation/status-list checks (deferred to `verify`).
-- The trust lists, which are not about a DID (see `trust lists`).
+- The trust lists, which are not about a DID (see `trust non-compliance` and `trust protected-issuance`).
 - Caching. Each invocation hits the registry.
 - Authentication. The endpoint is public; no access token or OAuth2 credentials are used.
 
@@ -1191,7 +1192,7 @@ Independently of the statements, `trust verify` fetches the DID log of the verif
 
 #### Non-compliance
 
-`trust verify --did` also fetches the non-compliance trust list, runs the checks of `trust lists` on it and looks up the verified DID by exact match of `actor`. A listed DID is untrusted, however valid its trust statements are:
+`trust verify --did` also fetches the non-compliance trust list, runs the checks of `trust non-compliance` on it and looks up the verified DID by exact match of `actor`. A listed DID is untrusted, however valid its trust statements are:
 
 ```
 Non-compliance:       [fail] on the non-compliance list since <flagged_at>: <reason>
@@ -1339,47 +1340,48 @@ Within a single invocation, the issuer DID document and each status-list JWT are
 - Caching across invocations.
 - Authentication. All endpoints are public.
 
-### `swiyu-cli trust lists`
+### `swiyu-cli trust non-compliance`, `swiyu-cli trust protected-issuance`
 
 ```
-swiyu-cli trust lists [<list>]
+swiyu-cli trust non-compliance
+                     [--trust-registry-url <url>]
+                     [--trust-issuer <did>]
+                     [--raw]
+swiyu-cli trust protected-issuance
                      [--trust-registry-url <url>]
                      [--trust-issuer <did>]
                      [--raw]
 ```
 
-Fetches the two trust lists, verifies them and displays them. With `<list>`, only that list is fetched, verified and displayed. To check whether one DID is on the non-compliance list, use `trust verify --did`.
+Each command fetches one trust list, verifies it and displays it. The two commands differ only in the list. Both lists cover the whole ecosystem, not one DID:
 
-#### Arguments
-
-| Argument | Required | Description |
-|---|---|---|
-| `<list>` | no | The trust list to select: `protected-issuance` (alias `pi`) or `non-compliance` (aliases `nc`, `non-compliant`). Default: both lists. |
+- `non-compliance` shows the actors known to break the rules. To check whether one DID is on the list, use `trust verify --did`.
+- `protected-issuance` shows the protected credential types, not the authorizations of a DID; `trust lookup` and `trust verify` show those.
 
 #### Flags
 
 | Flag | Env var | Required | Description |
 |---|---|---|---|
 | `--trust-registry-url <url>` | `SWIYU_TRUST_REGISTRY_URL` | one of these | Base URL of the SWIYU trust registry. Same as `lookup`. |
-| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these, except with `--raw` | DID of the SWIYU trust statement issuer, which must have signed the lists and their status lists. Same as `verify`. |
-| `--raw` | — | no | Print the lists **without verifying them**: a JSON object with the JWTs, as received, in `protected-issuance` and `non-compliance`. With `<list>`: the decoded JWT of that list, a pretty-printed JSON object with `header` and `payload` (without the signature). |
+| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these, except with `--raw` | DID of the SWIYU trust statement issuer, which must have signed the list and its status list. Same as `verify`. |
+| `--raw` | — | no | Print the decoded JWT of the list **without verifying it**: a pretty-printed JSON object with `header` and `payload` (without the signature). |
 
 #### Endpoints
 
 ```
-<trust-registry-url>/api/v2/protected-issuance-trust-list
 <trust-registry-url>/api/v2/non-compliance-trust-list
+<trust-registry-url>/api/v2/protected-issuance-trust-list
 ```
 
 Both are public and return the JWT itself (`text/plain`), not a list object.
 
 #### Validation
 
-The checks of `verify` that do not depend on a subject: issuer, signature, freshness and revocation. Each list must also have the `typ` of the list that was requested.
+The checks of `verify` that do not depend on a subject: issuer, signature, freshness and revocation. The list must also have the `typ` of the list that was requested.
 
 #### Default output
 
-With `<list>`, the block of the other list is omitted.
+`trust protected-issuance`:
 
 ```
 Trust issuer:         did:webvh:QmdVPc…:4c131dc4-…
@@ -1394,6 +1396,12 @@ Protected issuance trust list (swiss-profile-trust:1.0.0)
   protected types:    https://trust-reg.trust-infra.swiyu-int.admin.ch/api/v1/vc-schema/betaid-sdjwt
                       urn:vct:ch.admin.bcs.betaid
   verdict:            [ok]   valid
+```
+
+`trust non-compliance`:
+
+```
+Trust issuer:         did:webvh:QmdVPc…:4c131dc4-…
 
 Non-compliance trust list (swiss-profile-trust:1.0.0)
   id (jti):           4ff4db70-9ad6-4a44-b562-db417a894f4b
@@ -1412,8 +1420,8 @@ A listed actor is shown as its DID, followed by the lines `flagged:`, `reason:` 
 
 | Code | Meaning |
 |---|---|
-| `0` | Both lists are valid, or the selected one with `<list>`. With `--raw`: they were fetched. |
-| `1` | At least one of these lists fails a check. |
+| `0` | The list is valid. With `--raw`: it was fetched and decoded. |
+| `1` | The list fails a check. |
 | `2` | Operational error: bad config, network failure, malformed list, can't resolve issuer DID, can't reach status list, etc. |
 
 ### `swiyu-cli trust onboard`
@@ -1596,7 +1604,7 @@ code. No stack traces or internal details are shown to the user.
 | HTTPS fetch failed (network/DNS/TLS)   | 1         | `error: cannot fetch '<url>': <reason>`                        |
 | HTTPS response is non-2xx              | 1         | `error: '<url>' returned <status>: <body>`                     |
 | Response exceeds size cap              | 1         | `error: response from '<url>' exceeds <bytes> bytes`           |
-| SWIYU API response exceeds size cap    | 1 (2 for `trust lookup`, `trust verify` and `trust lists`) | `error: response exceeds <bytes> bytes` |
+| SWIYU API response exceeds size cap    | 1 (2 for `trust lookup`, `trust verify`, `trust non-compliance` and `trust protected-issuance`) | `error: response exceeds <bytes> bytes` |
 | Token endpoint response exceeds size cap | 1       | `error: cannot read the response of the token endpoint: response exceeds <bytes> bytes` |
 | `trust verify`: decompressed status list exceeds size cap | 2 | `error: decompressed 'lst' exceeds <bytes> bytes` |
 | Log file is not valid JSONL            | 1         | `error: '<source>': line <n>: <parse error>`                   |
@@ -1637,11 +1645,11 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: status-list bitstring decompression failed | 2 | `error: status list at '<url>' bitstring decompression failed: <reason>` |
 | `trust verify`: `idx` out of range in bitstring | 2 | `error: status list idx <n> exceeds bitstring length` |
 | `trust verify`: `--did` together with the JWT of a trust list | 2 | `error: a trust list is not about a DID; remove --did` |
-| `trust verify`, `trust lists`: a trust list is malformed | 2 | `error: the <list> is malformed: <reason>`, e.g. `non-compliance trust list` |
+| `trust verify`, `trust non-compliance`, `trust protected-issuance`: a trust list is malformed | 2 | `error: the <list> is malformed: <reason>`, e.g. `non-compliance trust list` |
 | `trust verify`: the non-compliance trust list fails a check | 2 | `error: the non-compliance trust list cannot be used: <check>: <reason>` |
 | `trust verify`: the protected issuance trust list cannot be fetched or fails a check | (no influence) | `warning: the protected issuance trust list is not used: <reason>` |
-| `trust lists`: URL or issuer unset, fetch failed, or the issuer DID or a status list cannot be used | 2 | as for `trust lookup` and `trust verify` |
-| `trust lists`: a list fails a check | 1 | (none — verdict line on stdout) |
+| `trust non-compliance`, `trust protected-issuance`: URL or issuer unset, fetch failed, or the issuer DID or a status list cannot be used | 2 | as for `trust lookup` and `trust verify` |
+| `trust non-compliance`, `trust protected-issuance`: the list fails a check | 1 | (none — verdict line on stdout) |
 | `trust verify`: zero trusted identity trust statements, the DID is not active or is on the non-compliance list, or the given JWT is not valid | 1 | (none — verdict line on stdout) |
 | `trust vqps`: `--trust-registry-api-url` and `SWIYU_TRUST_REGISTRY_API_URL` both unset | 1 | `error: --trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required` |
 | `trust vqps submit`: input file is not valid JSON, lacks a field or has an unknown one | 1 | `error: '<file>' is not the content of a vqPS: <reason>` |

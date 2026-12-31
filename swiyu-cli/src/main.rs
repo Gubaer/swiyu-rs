@@ -13,6 +13,8 @@ use std::time::Duration;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use swiyu_core::did::DID;
 
+use cmd::trust::TrustListKind;
+use cmd::trust::show_list::{self, ShowListArgs, ShowListOutcome};
 use cmd::trust::vqps::{self, VqpsError};
 
 // The key store and crypto core live in the library crate. Re-importing them
@@ -378,24 +380,14 @@ enum TrustCommand {
         #[arg(long, env = "SWIYU_TRANSPARENCY_ISSUER_DID")]
         transparency_issuer: Option<DID>,
     },
-    /// Fetch, verify and show the two trust lists of the ecosystem, or one of them: the protected
-    /// credential types and the non-compliant actors.
-    Lists {
-        /// Only this trust list. Default: both lists.
-        #[arg(value_enum)]
-        list: Option<cmd::trust::TrustListKind>,
-        /// Base URL of the SWIYU trust registry.
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-        trust_registry_url: Option<String>,
-        /// DID of the SWIYU trust statement issuer, which must have signed the lists. Not needed
-        /// with --raw.
-        #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
-        trust_issuer: Option<DID>,
-        /// Print the lists without verifying them: a JSON object with the two JWTs as received or,
-        /// if one list is selected, the decoded header and payload of its JWT.
-        #[arg(long)]
-        raw: bool,
-    },
+    /// Fetch, verify and show the non-compliance trust list: the actors known to break the rules of
+    /// the ecosystem, and why. The list covers the whole ecosystem, not one DID; to check a DID
+    /// against it, use `trust verify`.
+    NonCompliance(TrustListOptions),
+    /// Fetch, verify and show the protected issuance trust list: the protected credential types,
+    /// which only an authorized issuer may issue. The list covers the whole ecosystem, not one DID;
+    /// for the authorizations of a DID, use `trust lookup` or `trust verify`.
+    ProtectedIssuance(TrustListOptions),
     /// Trust onboarding: fetch a challenge for each DID selected in the SWIYU Service Portal, sign
     /// a proof of possession per DID with its assertion key, and submit them all in one request.
     /// The application itself is still submitted in the portal.
@@ -416,6 +408,20 @@ enum TrustCommand {
         #[command(subcommand)]
         command: VqpsCommand,
     },
+}
+
+#[derive(Args)]
+struct TrustListOptions {
+    /// Base URL of the SWIYU trust registry.
+    #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
+    trust_registry_url: Option<String>,
+    /// DID of the SWIYU trust statement issuer, which must have signed the list. Not needed with
+    /// --raw.
+    #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
+    trust_issuer: Option<DID>,
+    /// Print the decoded header and payload of the list's JWT as JSON, without verifying them.
+    #[arg(long)]
+    raw: bool,
 }
 
 #[derive(Subcommand)]
@@ -843,24 +849,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     process::exit(2);
                 }
             },
-            TrustCommand::Lists {
-                list,
-                trust_registry_url,
-                trust_issuer,
-                raw,
-            } => match cmd::trust::lists::cmd_lists(cmd::trust::lists::ListsArgs {
-                list,
-                trust_registry_url,
-                trust_issuer,
-                raw,
-            }) {
-                Ok(cmd::trust::lists::ListsOutcome::Valid) => Ok(()),
-                Ok(cmd::trust::lists::ListsOutcome::Invalid) => process::exit(1),
-                Err(e) => {
-                    eprintln!("error: {}", terminal::escape(&e.to_string()));
-                    process::exit(2);
-                }
-            },
+            TrustCommand::NonCompliance(options) => {
+                run_show_list(TrustListKind::NonCompliance, options)
+            }
+            TrustCommand::ProtectedIssuance(options) => {
+                run_show_list(TrustListKind::ProtectedIssuance, options)
+            }
             TrustCommand::Onboard {
                 trust_registry_api_url,
                 ttl,
@@ -876,6 +870,22 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             .map_err(|e| e.into()),
             TrustCommand::Vqps { command } => run_vqps(&store, command).map_err(|e| e.into()),
         },
+    }
+}
+
+fn run_show_list(kind: TrustListKind, options: TrustListOptions) -> Result<(), Box<dyn Error>> {
+    match show_list::cmd_show_list(ShowListArgs {
+        kind,
+        trust_registry_url: options.trust_registry_url,
+        trust_issuer: options.trust_issuer,
+        raw: options.raw,
+    }) {
+        Ok(ShowListOutcome::Valid) => Ok(()),
+        Ok(ShowListOutcome::Invalid) => process::exit(1),
+        Err(e) => {
+            eprintln!("error: {}", terminal::escape(&e.to_string()));
+            process::exit(2);
+        }
     }
 }
 
@@ -979,7 +989,6 @@ mod tests {
     use clap::error::ErrorKind;
 
     use super::*;
-    use cmd::trust::TrustListKind;
 
     #[test]
     fn version_flag_prints_the_crate_version() {
@@ -1015,30 +1024,16 @@ mod tests {
         assert!(!parses("swiyu-cli trust vqps status --id ../other"));
     }
 
-    fn selected_trust_list(arguments: &str) -> Option<TrustListKind> {
-        let cli = Cli::try_parse_from(arguments.split(' ')).unwrap();
-        match cli.command {
-            Command::Trust {
-                command: TrustCommand::Lists { list, .. },
-            } => list,
-            _ => panic!("not `trust lists`: {arguments}"),
-        }
-    }
-
     #[test]
-    fn trust_lists_takes_an_optional_list_by_name_or_alias() {
-        let lists = "swiyu-cli trust lists";
-        assert_eq!(selected_trust_list(lists), None);
-        assert_eq!(selected_trust_list(&format!("{lists} --raw")), None);
-        for name in ["protected-issuance", "pi"] {
-            let selected = selected_trust_list(&format!("{lists} {name}"));
-            assert_eq!(selected, Some(TrustListKind::ProtectedIssuance));
+    fn each_trust_list_has_its_own_command() {
+        for list in ["non-compliance", "protected-issuance"] {
+            let command = format!("swiyu-cli trust {list}");
+            assert!(parses(&command));
+            assert!(parses(&format!(
+                "{command} --trust-registry-url https://trust-reg.example.com --raw"
+            )));
+            assert!(!parses(&format!("{command} other")));
         }
-        for name in ["non-compliance", "nc", "non-compliant"] {
-            let selected = selected_trust_list(&format!("{lists} {name} --raw"));
-            assert_eq!(selected, Some(TrustListKind::NonCompliance));
-        }
-        assert!(!parses(&format!("{lists} other")));
-        assert!(!parses(&format!("{lists} pi nc")));
+        assert!(!parses("swiyu-cli trust lists"));
     }
 }
