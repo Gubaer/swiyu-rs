@@ -184,6 +184,26 @@ impl From<&TrustStatement> for StatementType {
     }
 }
 
+// The doc comments are the help texts of the CLI argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TrustListKind {
+    /// The protected credential types (alias: pi).
+    #[value(alias = "pi")]
+    ProtectedIssuance,
+    /// The non-compliant actors (aliases: nc, non-compliant).
+    #[value(aliases = ["nc", "non-compliant"])]
+    NonCompliance,
+}
+
+impl TrustListKind {
+    fn title(self) -> &'static str {
+        match self {
+            Self::ProtectedIssuance => "protected issuance trust list",
+            Self::NonCompliance => "non-compliance trust list",
+        }
+    }
+}
+
 // `index` is the position in the registry's list, for the error message.
 fn parse_statement(
     statement_type: StatementType,

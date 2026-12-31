@@ -378,17 +378,21 @@ enum TrustCommand {
         #[arg(long, env = "SWIYU_TRANSPARENCY_ISSUER_DID")]
         transparency_issuer: Option<DID>,
     },
-    /// Fetch, verify and show the two trust lists of the ecosystem: the protected credential types
-    /// and the non-compliant actors.
+    /// Fetch, verify and show the two trust lists of the ecosystem, or one of them: the protected
+    /// credential types and the non-compliant actors.
     Lists {
+        /// Only this trust list. Default: both lists.
+        #[arg(value_enum)]
+        list: Option<cmd::trust::TrustListKind>,
         /// Base URL of the SWIYU trust registry.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
         trust_registry_url: Option<String>,
-        /// DID of the SWIYU trust statement issuer, which must have signed both lists. Not needed
+        /// DID of the SWIYU trust statement issuer, which must have signed the lists. Not needed
         /// with --raw.
         #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
         trust_issuer: Option<DID>,
-        /// Print the lists as received, without verifying them: a JSON object with the two JWTs.
+        /// Print the lists without verifying them: a JSON object with the two JWTs as received or,
+        /// if one list is selected, the decoded header and payload of its JWT.
         #[arg(long)]
         raw: bool,
     },
@@ -840,10 +844,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 }
             },
             TrustCommand::Lists {
+                list,
                 trust_registry_url,
                 trust_issuer,
                 raw,
             } => match cmd::trust::lists::cmd_lists(cmd::trust::lists::ListsArgs {
+                list,
                 trust_registry_url,
                 trust_issuer,
                 raw,
@@ -973,6 +979,7 @@ mod tests {
     use clap::error::ErrorKind;
 
     use super::*;
+    use cmd::trust::TrustListKind;
 
     #[test]
     fn version_flag_prints_the_crate_version() {
@@ -1006,5 +1013,32 @@ mod tests {
         assert!(parses(&format!("{status} --wait --wait-timeout 5")));
         assert!(!parses(&format!("{status} --wait-timeout 5")));
         assert!(!parses("swiyu-cli trust vqps status --id ../other"));
+    }
+
+    fn selected_trust_list(arguments: &str) -> Option<TrustListKind> {
+        let cli = Cli::try_parse_from(arguments.split(' ')).unwrap();
+        match cli.command {
+            Command::Trust {
+                command: TrustCommand::Lists { list, .. },
+            } => list,
+            _ => panic!("not `trust lists`: {arguments}"),
+        }
+    }
+
+    #[test]
+    fn trust_lists_takes_an_optional_list_by_name_or_alias() {
+        let lists = "swiyu-cli trust lists";
+        assert_eq!(selected_trust_list(lists), None);
+        assert_eq!(selected_trust_list(&format!("{lists} --raw")), None);
+        for name in ["protected-issuance", "pi"] {
+            let selected = selected_trust_list(&format!("{lists} {name}"));
+            assert_eq!(selected, Some(TrustListKind::ProtectedIssuance));
+        }
+        for name in ["non-compliance", "nc", "non-compliant"] {
+            let selected = selected_trust_list(&format!("{lists} {name} --raw"));
+            assert_eq!(selected, Some(TrustListKind::NonCompliance));
+        }
+        assert!(!parses(&format!("{lists} other")));
+        assert!(!parses(&format!("{lists} pi nc")));
     }
 }

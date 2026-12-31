@@ -863,7 +863,7 @@ The current subcommand list:
 |---|---|
 | `lookup` | Fetch and display the statements about a DID. **Does not** verify signatures or revocation. |
 | `verify` | Fetch, then perform full verification: issuer, subject, signature, freshness, revocation, content. Also checks the non-compliance list. Verifies a single statement or trust list given as JWT, too. |
-| `lists` | Fetch, verify and display the two trust lists of the ecosystem: protected credential types and non-compliant actors. |
+| `lists` | Fetch, verify and display the two trust lists of the ecosystem, or one of them: protected credential types and non-compliant actors. |
 | `onboard` | Trust onboarding: submit a proof of possession for every DID selected in the SWIYU Service Portal. |
 | `vqps submit` | Publish a verification query public statement. |
 | `vqps status` | Show one vqPS submission. |
@@ -1342,20 +1342,27 @@ Within a single invocation, the issuer DID document and each status-list JWT are
 ### `swiyu-cli trust lists`
 
 ```
-swiyu-cli trust lists [--trust-registry-url <url>]
+swiyu-cli trust lists [<list>]
+                     [--trust-registry-url <url>]
                      [--trust-issuer <did>]
                      [--raw]
 ```
 
-Fetches the two trust lists, verifies them and displays them. To check whether one DID is on the non-compliance list, use `trust verify --did`.
+Fetches the two trust lists, verifies them and displays them. With `<list>`, only that list is fetched, verified and displayed. To check whether one DID is on the non-compliance list, use `trust verify --did`.
+
+#### Arguments
+
+| Argument | Required | Description |
+|---|---|---|
+| `<list>` | no | The trust list to select: `protected-issuance` (alias `pi`) or `non-compliance` (aliases `nc`, `non-compliant`). Default: both lists. |
 
 #### Flags
 
 | Flag | Env var | Required | Description |
 |---|---|---|---|
 | `--trust-registry-url <url>` | `SWIYU_TRUST_REGISTRY_URL` | one of these | Base URL of the SWIYU trust registry. Same as `lookup`. |
-| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these, except with `--raw` | DID of the SWIYU trust statement issuer, which must have signed both lists and their status lists. Same as `verify`. |
-| `--raw` | — | no | Print the lists as received, **without verifying them**: a JSON object with the JWTs in `protected-issuance` and `non-compliance`. |
+| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these, except with `--raw` | DID of the SWIYU trust statement issuer, which must have signed the lists and their status lists. Same as `verify`. |
+| `--raw` | — | no | Print the lists **without verifying them**: a JSON object with the JWTs, as received, in `protected-issuance` and `non-compliance`. With `<list>`: the decoded JWT of that list, a pretty-printed JSON object with `header` and `payload` (without the signature). |
 
 #### Endpoints
 
@@ -1371,6 +1378,8 @@ Both are public and return the JWT itself (`text/plain`), not a list object.
 The checks of `verify` that do not depend on a subject: issuer, signature, freshness and revocation. Each list must also have the `typ` of the list that was requested.
 
 #### Default output
+
+With `<list>`, the block of the other list is omitted.
 
 ```
 Trust issuer:         did:webvh:QmdVPc…:4c131dc4-…
@@ -1403,8 +1412,8 @@ A listed actor is shown as its DID, followed by the lines `flagged:`, `reason:` 
 
 | Code | Meaning |
 |---|---|
-| `0` | Both lists are valid. With `--raw`: both lists were fetched. |
-| `1` | At least one list fails a check. |
+| `0` | Both lists are valid, or the selected one with `<list>`. With `--raw`: they were fetched. |
+| `1` | At least one of these lists fails a check. |
 | `2` | Operational error: bad config, network failure, malformed list, can't resolve issuer DID, can't reach status list, etc. |
 
 ### `swiyu-cli trust onboard`

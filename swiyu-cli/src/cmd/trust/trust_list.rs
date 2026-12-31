@@ -8,8 +8,8 @@ use crate::cmd::block_on;
 use crate::terminal;
 use crate::unix_time;
 
-use super::TrustError;
 use super::checks::{EnvelopeChecks, VerifyContext, check_envelope};
+use super::{TrustError, TrustListKind};
 
 // The lists are parsed as the requested type, not by `typ`, so that the registry cannot pass off
 // one list as the other.
@@ -19,7 +19,7 @@ pub(crate) fn fetch_protected_issuance_list(
 ) -> Result<ProtectedIssuanceTrustList, TrustError> {
     let jwt = block_on(client.fetch_protected_issuance_trust_list())?;
     jwt.parse().map_err(|source| TrustError::List {
-        title: "protected issuance trust list",
+        title: TrustListKind::ProtectedIssuance.title(),
         source,
     })
 }
@@ -29,7 +29,7 @@ pub(crate) fn fetch_non_compliance_list(
 ) -> Result<NonComplianceTrustList, TrustError> {
     let jwt = block_on(client.fetch_non_compliance_trust_list())?;
     jwt.parse().map_err(|source| TrustError::List {
-        title: "non-compliance trust list",
+        title: TrustListKind::NonCompliance.title(),
         source,
     })
 }
