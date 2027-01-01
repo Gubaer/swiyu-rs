@@ -2,8 +2,8 @@
 //!
 //! A [`PublicKey`] is either a [`PublicKeyJwk`] (RFC 7517 and 7518) or a [`PublicKeyMultibase`]. To
 //! verify a signature with one, convert it to a [`VerifyingKey`][crate::jws::VerifyingKey]. See
-//! [`P256PublicKey`] and [`PublicKeyMultibase::from_ed25519_bytes`] for examples with the two key
-//! types of SWIYU.
+//! [`EcKey`] and [`PublicKeyMultibase::from_ed25519_bytes`] for examples with the two key types of
+//! SWIYU.
 
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::{Error as EcdsaError, VerifyingKey as EcdsaVerifyingKey};
@@ -12,12 +12,13 @@ use std::fmt;
 use std::str::FromStr;
 
 use super::DIDDocError;
+use crate::base64url::{self, Base64UrlError};
+use crate::multibase::{decode_base58btc, encode_base58btc};
 
 /// JWK `crv` of P-256 keys.
 pub const CURVE_P256: &str = "P-256";
 /// JWK `crv` of Ed25519 keys.
 pub const CURVE_ED25519: &str = "Ed25519";
-use crate::multibase::{decode_base58btc, encode_base58btc};
 
 /// Intended use of a JWK key (RFC 7517 §4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +66,7 @@ pub enum EcKeyError {
         component: &'static str,
         /// The underlying error.
         #[source]
-        source: base64::DecodeError,
+        source: Base64UrlError,
     },
     /// SEC1 decoding rejected the public point (wrong length, point not on curve, etc.).
     #[error("invalid P-256 public key: {0}")]
@@ -74,7 +75,21 @@ pub enum EcKeyError {
 
 /// Elliptic Curve public key (`kty = "EC"`). Curves: "P-256", "P-384", "P-521".
 ///
-/// See [`P256PublicKey`] for how to get the coordinates of a key.
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use swiyu_core::diddoc::public_keys::EcKey;
+/// use swiyu_core::p256::ecdsa::{SigningKey, VerifyingKey};
+///
+/// // Use a random key in practice.
+/// let signing_key = SigningKey::from_slice(&[7; 32])?;
+/// let jwk = EcKey::from(signing_key.verifying_key()).with_kid("assert-key-01".into());
+/// assert_eq!(VerifyingKey::try_from(&jwk)?, *signing_key.verifying_key());
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EcKey {
     crv: String,
@@ -99,27 +114,6 @@ impl EcKey {
             alg: None,
             kid: None,
         }
-    }
-
-    /// Creates a P-256 EC public key from raw coordinate bytes.
-    ///
-    /// `x_bytes` and `y_bytes` are the 32-byte big-endian coordinates of the
-    /// uncompressed public point, as obtained from
-    /// `p256::ecdsa::VerifyingKey::to_sec1_point(false)`.
-    /// Both coordinates are base64url-encoded without padding per [RFC 7518 §6.2][rfc7518].
-    ///
-    /// [rfc7518]: https://www.rfc-editor.org/rfc/rfc7518#section-6.2
-    ///
-    /// # See also
-    ///
-    /// [`EcKey::with_kid`] to set the key ID after construction.
-    pub fn from_p256_coordinates(x_bytes: &[u8; 32], y_bytes: &[u8; 32]) -> Self {
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-        Self::new(
-            CURVE_P256.into(),
-            URL_SAFE_NO_PAD.encode(x_bytes),
-            URL_SAFE_NO_PAD.encode(y_bytes),
-        )
     }
 
     /// The name of the curve, e.g. `P-256` or `Ed25519`.
@@ -167,6 +161,22 @@ impl EcKey {
     }
 }
 
+/// Encodes a P-256 key. The JWK has no key id, see [`with_kid`][EcKey::with_kid].
+impl From<&EcdsaVerifyingKey> for EcKey {
+    fn from(key: &EcdsaVerifyingKey) -> Self {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        let point = key.to_sec1_point(false);
+        // A valid key is never the point at infinity, the only one without coordinates.
+        let x = point.x().expect("an uncompressed point has x");
+        let y = point.y().expect("an uncompressed point has y");
+        Self::new(
+            CURVE_P256.into(),
+            URL_SAFE_NO_PAD.encode(x),
+            URL_SAFE_NO_PAD.encode(y),
+        )
+    }
+}
+
 impl TryFrom<&Map<String, Value>> for EcKey {
     type Error = DIDDocError;
 
@@ -205,25 +215,15 @@ impl TryFrom<&EcKey> for EcdsaVerifyingKey {
     type Error = EcKeyError;
 
     fn try_from(key: &EcKey) -> Result<Self, Self::Error> {
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
         if key.crv != CURVE_P256 {
             return Err(EcKeyError::UnsupportedCurve(key.crv.clone()));
         }
-        let x_bytes =
-            URL_SAFE_NO_PAD
-                .decode(&key.x)
-                .map_err(|source| EcKeyError::InvalidCoordinate {
-                    component: "x",
-                    source,
-                })?;
-        let y_bytes =
-            URL_SAFE_NO_PAD
-                .decode(&key.y)
-                .map_err(|source| EcKeyError::InvalidCoordinate {
-                    component: "y",
-                    source,
-                })?;
+        let decode = |component, text: &str| {
+            base64url::decode(text)
+                .map_err(|source| EcKeyError::InvalidCoordinate { component, source })
+        };
+        let x_bytes = decode("x", &key.x)?;
+        let y_bytes = decode("y", &key.y)?;
         let mut sec1 = Vec::with_capacity(1 + x_bytes.len() + y_bytes.len());
         sec1.push(0x04); // uncompressed-point prefix
         sec1.extend_from_slice(&x_bytes);
@@ -682,50 +682,6 @@ impl TryFrom<&PublicKeyMultibase> for Ed25519VerifyingKey {
     }
 }
 
-/// Affine coordinates of an uncompressed P-256 public key.
-///
-/// Each component is 32 bytes, the field size of the curve. This is
-/// the raw form used by the JWK `x` and `y` parameters (after
-/// base64url encoding) for the `Authentication` and `Assertion`
-/// keys embedded in DID documents. The `Authorized` key uses
-/// Ed25519 and is encoded as a multikey string instead — see
-/// [`from_ed25519_bytes`][PublicKeyMultibase::from_ed25519_bytes].
-///
-/// Whether the coordinates are a point on the curve is not checked.
-///
-/// ```
-/// # use std::error::Error;
-/// #
-/// # fn main() -> Result<(), Box<dyn Error>> {
-/// use swiyu_core::diddoc::public_keys::P256PublicKey;
-/// use swiyu_core::p256::ecdsa::SigningKey;
-///
-/// // Use a random key in practice.
-/// let signing_key = SigningKey::from_slice(&[7; 32])?;
-/// let public_key = P256PublicKey::from(signing_key.verifying_key());
-/// #
-/// #     Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct P256PublicKey {
-    /// The x coordinate, big-endian.
-    pub x: [u8; 32],
-    /// The y coordinate, big-endian.
-    pub y: [u8; 32],
-}
-
-impl From<&EcdsaVerifyingKey> for P256PublicKey {
-    fn from(key: &EcdsaVerifyingKey) -> Self {
-        let point = key.to_sec1_point(false);
-        // A valid key is never the point at infinity, the only one without coordinates.
-        Self {
-            x: (*point.x().expect("an uncompressed point has x")).into(),
-            y: (*point.y().expect("an uncompressed point has y")).into(),
-        }
-    }
-}
-
 /// The public key material of a verification method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PublicKey {
@@ -773,6 +729,7 @@ mod tests {
     use super::super::DIDDocError;
     use super::*;
     use crate::multibase::MultibaseError;
+    use crate::test_support::p256_public_key;
     use ed25519_dalek::SigningKey as Ed25519SigningKey;
     use serde_json::json;
 
@@ -817,37 +774,18 @@ mod tests {
     }
 
     #[test]
-    fn ec_key_from_p256_coordinates() {
-        let key = EcKey::from_p256_coordinates(&[0x01u8; 32], &[0x02u8; 32]);
+    fn p256_key_round_trips_as_ec_key() {
+        let public_key = p256_public_key(1);
+        let key = EcKey::from(&public_key);
         assert_eq!(key.crv(), "P-256");
-        assert_eq!(key.x(), "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE");
-        assert_eq!(key.y(), "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI");
         assert_eq!(key.kid(), None);
+        assert_eq!(EcdsaVerifyingKey::try_from(&key).unwrap(), public_key);
     }
 
     #[test]
     fn ec_key_with_kid() {
-        let key = EcKey::from_p256_coordinates(&[0x01u8; 32], &[0x02u8; 32])
-            .with_kid("assert-key-01".into());
+        let key = EcKey::from(&p256_public_key(1)).with_kid("assert-key-01".into());
         assert_eq!(key.kid(), Some("assert-key-01"));
-    }
-
-    #[test]
-    fn p256_verifying_key_try_from_ec_key_roundtrip() {
-        use p256::ecdsa::{SigningKey, VerifyingKey};
-        let mut rng_seed = [0u8; 32];
-        for (i, b) in rng_seed.iter_mut().enumerate() {
-            *b = i as u8;
-        }
-        let signing = SigningKey::from_bytes(&rng_seed.into()).unwrap();
-        let verifying = signing.verifying_key();
-        let point = verifying.to_sec1_point(false);
-        let x_bytes = point.x().unwrap();
-        let y_bytes = point.y().unwrap();
-        let key = EcKey::from_p256_coordinates(x_bytes.as_ref(), y_bytes.as_ref());
-
-        let recovered = VerifyingKey::try_from(&key).unwrap();
-        assert_eq!(&recovered, verifying);
     }
 
     #[test]

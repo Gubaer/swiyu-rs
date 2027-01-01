@@ -166,14 +166,10 @@ pub struct StatusListPointer {
 }
 
 impl StatusListPointer {
-    /// Creates a pointer to slot `idx` of the list at `uri`. `type_` is usually
-    /// [`SWIYU_STATUS_LIST_TYPE`].
-    pub fn new(type_: String, idx: u64, uri: String) -> Self {
-        Self {
-            type_: Some(type_),
-            idx,
-            uri,
-        }
+    /// Creates a pointer to slot `idx` of the list at `uri`. `type_` is
+    /// [`SWIYU_STATUS_LIST_TYPE`] in credentials and `None` in trust statements.
+    pub fn new(type_: Option<String>, idx: u64, uri: String) -> Self {
+        Self { type_, idx, uri }
     }
 
     /// The type of the list, e.g. [`SWIYU_STATUS_LIST_TYPE`]. Trust statements leave it out.
@@ -934,14 +930,13 @@ mod tests {
 
     #[test]
     fn pointer_value_round_trip() {
-        let original = StatusListPointer::new(
-            SWIYU_STATUS_LIST_TYPE.to_string(),
-            42,
-            "https://example.com/list.jwt".to_string(),
-        );
-        let value = Value::from(&original);
-        let parsed = StatusListPointer::try_from(&value).unwrap();
-        assert_eq!(parsed, original);
+        for type_ in [Some(SWIYU_STATUS_LIST_TYPE.to_string()), None] {
+            let uri = "https://example.com/list.jwt".to_string();
+            let original = StatusListPointer::new(type_, 42, uri);
+            let value = Value::from(&original);
+            let parsed = StatusListPointer::try_from(&value).unwrap();
+            assert_eq!(parsed, original);
+        }
     }
 
     #[test]

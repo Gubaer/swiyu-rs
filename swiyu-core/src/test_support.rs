@@ -1,13 +1,14 @@
 // Fixtures shared by the unit tests.
 
+use std::sync::LazyLock;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use p256::ecdsa::signature::Signer;
-use p256::ecdsa::{Signature, SigningKey as EcdsaSigningKey};
+use p256::ecdsa::{Signature, SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey};
 use serde_json::Value;
 
 use crate::did::DID;
-use crate::diddoc::public_keys::P256PublicKey;
 use crate::didlog::{Genesis, VerifiedDIDLog};
 
 pub(crate) const NOW: u64 = 1_790_000_000;
@@ -20,8 +21,8 @@ pub(crate) fn p256_key(seed: u8) -> EcdsaSigningKey {
     EcdsaSigningKey::from_slice(&[seed; 32]).unwrap()
 }
 
-pub(crate) fn p256_public_key(seed: u8) -> P256PublicKey {
-    P256PublicKey::from(p256_key(seed).verifying_key())
+pub(crate) fn p256_public_key(seed: u8) -> EcdsaVerifyingKey {
+    *p256_key(seed).verifying_key()
 }
 
 pub(crate) fn genesis() -> Genesis {
@@ -34,9 +35,11 @@ pub(crate) fn genesis() -> Genesis {
 }
 
 // A DID with the update key `ed25519_key(7)`, the authentication key `p256_key(1)` and the
-// assertion key `p256_key(2)`.
+// assertion key `p256_key(2)`. Created only once, because the SCID depends on the current time.
 pub(crate) fn issuer() -> VerifiedDIDLog {
-    VerifiedDIDLog::create(genesis(), &ed25519_key(7)).unwrap()
+    static ISSUER: LazyLock<VerifiedDIDLog> =
+        LazyLock::new(|| VerifiedDIDLog::create(genesis(), &ed25519_key(7)).unwrap());
+    ISSUER.clone()
 }
 
 pub(crate) fn signed_jwt(header: &Value, payload: &Value, key: &EcdsaSigningKey) -> String {

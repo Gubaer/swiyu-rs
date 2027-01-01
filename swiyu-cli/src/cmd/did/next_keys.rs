@@ -8,7 +8,7 @@ use ed25519_dalek::{SigningKey as Ed25519SigningKey, VerifyingKey as Ed25519Veri
 use tracing::debug;
 
 use swiyu_core::diddoc::PublicKeyMultibase;
-use swiyu_core::didlog::scid::derive_key_hash;
+use swiyu_core::didlog::derive_key_hash;
 
 use crate::cmd::file::{self, OutputError};
 use crate::crypto::{

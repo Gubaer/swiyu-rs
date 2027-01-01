@@ -710,7 +710,7 @@ mod tests {
     use p256::ecdsa::SigningKey;
     use reqwest::blocking::Client;
     use serde_json::json;
-    use swiyu_core::didlog::verify::DIDLogVerifyError;
+    use swiyu_core::didlog::DIDLogVerifyError;
     use swiyu_core::statuslist::StatusValue;
     use swiyu_registries::common::RegistryError;
     use wiremock::ResponseTemplate;

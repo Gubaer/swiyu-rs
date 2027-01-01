@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use swiyu_core::did::DID;
-use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLog, VerifiedDIDLog};
+use swiyu_core::didlog::{DIDLog, DIDLogVerifyError, VerifiedDIDLog};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

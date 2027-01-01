@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::public_keys::P256PublicKey;
 use thiserror::Error;
 use tracing::debug;
 
@@ -121,15 +120,14 @@ impl StagedKeys {
         self.authorized_verifying.as_bytes()
     }
 
-    /// `authentication` public key in P-256 (x, y) form.
-    pub fn authentication_key_coords(&self) -> P256PublicKey {
-        P256PublicKey::from(&self.authentication_verifying)
+    /// The `authentication` public key.
+    pub fn authentication_public_key(&self) -> EcdsaVerifyingKey {
+        self.authentication_verifying
     }
 
-    /// `assertion` public key in P-256 (x, y) form (signs verifiable
-    /// credentials).
-    pub fn assertion_key_coords(&self) -> P256PublicKey {
-        P256PublicKey::from(&self.assertion_verifying)
+    /// The `assertion` public key. It signs verifiable credentials.
+    pub fn assertion_public_key(&self) -> EcdsaVerifyingKey {
+        self.assertion_verifying
     }
 }
 

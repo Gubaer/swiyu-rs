@@ -1,9 +1,3 @@
-//! The hashes in a DID log.
-//!
-//! [`derive_key_hash`] is needed for key pre-rotation, where an entry commits to the keys the next
-//! entry may announce. All other hashes are computed by [`VerifiedDIDLog`][super::VerifiedDIDLog]
-//! and checked by [`DIDLog::verify`][super::DIDLog::verify].
-
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::Value;
 
@@ -39,12 +33,15 @@ pub(super) fn derive_entry_hash(entry: &Value) -> String {
 /// did:webvh 1.0 spec: `base58btc(multihash(SHA-256(multikey)))`, computed over the multikey
 /// string.
 ///
+/// Use it to find out whether a key is one of the announced
+/// [`next_key_hashes`][super::VerifiedDIDLog::next_key_hashes].
+///
 /// ```
 /// # use std::error::Error;
 /// #
 /// # fn main() -> Result<(), Box<dyn Error>> {
 /// use swiyu_core::diddoc::PublicKeyMultibase;
-/// use swiyu_core::didlog::scid::derive_key_hash;
+/// use swiyu_core::didlog::derive_key_hash;
 /// use swiyu_core::ed25519_dalek::SigningKey;
 ///
 /// // The key given as `next_update_keys` when the last entry was created.

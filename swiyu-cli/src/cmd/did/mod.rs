@@ -20,9 +20,9 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::PublicKeyMultibase;
-use swiyu_core::didlog::scid::derive_key_hash;
-use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLogEntry, DIDLogUpdateError, KeyRotation, VerifiedDIDLog};
+use swiyu_core::didlog::{
+    DIDLogEntry, DIDLogUpdateError, DIDLogVerifyError, KeyRotation, VerifiedDIDLog, derive_key_hash,
+};
 
 use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};

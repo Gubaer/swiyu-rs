@@ -45,7 +45,6 @@
 //! #
 //! # fn main() -> Result<(), Box<dyn Error>> {
 //! use swiyu_core::DID;
-//! use swiyu_core::diddoc::public_keys::P256PublicKey;
 //! use swiyu_core::didlog::{Genesis, KeyRotation, VerifiedDIDLog};
 //! use swiyu_core::ed25519_dalek::SigningKey as Ed25519SigningKey;
 //! use swiyu_core::p256::ecdsa::SigningKey as EcdsaSigningKey;
@@ -57,8 +56,8 @@
 //!
 //! let genesis = Genesis {
 //!     did: DID::from_log_url("https://example.com/dids/issuer/did.jsonl")?,
-//!     authentication_key: P256PublicKey::from(authentication_key.verifying_key()),
-//!     assertion_key: P256PublicKey::from(assertion_key.verifying_key()),
+//!     authentication_key: *authentication_key.verifying_key(),
+//!     assertion_key: *assertion_key.verifying_key(),
 //!     next_update_keys: vec![],
 //! };
 //! let mut log = VerifiedDIDLog::create(genesis, &update_key)?;
@@ -69,7 +68,7 @@
 //!
 //! let new_assertion_key = EcdsaSigningKey::from_slice(&[3; 32])?;
 //! let rotation = KeyRotation {
-//!     assertion_key: Some(P256PublicKey::from(new_assertion_key.verifying_key())),
+//!     assertion_key: Some(*new_assertion_key.verifying_key()),
 //!     ..KeyRotation::default()
 //! };
 //! log.rotate_keys(rotation, &update_key)?;
@@ -83,26 +82,28 @@
 //! ```
 
 mod entry_edits;
-pub mod scid;
+mod scid;
 mod update;
 mod verified;
-pub mod verify;
+mod verify;
 
+pub use scid::derive_key_hash;
 pub use update::{DIDLogUpdateError, Genesis, KeyRotation};
 pub use verified::{DocumentError, IssuerSignatureError, VerifiedDIDLog};
+pub use verify::{DIDLogVerifyError, ProofError};
 
+use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
 use serde_json::{Map, Value, json};
 use std::fmt;
 use std::str::FromStr;
 
 use crate::did::{DID, DIDError, METHOD_VERSION, SCID_PLACEHOLDER};
 use crate::diddoc::DIDDoc;
-use crate::diddoc::public_keys::P256PublicKey;
 
 /// The reason why a text is not a DID log, or a JSON value not a log entry.
 ///
-/// Whether a well-formed log is valid is checked by [`DIDLog::verify`], with its own [error
-/// type][verify::DIDLogVerifyError].
+/// Whether a well-formed log is valid is checked by [`DIDLog::verify`], with its own error
+/// type [`DIDLogVerifyError`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 #[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
@@ -211,7 +212,7 @@ impl LogParameters {
         self.update_keys.as_deref()
     }
 
-    /// The hashes of the keys the next entry may announce, see [`scid::derive_key_hash`]. Not empty
+    /// The hashes of the keys the next entry may announce, see [`derive_key_hash`]. Not empty
     /// means that key pre-rotation is active.
     pub fn next_key_hashes(&self) -> Option<&[String]> {
         self.next_key_hashes.as_deref()
@@ -284,8 +285,8 @@ impl DIDLogEntry {
         authorized_multikey: &str,
         next_key_hashes: &[String],
         did_placeholder: &DID,
-        authentication: &P256PublicKey,
-        assertion: &P256PublicKey,
+        authentication: &EcdsaVerifyingKey,
+        assertion: &EcdsaVerifyingKey,
         now: &str,
     ) -> Self {
         let parameters = LogParameters {
@@ -689,6 +690,7 @@ fn string_array_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::p256_public_key;
     use serde_json::json;
 
     fn log_line(version: u32, parameters: Value) -> String {
@@ -731,21 +733,14 @@ mod tests {
         assert_eq!(log.did(), Err(DIDError::MissingPrefix));
     }
 
-    fn fixture_p256() -> P256PublicKey {
-        P256PublicKey {
-            x: [1u8; 32],
-            y: [2u8; 32],
-        }
-    }
-
     #[test]
     fn new_genesis_carries_scid_placeholder() {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
             &[],
             &DID::try_new(None, "example.com".into(), None).unwrap(),
-            &fixture_p256(),
-            &fixture_p256(),
+            &p256_public_key(1),
+            &p256_public_key(2),
             "2026-05-03T12:00:00Z",
         );
         let value = Value::from(entry);
@@ -762,8 +757,8 @@ mod tests {
             "z6Mk-authorized",
             &["QmNext".to_string(), "QmSpare".to_string()],
             &DID::try_new(None, "example.com".into(), None).unwrap(),
-            &fixture_p256(),
-            &fixture_p256(),
+            &p256_public_key(1),
+            &p256_public_key(2),
             "2026-05-03T12:00:00Z",
         );
         let value = Value::from(entry);
@@ -795,8 +790,8 @@ mod tests {
         DIDDoc::new_genesis(
             &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
                 .unwrap(),
-            &fixture_p256(),
-            &fixture_p256(),
+            &p256_public_key(1),
+            &p256_public_key(2),
         )
     }
 

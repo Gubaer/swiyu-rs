@@ -15,8 +15,9 @@ The first version for crates.io. The changes are relative to 0.7.0, which was on
 - The error types `DocumentError`, `IssuerSignatureError`, `StatusListJwtError`, `StatementVerifyError` and `ValidityError`.
 - `DIDError::InvalidScid`.
 - `diddoc::DocumentKey`.
+- `jws::Base64UrlError`.
 - At the crate root: `DID`, `DIDDoc`, `DIDLog`, `VerifiedDIDLog`, `StatusList`, `TrustStatement` and the crates `p256` and `ed25519_dalek`.
-- `Display` for `DIDLogEntry`, `Clone` for `DIDLog`, `From<&p256::ecdsa::VerifyingKey>` for `P256PublicKey`, `Debug` for `SigningKey` (without the key), and `Eq` for all public types that only had `PartialEq`.
+- `Display` for `DIDLogEntry`, `Clone` for `DIDLog`, `From<&p256::ecdsa::VerifyingKey>` for `EcKey`, `Debug` for `SigningKey` (without the key), and `Eq` for all public types that only had `PartialEq`.
 - Documentation with examples for the whole public API.
 
 ### Changed
@@ -26,18 +27,22 @@ The first version for crates.io. The changes are relative to 0.7.0, which was on
 - **Breaking:** `DIDLogEntry::did_doc` is now `state`.
 - **Breaking:** `DIDDoc::new_with_key_ids` takes two `DocumentKey`s.
 - **Breaking:** renamed `PublicKeyJWK`, `ECKey`, `OKPKey`, `RSAKey`, `ECKeyError` and `DIDError::MissingSCID` to `PublicKeyJwk`, `EcKey`, `OkpKey`, `RsaKey`, `EcKeyError` and `DIDError::MissingScid`.
-- **Breaking:** `EcKey::from_p256_coordinates` takes `&[u8; 32]` for both coordinates.
+- **Breaking:** P-256 public keys are passed as `p256::ecdsa::VerifyingKey`, which is always a valid key.
+- **Breaking:** `EcKeyError`, `JwsVerifyError` and `CompactJwsError` contain a `Base64UrlError` instead of the error of the crate `base64`.
+- **Breaking:** the modules `didlog::scid` and `didlog::verify` are private. `derive_key_hash`, `DIDLogVerifyError` and `ProofError` are in `didlog`.
+- **Breaking:** `StatusListPointer::new` takes the type as `Option<String>`.
 - **Breaking:** `truststatement::check_verification_query_content` is now `VerificationQueryPublicStatement::check_draft`.
 - **Breaking:** the public error enums and the structs that only the crate creates are `#[non_exhaustive]`.
-- **Breaking:** the modules `proof` and `multibase` are private. Their error types are `didlog::verify::ProofError` and `diddoc::MultibaseError`.
+- **Breaking:** the modules `proof` and `multibase` are private. Their error types are `didlog::ProofError` and `diddoc::MultibaseError`.
 
 ### Removed
 
 - **Breaking:** the modules `didjwk`, `oid4vci` and `sd_jwt`.
 - **Breaking:** the module `didlog::entry_edits` and the constructors of `DIDLogEntry`. Use `VerifiedDIDLog::create`, `rotate_keys` and `deactivate`.
-- **Breaking:** `didlog::scid::derive_scid` and `derive_entry_hash`, `jws::decode_header`, `LogParameters::new` and `LogParameters::prerotation`.
+- **Breaking:** `didlog::scid::derive_scid` and `didlog::scid::derive_entry_hash`, `jws::decode_header`, `LogParameters::new` and `LogParameters::prerotation`.
 - **Breaking:** `DIDLog::new`, `DIDLog::into_entries` and `DIDDoc::new_genesis`.
 - **Breaking:** `StatusListJwtHeader` and `StatusListJwtPayload`. Use `VerifiedStatusList::from_jwt` to verify a status list JWT.
+- **Breaking:** `P256PublicKey` and `EcKey::from_p256_coordinates`. Use `p256::ecdsa::VerifyingKey` and `EcKey::from`.
 - **Breaking:** the aliases `DIDResult`, `DIDDocResult` and `DIDLogResult`.
 - **Breaking:** `ed25519_verifying_key_to_multikey`. Use `PublicKeyMultibase::from_ed25519_bytes`.
 

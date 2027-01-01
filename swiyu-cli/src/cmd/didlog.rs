@@ -7,8 +7,7 @@ use serde_json::Value;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError, VerifiedDIDLog};
+use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError, DIDLogVerifyError, VerifiedDIDLog};
 
 use crate::cmd::file::{self, OutputError};
 use crate::cmd::http::{self, FetchError, FetchOutcome};

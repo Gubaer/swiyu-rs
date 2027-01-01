@@ -3,6 +3,7 @@
 use std::str::FromStr;
 
 use ed25519_dalek::{SigningKey, VerifyingKey as Ed25519VerifyingKey};
+use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, UtcOffset};
@@ -12,7 +13,6 @@ use super::scid::derive_key_hash;
 use super::verify::DIDLogVerifyError;
 use super::{DIDLog, DIDLogEntry, VerifiedDIDLog};
 use crate::did::{DID, DIDError};
-use crate::diddoc::public_keys::P256PublicKey;
 use crate::diddoc::{
     DIDDoc, DIDDocError, DocumentKey, PublicKeyMultibase, VerificationRelationship,
 };
@@ -25,9 +25,9 @@ pub struct Genesis {
     /// The DID without SCID, from [`DID::from_log_url`].
     pub did: DID,
     /// The key for the relationship `authentication`.
-    pub authentication_key: P256PublicKey,
+    pub authentication_key: EcdsaVerifyingKey,
     /// The key for the relationship `assertionMethod`. It signs credentials and statements.
-    pub assertion_key: P256PublicKey,
+    pub assertion_key: EcdsaVerifyingKey,
     /// The keys of which one has to sign the next entry. Not empty switches on key pre-rotation:
     /// whoever steals the current update key can't change the DID with it.
     pub next_update_keys: Vec<Ed25519VerifyingKey>,
@@ -37,9 +37,9 @@ pub struct Genesis {
 #[derive(Debug, Clone, Default)]
 pub struct KeyRotation {
     /// The new key for the relationship `authentication`.
-    pub authentication_key: Option<P256PublicKey>,
+    pub authentication_key: Option<EcdsaVerifyingKey>,
     /// The new key for the relationship `assertionMethod`.
-    pub assertion_key: Option<P256PublicKey>,
+    pub assertion_key: Option<EcdsaVerifyingKey>,
     /// The key that signs the entries after this one.
     ///
     /// Leave it out if key pre-rotation is active: the key that signs this entry is then the new
@@ -58,6 +58,9 @@ pub enum DIDLogUpdateError {
     /// The DID of a new log, given as value, already has an SCID.
     #[error("DID '{0}' already has an SCID; a new DID gets it from its first log entry")]
     DidWithScid(String),
+    /// The authentication key and the assertion key of a new DID are the same key.
+    #[error("the authentication key and the assertion key must be different keys")]
+    IdenticalKeys,
     /// The SCID of the new log is not valid.
     #[error("{0}")]
     Did(#[from] DIDError),
@@ -108,10 +111,14 @@ impl VerifiedDIDLog {
     ///
     /// # Errors
     ///
-    /// Returns [`DIDLogUpdateError::DidWithScid`] if the DID already has an SCID.
+    /// Returns [`DIDLogUpdateError::DidWithScid`] if the DID already has an SCID, and
+    /// [`DIDLogUpdateError::IdenticalKeys`] if the authentication key is also the assertion key.
     pub fn create(genesis: Genesis, update_key: &SigningKey) -> Result<Self, DIDLogUpdateError> {
         if genesis.did.scid().is_some() {
             return Err(DIDLogUpdateError::DidWithScid(genesis.did.to_string()));
+        }
+        if genesis.authentication_key == genesis.assertion_key {
+            return Err(DIDLogUpdateError::IdenticalKeys);
         }
         let entry = DIDLogEntry::new_genesis(
             &multikey(&update_key.verifying_key()),
@@ -265,7 +272,7 @@ fn key_hashes(keys: &[Ed25519VerifyingKey]) -> Vec<String> {
 fn document_key(
     previous_document: &DIDDoc,
     relationship: VerificationRelationship,
-    new_key: Option<P256PublicKey>,
+    new_key: Option<EcdsaVerifyingKey>,
 ) -> Result<DocumentKey, DIDLogUpdateError> {
     let methods = previous_document.methods_for(relationship);
     let method = methods
@@ -283,7 +290,7 @@ fn document_key(
     match VerifyingKey::try_from(*method) {
         Ok(VerifyingKey::EcdsaP256(key)) => Ok(DocumentKey {
             key_id,
-            public_key: P256PublicKey::from(&key),
+            public_key: key,
         }),
         Ok(VerifyingKey::Ed25519(_)) => {
             Err(DIDLogUpdateError::PreviousKeyNotP256(relationship.name()))
@@ -386,6 +393,18 @@ mod tests {
         assert!(matches!(
             VerifiedDIDLog::create(genesis, &ed25519_key(7)),
             Err(DIDLogUpdateError::DidWithScid(_))
+        ));
+    }
+
+    #[test]
+    fn did_with_one_key_for_both_relationships_cannot_be_created() {
+        let genesis = Genesis {
+            assertion_key: p256_public_key(1),
+            ..genesis()
+        };
+        assert!(matches!(
+            VerifiedDIDLog::create(genesis, &ed25519_key(7)),
+            Err(DIDLogUpdateError::IdenticalKeys)
         ));
     }
 

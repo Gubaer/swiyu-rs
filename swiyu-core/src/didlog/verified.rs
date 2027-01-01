@@ -128,7 +128,7 @@ impl VerifiedDIDLog {
     }
 
     /// The hashes of the keys of which one has to sign the next entry, see
-    /// [`derive_key_hash`][super::scid::derive_key_hash]. Not empty means that key pre-rotation is
+    /// [`derive_key_hash`][super::derive_key_hash]. Not empty means that key pre-rotation is
     /// active.
     pub fn next_key_hashes(&self) -> &[String] {
         for entry in self.entries().iter().rev() {

@@ -1,27 +1,5 @@
-//! Verifies a DID log against the chain integrity rules of did:webvh 1.0.
-//!
-//! Call [`DIDLog::verify`]; see the [parent module][super] for an example.
-//!
-//! For every fetched DID log this module:
-//! - requires the method `did:webvh:1.0`,
-//! - rejects portable DIDs and witnesses, which the Swiss profile excludes,
-//! - re-derives the SCID from the genesis entry's preliminary form and matches
-//!   it against the SCID encoded in the DID,
-//! - re-derives the entryHash for every entry and matches it against the
-//!   versionId,
-//! - requires proofs of the type `DataIntegrityProof` with the purpose
-//!   `assertionMethod`,
-//! - verifies each entry's `eddsa-jcs-2022` proof signature using the
-//!   authorized keys in `parameters.updateKeys` (carried forward from the
-//!   previous entry unless rotated),
-//! - with key pre-rotation, matches each entry's update keys against the
-//!   `parameters.nextKeyHashes` of the previous entry,
-//! - checks that every `versionTime` is a UTC time after the previous one and
-//!   not in the future,
-//! - rejects entries that follow a deactivation.
-//!
-//! The entry hash is computed over the entry object without its proof; the
-//! proof signs the whole entry without its proof.
+// The entry hash is computed over the entry object without its proof; the proof signs the whole
+// entry without its proof.
 
 use std::str::FromStr;
 
@@ -612,9 +590,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::diddoc::public_keys::P256PublicKey;
     use crate::didlog::entry_edits::{finish_genesis_entry, finish_update_entry};
     use crate::multibase::encode_base58btc;
+    use crate::test_support::p256_public_key;
 
     // A 2-entry log (genesis plus one rotation of all keys) created by
     // swiyu-cli and accepted by the SWIYU Sandbox (Public Beta). DID logs are
@@ -784,14 +762,8 @@ mod tests {
             multikey,
             &[],
             &placeholder_did(),
-            &P256PublicKey {
-                x: [1; 32],
-                y: [2; 32],
-            },
-            &P256PublicKey {
-                x: [3; 32],
-                y: [4; 32],
-            },
+            &p256_public_key(1),
+            &p256_public_key(2),
             "2026-05-04T09:00:00Z",
         )
     }

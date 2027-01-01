@@ -49,8 +49,11 @@ use p256::ecdsa::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::base64url;
 use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256, EcKeyError};
 use crate::diddoc::{DIDDocError, PublicKey, PublicKeyJwk, PublicKeyMultibase, VerificationMethod};
+
+pub use crate::base64url::Base64UrlError;
 
 /// JWS `alg` of Ed25519 signatures.
 pub const ALG_EDDSA: &str = "EdDSA";
@@ -85,7 +88,7 @@ pub enum JwsVerifyError {
     Jwk(#[source] DIDDocError),
     /// The `x` coordinate of an Ed25519 JWK is not base64url.
     #[error("malformed jwk: `x` not base64url: {0}")]
-    JwkCoordinate(#[source] base64::DecodeError),
+    JwkCoordinate(#[source] Base64UrlError),
     /// The bytes of an Ed25519 JWK are not a valid public key.
     #[error("invalid Ed25519 public key: {0}")]
     Ed25519Key(#[source] SignatureError),
@@ -178,9 +181,7 @@ impl TryFrom<&PublicKeyJwk> for VerifyingKey {
     fn try_from(jwk: &PublicKeyJwk) -> Result<Self, Self::Error> {
         match jwk {
             PublicKeyJwk::Okp(k) if k.crv() == CURVE_ED25519 => {
-                let x = URL_SAFE_NO_PAD
-                    .decode(k.x())
-                    .map_err(JwsVerifyError::JwkCoordinate)?;
+                let x = base64url::decode(k.x()).map_err(JwsVerifyError::JwkCoordinate)?;
                 let arr: [u8; 32] = x.try_into().map_err(|v: Vec<u8>| {
                     JwsVerifyError::MalformedJwk(format!(
                         "`x` must decode to 32 bytes for Ed25519, got {}",
@@ -311,7 +312,7 @@ pub enum CompactJwsError {
         segment: &'static str,
         /// The underlying error.
         #[source]
-        source: base64::DecodeError,
+        source: Base64UrlError,
     },
     /// The header or the payload is not a JSON object.
     #[error("{segment} not a JSON object: {source}")]
@@ -381,9 +382,7 @@ pub(crate) fn decode_header(text: &str) -> Result<Map<String, Value>, CompactJws
 }
 
 fn decode_base64(segment: &'static str, encoded: &str) -> Result<Vec<u8>, CompactJwsError> {
-    URL_SAFE_NO_PAD
-        .decode(encoded)
-        .map_err(|source| CompactJwsError::Base64 { segment, source })
+    base64url::decode(encoded).map_err(|source| CompactJwsError::Base64 { segment, source })
 }
 
 fn decode_json_object(

@@ -118,12 +118,12 @@ pub(super) fn finish_update_entry(
 mod tests {
     use super::*;
     use crate::did::DID;
-    use crate::diddoc::public_keys::P256PublicKey;
+    use crate::diddoc::public_keys::EcKey;
     use crate::multibase::decode_base58btc;
     use crate::proof::eddsa_jcs_2022_hash;
-    use base64::Engine;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use crate::test_support::p256_public_key;
     use ed25519_dalek::Verifier;
+    use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
 
     fn signing_key() -> SigningKey {
         SigningKey::from_bytes(&[7u8; 32])
@@ -167,14 +167,8 @@ mod tests {
             "z6Mk-authorized",
             &[],
             &DID::try_new(None, "example.com".into(), None).unwrap(),
-            &P256PublicKey {
-                x: [1; 32],
-                y: [2; 32],
-            },
-            &P256PublicKey {
-                x: [3; 32],
-                y: [4; 32],
-            },
+            &p256_public_key(1),
+            &p256_public_key(2),
             "2026-05-04T09:00:00Z",
         );
         let (value, scid) = finish_genesis_entry(entry, &signing_key());
@@ -187,16 +181,10 @@ mod tests {
         assert!(value["versionId"].as_str().unwrap().starts_with("1-Qm"));
     }
 
-    fn p256_key_of(entry: &Value, index: usize) -> P256PublicKey {
+    fn p256_key_of(entry: &Value, index: usize) -> EcdsaVerifyingKey {
         let jwk = &entry["state"]["verificationMethod"][index]["publicKeyJwk"];
-        let decode = |field: &str| -> [u8; 32] {
-            let encoded = jwk[field].as_str().unwrap();
-            URL_SAFE_NO_PAD.decode(encoded).unwrap().try_into().unwrap()
-        };
-        P256PublicKey {
-            x: decode("x"),
-            y: decode("y"),
-        }
+        let key = EcKey::try_from(jwk.as_object().unwrap()).unwrap();
+        EcdsaVerifyingKey::try_from(&key).unwrap()
     }
 
     // A log that DID Toolbox 2.3.0 generated and the SWIYU Sandbox accepted. Its private keys are

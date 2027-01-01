@@ -71,6 +71,7 @@
 // Every public item is documented, see CLAUDE.md, "Public API of swiyu-core".
 #![warn(missing_docs, clippy::missing_errors_doc)]
 
+mod base64url;
 pub mod did;
 pub mod diddoc;
 pub mod didlog;

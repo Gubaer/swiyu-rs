@@ -10,22 +10,24 @@
 //! # use std::error::Error;
 //! #
 //! # fn main() -> Result<(), Box<dyn Error>> {
-//! use swiyu_core::diddoc::public_keys::P256PublicKey;
 //! use swiyu_core::diddoc::{DIDDoc, DocumentKey, VerificationRelationship};
 //! use swiyu_core::DID;
+//! use swiyu_core::p256::ecdsa::SigningKey;
 //!
-//! # let authentication_key = P256PublicKey { x: [1; 32], y: [2; 32] };
-//! # let assertion_key = P256PublicKey { x: [3; 32], y: [4; 32] };
+//! // Use random keys in practice, and save them.
+//! let authentication_key = SigningKey::from_slice(&[1; 32])?;
+//! let assertion_key = SigningKey::from_slice(&[2; 32])?;
+//!
 //! let did: DID = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com".parse()?;
 //! let document = DIDDoc::new_with_key_ids(
 //!     &did,
 //!     DocumentKey {
 //!         key_id: "auth-key-01".into(),
-//!         public_key: authentication_key,
+//!         public_key: *authentication_key.verifying_key(),
 //!     },
 //!     DocumentKey {
 //!         key_id: "assert-key-02".into(),
-//!         public_key: assertion_key,
+//!         public_key: *assertion_key.verifying_key(),
 //!     },
 //! );
 //!
@@ -44,7 +46,8 @@
 pub mod public_keys;
 pub use public_keys::{KeyUse, PublicKey, PublicKeyJwk, PublicKeyMultibase};
 
-use public_keys::{EcKey, P256PublicKey};
+use p256::ecdsa::VerifyingKey as EcdsaVerifyingKey;
+use public_keys::EcKey;
 use serde_json::{Map, Value, json};
 use std::str::FromStr;
 
@@ -195,15 +198,14 @@ pub struct DocumentKey {
     /// JWK `kid`.
     pub key_id: String,
     /// The public key.
-    pub public_key: P256PublicKey,
+    pub public_key: EcdsaVerifyingKey,
 }
 
 impl DocumentKey {
     // The key id is both the fragment of the verification method id and the JWK `kid`.
     fn into_verification_method(self, did: &DID) -> VerificationMethod {
         let id = format!("{did}#{}", self.key_id);
-        let jwk = EcKey::from_p256_coordinates(&self.public_key.x, &self.public_key.y)
-            .with_kid(self.key_id);
+        let jwk = EcKey::from(&self.public_key).with_kid(self.key_id);
         VerificationMethod::new(
             id,
             JSON_WEB_KEY_2020.into(),
@@ -258,8 +260,8 @@ impl DIDDoc {
 
     pub(crate) fn new_genesis(
         did: &DID,
-        authentication: &P256PublicKey,
-        assertion: &P256PublicKey,
+        authentication: &EcdsaVerifyingKey,
+        assertion: &EcdsaVerifyingKey,
     ) -> Self {
         Self::new_with_key_ids(
             did,
@@ -770,6 +772,7 @@ impl TryFrom<&Value> for Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::p256_public_key;
     use serde_json::json;
 
     fn sample_doc_json() -> Value {
@@ -969,7 +972,7 @@ mod tests {
         let did =
             &DID::from_str("did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
                 .unwrap();
-        let doc = DIDDoc::new_genesis(did, &fixture_p256(), &fixture_p256());
+        let doc = DIDDoc::new_genesis(did, &p256_public_key(1), &p256_public_key(2));
         let value = Value::from(doc);
 
         assert!(value.get("@context").is_none());
@@ -1028,23 +1031,13 @@ mod tests {
         assert!(v.get("service").is_none());
     }
 
-    fn fixture_p256() -> P256PublicKey {
-        let mut x = [0u8; 32];
-        let mut y = [0u8; 32];
-        for i in 0..32 {
-            x[i] = i as u8;
-            y[i] = (i + 100) as u8;
-        }
-        P256PublicKey { x, y }
-    }
-
     #[test]
     fn new_genesis_embeds_did_and_two_verification_methods() {
         let did =
             &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
                 .unwrap();
-        let auth = fixture_p256();
-        let assertion = fixture_p256();
+        let auth = p256_public_key(1);
+        let assertion = p256_public_key(2);
 
         let doc = DIDDoc::new_genesis(did, &auth, &assertion);
 
@@ -1060,8 +1053,8 @@ mod tests {
         let did =
             &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
                 .unwrap();
-        let auth = fixture_p256();
-        let assertion = fixture_p256();
+        let auth = p256_public_key(1);
+        let assertion = p256_public_key(2);
 
         let doc = DIDDoc::new_genesis(did, &auth, &assertion);
 
@@ -1077,8 +1070,8 @@ mod tests {
         let did =
             &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
                 .unwrap();
-        let auth = fixture_p256();
-        let assertion = fixture_p256();
+        let auth = p256_public_key(1);
+        let assertion = p256_public_key(2);
 
         let doc = DIDDoc::new_genesis(did, &auth, &assertion);
 

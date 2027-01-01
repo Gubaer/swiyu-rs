@@ -151,8 +151,8 @@ fn create(
     // --- DID log, signed by the new authorized key ---
     let genesis = Genesis {
         did: did_placeholder,
-        authentication_key: staged.authentication_key_coords(),
-        assertion_key: staged.assertion_key_coords(),
+        authentication_key: staged.authentication_public_key(),
+        assertion_key: staged.assertion_public_key(),
         next_update_keys: next_keys.public_keys().to_vec(),
     };
     let log = VerifiedDIDLog::create(genesis, staged.authorized_signing())?;

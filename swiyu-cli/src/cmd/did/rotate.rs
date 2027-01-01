@@ -113,8 +113,8 @@ fn rotate(
     // --- entry ---
     let rotation = KeyRotation {
         authentication_key: (plan.authentication != Action::Keep)
-            .then(|| staged.authentication_key_coords()),
-        assertion_key: (plan.assertion != Action::Keep).then(|| staged.assertion_key_coords()),
+            .then(|| staged.authentication_public_key()),
+        assertion_key: (plan.assertion != Action::Keep).then(|| staged.assertion_public_key()),
         update_key: authorized_rotated.then(|| staged.authorized_signing().verifying_key()),
         next_update_keys: (pre_rotation_active || !args.next_keys.is_empty())
             .then(|| next_keys.public_keys().to_vec()),
@@ -291,7 +291,7 @@ mod tests {
     use std::fs;
     use std::str::FromStr;
     use swiyu_core::did::DID;
-    use swiyu_core::didlog::scid::derive_key_hash;
+    use swiyu_core::didlog::derive_key_hash;
     use tempfile::TempDir;
 
     fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
