@@ -2,7 +2,7 @@
 
 All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.0] - Unreleased
+## [0.8.0] - 2027-01-01
 
 The first version for crates.io. The changes are relative to 0.7.0, which was only available from the Git repository.
 
