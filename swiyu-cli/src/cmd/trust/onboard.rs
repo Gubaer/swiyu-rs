@@ -212,9 +212,10 @@ mod tests {
         (directory, store)
     }
 
-    const KNOWN: &str = "did:webvh:QmKnown:example.com";
-    const ALREADY_VALID: &str = "did:webvh:QmValid:example.com";
-    const UNKNOWN: &str = "did:webvh:QmUnknown:example.com";
+    const KNOWN: &str = "did:webvh:QmKnownxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com";
+    const ALREADY_VALID: &str =
+        "did:webvh:QmVaLidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com";
+    const UNKNOWN: &str = "did:webvh:QmUnknownxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com";
     const OTHER_METHOD: &str = "did:tdw:QmOther:example.com";
 
     #[test]

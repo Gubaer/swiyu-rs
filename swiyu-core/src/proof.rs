@@ -1,11 +1,7 @@
 //! Data Integrity proofs for DID-log entries.
 //!
 //! Currently supports the eddsa-jcs-2022 cryptosuite from W3C
-//! VC Data Integrity EdDSA Cryptosuites, used by did:webvh 1.0. The
-//! module exposes typed wrappers around the
-//! JSON shape so write-side code (issuer, swiyu-cli) constructs proofs
-//! through one path and read-side code (verifier) destructures them
-//! consistently.
+//! VC Data Integrity EdDSA Cryptosuites, used by did:webvh 1.0.
 
 use ed25519_dalek::{Signer, SigningKey};
 use multihash_codetable::{Code, MultihashDigest};
@@ -13,23 +9,32 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use std::str::FromStr;
 
-use crate::multibase::{MultibaseError, decode_base58btc, encode_base58btc};
+use crate::multibase::{MultibaseError, encode_base58btc};
 
 const PROOF_TYPE: &str = "DataIntegrityProof";
 
+/// The reason why the proof of a log entry is malformed or not supported.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ProofError {
+    /// The cryptosuite, given as value, is not `eddsa-jcs-2022`.
     #[error("unknown cryptosuite: {0}")]
     UnknownCryptosuite(String),
+    /// The proof purpose, given as value, is not `assertionMethod`.
     #[error("unknown proof purpose: {0}")]
     UnknownProofPurpose(String),
+    /// The proof does not have the field given as value.
     #[error("missing field: {0}")]
     MissingField(&'static str),
+    /// A field has the wrong type or value.
     #[error("invalid field '{field}': {message}")]
     InvalidField {
+        /// The name of the field.
         field: &'static str,
+        /// What is wrong with it.
         message: String,
     },
+    /// `proofValue` is not a multibase string.
     #[error("invalid proofValue: {0}")]
     InvalidProofValue(#[source] MultibaseError),
 }
@@ -158,12 +163,6 @@ impl DataIntegrityProof {
             proof_value,
         }
     }
-
-    /// Decodes `proof_value` from multibase-z (the `z` prefix marks
-    /// bs58btc) into the raw signature bytes.
-    pub fn decode_signature(&self) -> Result<Vec<u8>, ProofError> {
-        decode_base58btc(&self.proof_value).map_err(ProofError::InvalidProofValue)
-    }
 }
 
 impl From<DataIntegrityProof> for Value {
@@ -178,34 +177,6 @@ impl From<DataIntegrityProof> for Value {
         };
         obj.insert("proofValue".into(), Value::String(proof_value));
         Value::Object(obj)
-    }
-}
-
-impl TryFrom<&Value> for DataIntegrityProof {
-    type Error = ProofError;
-
-    fn try_from(value: &Value) -> Result<Self, Self::Error> {
-        let obj = value.as_object().ok_or_else(|| ProofError::InvalidField {
-            field: "<proof>",
-            message: "proof is not a JSON object".into(),
-        })?;
-
-        check_type(obj)?;
-        let cryptosuite = Cryptosuite::from_str(&string_field(obj, "cryptosuite")?)?;
-        let verification_method = string_field(obj, "verificationMethod")?;
-        let proof_purpose = ProofPurpose::from_str(&string_field(obj, "proofPurpose")?)?;
-        let created = string_field(obj, "created")?;
-        let proof_value = string_field(obj, "proofValue")?;
-
-        Ok(Self {
-            config: ProofConfig {
-                cryptosuite,
-                verification_method,
-                proof_purpose,
-                created,
-            },
-            proof_value,
-        })
     }
 }
 
@@ -256,6 +227,7 @@ pub fn eddsa_jcs_2022_hash(document: &Value, proof_config: &Value) -> [u8; 64] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multibase::decode_base58btc;
 
     fn fixture_config() -> ProofConfig {
         ProofConfig {
@@ -307,7 +279,8 @@ mod tests {
 
     #[test]
     fn signing_input_for_eddsa_jcs_2022_is_64_bytes() {
-        let document = json!({"id": "did:webvh:abc:example.com"});
+        let document =
+            json!({"id": "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"});
         let input = fixture_config().signing_input(&document);
         assert_eq!(input.len(), 64);
     }
@@ -324,11 +297,12 @@ mod tests {
     fn sign_produces_proof_that_self_verifies() {
         use ed25519_dalek::Verifier;
         let signer = SigningKey::from_bytes(&[7u8; 32]);
-        let document = json!({"id": "did:webvh:abc:example.com"});
+        let document =
+            json!({"id": "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"});
 
         let proof = DataIntegrityProof::sign(&signer, &document, fixture_config());
 
-        let signature = proof.decode_signature().unwrap();
+        let signature = decode_base58btc(&proof.proof_value).unwrap();
         let signature_arr: [u8; 64] = signature.try_into().unwrap();
         let hash_data = proof.config.signing_input(&document);
         signer
@@ -341,71 +315,15 @@ mod tests {
     }
 
     #[test]
-    fn data_integrity_proof_value_round_trips() {
-        let signature = [0x42_u8; 64];
-        let proof = DataIntegrityProof::from_signature(fixture_config(), &signature);
-
-        let value = Value::from(proof.clone());
-        assert_eq!(value["type"], "DataIntegrityProof");
-        assert!(value["proofValue"].as_str().unwrap().starts_with('z'));
-
-        let parsed = DataIntegrityProof::try_from(&value).unwrap();
-        assert_eq!(parsed, proof);
-    }
-
-    #[test]
-    fn decode_signature_recovers_raw_bytes() {
+    fn proof_value_is_the_signature_in_base58btc() {
         let signature = (0..64_u8).collect::<Vec<u8>>();
-        let proof = DataIntegrityProof::from_signature(fixture_config(), &signature);
-        assert_eq!(proof.decode_signature().unwrap(), signature);
-    }
-
-    #[test]
-    fn try_from_value_rejects_wrong_type() {
-        let mut value = Value::from(DataIntegrityProof::from_signature(
+        let value = Value::from(DataIntegrityProof::from_signature(
             fixture_config(),
-            &[0; 64],
+            &signature,
         ));
-        value["type"] = json!("VerifiableCredential");
-        let err = DataIntegrityProof::try_from(&value).unwrap_err();
-        assert!(matches!(
-            err,
-            ProofError::InvalidField { field: "type", .. }
-        ));
-    }
-
-    #[test]
-    fn try_from_value_rejects_missing_proof_value() {
-        let mut value = Value::from(DataIntegrityProof::from_signature(
-            fixture_config(),
-            &[0; 64],
-        ));
-        value.as_object_mut().unwrap().remove("proofValue");
-        let err = DataIntegrityProof::try_from(&value).unwrap_err();
-        assert!(matches!(err, ProofError::MissingField("proofValue")));
-    }
-
-    #[test]
-    fn try_from_value_rejects_unknown_cryptosuite() {
-        let mut value = Value::from(DataIntegrityProof::from_signature(
-            fixture_config(),
-            &[0; 64],
-        ));
-        value["cryptosuite"] = json!("eddsa-rdfc-2022");
-        let err = DataIntegrityProof::try_from(&value).unwrap_err();
-        assert!(matches!(err, ProofError::UnknownCryptosuite(_)));
-    }
-
-    #[test]
-    fn decode_signature_rejects_missing_z_prefix() {
-        let proof = DataIntegrityProof {
-            config: fixture_config(),
-            proof_value: "abcdef".into(),
-        };
-        assert!(matches!(
-            proof.decode_signature(),
-            Err(ProofError::InvalidProofValue(_))
-        ));
+        assert_eq!(value["type"], "DataIntegrityProof");
+        let proof_value = value["proofValue"].as_str().unwrap();
+        assert_eq!(decode_base58btc(proof_value).unwrap(), signature);
     }
 
     #[test]

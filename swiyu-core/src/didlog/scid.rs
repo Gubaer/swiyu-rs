@@ -1,9 +1,8 @@
-//! Derivation of the hashes in a did:webvh DID log: the SCID (Self-Certifying Identifier), the
-//! entry hashes and the key hashes of pre-rotation.
+//! The hashes in a DID log.
 //!
-//! A SCID is a base58btc-encoded multihash derived from the DID's inception log entry. It appears
-//! as the first component after the method in a `did:webvh` DID and binds the DID to its initial
-//! state.
+//! [`derive_key_hash`] is needed for key pre-rotation, where an entry commits to the keys the next
+//! entry may announce. All other hashes are computed by the functions in
+//! [`entry_edits`][super::entry_edits] and checked by [`DIDLog::verify`][super::DIDLog::verify].
 
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::Value;
@@ -18,7 +17,7 @@ use serde_json::Value;
 ///
 /// The function JCS-canonicalises the entry and returns
 /// `base58btc(multihash(SHA-256(jcs)))`.
-pub fn derive_scid(preliminary_entry: &Value) -> String {
+pub(super) fn derive_scid(preliminary_entry: &Value) -> String {
     hash_log_entry(preliminary_entry)
 }
 
@@ -32,13 +31,34 @@ pub fn derive_scid(preliminary_entry: &Value) -> String {
 /// The function JCS-canonicalises the entry and returns
 /// `base58btc(multihash(SHA-256(jcs)))`. Callers compose the final on-disk versionId as
 /// `"<n>-<entryHash>"`.
-pub fn derive_entry_hash(entry: &Value) -> String {
+pub(super) fn derive_entry_hash(entry: &Value) -> String {
     hash_log_entry(entry)
 }
 
 /// Derives the hash by which `parameters.nextKeyHashes` commits to an update key, per the
 /// did:webvh 1.0 spec: `base58btc(multihash(SHA-256(multikey)))`, computed over the multikey
 /// string.
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use swiyu_core::diddoc::PublicKeyMultibase;
+/// use swiyu_core::didlog::scid::derive_key_hash;
+/// use swiyu_core::ed25519_dalek::SigningKey;
+///
+/// // Use a random key in practice, and keep it until the next entry.
+/// let next_update_key = SigningKey::from_bytes(&[7; 32]);
+/// let public_key = next_update_key.verifying_key();
+/// let multikey = PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes());
+///
+/// // Pass it as `next_key_hashes` to `DIDLogEntry::new_genesis` or `DIDLogEntry::new_rotation`.
+/// let next_key_hash = derive_key_hash(&multikey.to_string());
+/// assert!(next_key_hash.starts_with("Qm"));
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 pub fn derive_key_hash(multikey: &str) -> String {
     base58btc_multihash(multikey.as_bytes())
 }

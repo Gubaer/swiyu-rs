@@ -22,8 +22,38 @@
 //!   authorization to be issued.
 //! - [`NonComplianceTrustList`]: the known bad actors.
 //!
-//! Pure: no I/O, no async, no signature verification. Fetching from the trust
-//! registry and verifying signatures live in the consuming application.
+//! # Checking a statement
+//!
+//! Parsing checks the form only. Before you rely on a statement, also check that
+//!
+//! - you trust its [issuer][StatementEnvelope::issuer],
+//! - its signature verifies, see the [example][crate#examples] of the crate,
+//! - it is within its [validity period][ValidityPeriod],
+//! - it has not been revoked, see [`TrustStatement::status`] and [`statuslist`][crate::statuslist],
+//! - its content follows the rules of the protocol, for the types that have a method
+//!   `check_content`.
+//!
+//! # Examples
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
+//! # let jwt = include_str!(concat!(
+//! #     env!("CARGO_MANIFEST_DIR"),
+//! #     "/tests/fixtures/identity_trust_statement.jwt"
+//! # ));
+//! use swiyu_core::TrustStatement;
+//!
+//! let statement: TrustStatement = jwt.parse()?;
+//! println!("issued by {} about {}", statement.envelope().issuer(), statement.subject());
+//! if let TrustStatement::Identity(identity) = &statement {
+//!     assert_eq!(identity.entity_name.default, "Beta Credential Service");
+//! }
+//! #
+//! #     Ok(())
+//! # }
+//! ```
 
 mod identity;
 mod issuance_authorization;
@@ -47,7 +77,7 @@ pub use verification_authorization::{
 pub use verification_query::{
     ClaimPath, ClaimPathElement, ClaimQuery, CredentialQuery, CredentialQueryMeta, DcqlQuery,
     PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
-    VerificationQueryPublicStatement, VerificationRequest, check_verification_query_content,
+    VerificationQueryPublicStatement, VerificationRequest,
 };
 
 use std::collections::BTreeMap;
@@ -67,7 +97,9 @@ const TRUST_PROTOCOL_1_TYP: &str = "vc+sd-jwt";
 // Accepted `profile_version` prefix: any 1.x of the Swiss Profile Trust.
 const PROFILE_VERSION_PREFIX: &str = "swiss-profile-trust:1.";
 
+/// The reason why a text is not a well-formed statement of the expected type.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TrustStatementError {
     /// The text is not a well-formed compact JWS.
     #[error("{0}")]
@@ -79,7 +111,12 @@ pub enum TrustStatementError {
     TrustProtocol1Statement,
     /// The header `typ` is not the one of the expected statement type.
     #[error("typ '{typ}' is not '{expected}'")]
-    UnexpectedTyp { typ: String, expected: &'static str },
+    UnexpectedTyp {
+        /// The `typ` in the header.
+        typ: String,
+        /// The `typ` of the expected type.
+        expected: &'static str,
+    },
     /// The header `typ` is not the one of any supported statement type.
     #[error("typ '{0}' is not a supported statement type")]
     UnknownTyp(String),
@@ -92,21 +129,28 @@ pub enum TrustStatementError {
     /// The header `kid` is not `<issuer DID>#<key id>`.
     #[error("kid '{kid}' is invalid: {source}")]
     InvalidKid {
+        /// The `kid`.
         kid: String,
+        /// The underlying error.
         #[source]
         source: KeyIdError,
     },
     /// The `sub` claim is not a `did:webvh` DID.
     #[error("sub '{sub}' is invalid: {source}")]
     InvalidSubject {
+        /// The `sub`.
         sub: String,
+        /// The underlying error.
         #[source]
         source: DIDError,
     },
+    /// The header field given as value is missing or not a string.
     #[error("missing '{0}' in header")]
     MissingHeaderField(&'static str),
+    /// The claim given as value is missing.
     #[error("missing claim '{0}'")]
     MissingClaim(String),
+    /// The claim given as value has the wrong JSON type.
     #[error("claim '{0}' has the wrong type")]
     WrongClaimType(String),
     /// `status.status_list` is malformed.
@@ -123,17 +167,25 @@ pub enum TrustStatementError {
 /// A rule of the Trust Protocol that the content of a well-formed statement
 /// breaks.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum StatementContentError {
+    /// A text is longer than allowed.
     #[error("{claim} has {length} characters, more than the {max} allowed")]
     TextTooLong {
+        /// The name of the claim.
         claim: &'static str,
+        /// The length of the longest text in characters.
         length: usize,
+        /// The maximum length in characters.
         max: usize,
     },
+    /// A verification query does not ask for any credential.
     #[error("the query asks for no credential")]
     NoCredentialQuery,
+    /// The credential query with the id given as value does not name a credential type.
     #[error("credential query '{0}' names no credential type (meta.vct_values)")]
     NoCredentialType(String),
+    /// A protected verification authorization does not name a field.
     #[error("authorized_fields names no field")]
     NoAuthorizedField,
 }
@@ -152,15 +204,22 @@ impl From<StatusListError> for TrustStatementError {
 
 /// A statement of any supported type. Parsing takes the type from the header
 /// `typ`.
+///
+/// See the [module][self] for an example and for what to check before relying on a statement.
 #[derive(Debug, Clone)]
 pub enum TrustStatement {
+    /// Who is behind a DID.
     Identity(IdentityTrustStatement),
+    /// What a verifier asks for.
     VerificationQuery(VerificationQueryPublicStatement),
+    /// That a verifier may request protected fields.
     VerificationAuthorization(ProtectedVerificationAuthorization),
+    /// That an issuer may issue a protected credential type.
     IssuanceAuthorization(ProtectedIssuanceAuthorization),
 }
 
 impl TrustStatement {
+    /// What the statement has in common with all others: issuer, validity period and signature.
     pub fn envelope(&self) -> &StatementEnvelope {
         match self {
             Self::Identity(statement) => &statement.envelope,
@@ -202,6 +261,10 @@ impl TrustStatement {
     }
 }
 
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed statement of a supported
+/// type.
 impl FromStr for TrustStatement {
     type Err = TrustStatementError;
 
@@ -222,13 +285,37 @@ impl FromStr for TrustStatement {
 
 /// One of the two statements about the whole ecosystem. Parsing takes the type
 /// from the header `typ`.
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// # let jwt = include_str!(concat!(
+/// #     env!("CARGO_MANIFEST_DIR"),
+/// #     "/tests/fixtures/non_compliance_trust_list.jwt"
+/// # ));
+/// use swiyu_core::DID;
+/// use swiyu_core::truststatement::TrustList;
+///
+/// let list: TrustList = jwt.parse()?;
+/// let did: DID = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com".parse()?;
+/// if let TrustList::NonCompliance(list) = &list {
+///     assert!(list.entry_of(&did).is_none());
+/// }
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub enum TrustList {
+    /// The credential types that need an authorization to be issued.
     ProtectedIssuance(ProtectedIssuanceTrustList),
+    /// The known bad actors.
     NonCompliance(NonComplianceTrustList),
 }
 
 impl TrustList {
+    /// What the list has in common with all statements: issuer, validity period and signature.
     pub fn envelope(&self) -> &StatementEnvelope {
         match self {
             Self::ProtectedIssuance(list) => &list.envelope,
@@ -245,6 +332,9 @@ impl TrustList {
     }
 }
 
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed list of a supported type.
 impl FromStr for TrustList {
     type Err = TrustStatementError;
 
@@ -265,13 +355,16 @@ impl FromStr for TrustList {
 /// period are the caller's to check; `signing_input` and `signature` carry
 /// what the signature check needs.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct StatementEnvelope {
     /// Verification method that signed the statement:
     /// `<issuer DID>#<key id>`.
     pub kid: VerificationMethodId,
+    /// The version of the Swiss Profile Trust, e.g. `swiss-profile-trust:1.0.0`.
     pub profile_version: String,
     /// Unique id of the statement.
     pub jti: String,
+    /// When the statement is valid.
     pub validity: ValidityPeriod,
     /// `<header>.<payload>` exactly as received: the bytes the issuer signed.
     pub signing_input: String,
@@ -333,19 +426,43 @@ pub struct ValidityPeriod {
 /// In a statement, the default is the claim `<name>` and a translation the
 /// claim `<name>#<language tag>`. The APIs of the trust registry use a map
 /// instead: `{"default": "<text>", "<language tag>": "<text>"}`.
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use serde_json::json;
+/// use swiyu_core::truststatement::LocalizedText;
+///
+/// let name: LocalizedText = serde_json::from_value(json!({
+///     "default": "Age check",
+///     "de-CH": "Alterskontrolle",
+/// }))?;
+/// assert_eq!(name.default, "Age check");
+/// assert_eq!(name.localized["de-CH"], "Alterskontrolle");
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "BTreeMap<String, String>")]
 pub struct LocalizedText {
+    /// The text for all languages without a translation.
     pub default: String,
+    /// The translations by language tag.
     pub localized: BTreeMap<String, String>,
 }
 
 const DEFAULT_TEXT_KEY: &str = "default";
 
+/// The reason why a map is not a valid [`LocalizedText`].
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum LocalizedTextError {
+    /// There is no `default` text.
     #[error("there is no 'default' text")]
     MissingDefault,
+    /// The text with the key given as value is empty.
     #[error("the '{0}' text is empty")]
     EmptyText(String),
     /// The tag cannot become part of a claim name.
@@ -354,6 +471,11 @@ pub enum LocalizedTextError {
 }
 
 /// Reads the map form.
+///
+/// # Errors
+///
+/// Returns a [`LocalizedTextError`] if there is no `default`, a text is empty, or a key cannot be a
+/// language tag.
 impl TryFrom<BTreeMap<String, String>> for LocalizedText {
     type Error = LocalizedTextError;
 

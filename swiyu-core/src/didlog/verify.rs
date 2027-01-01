@@ -1,5 +1,7 @@
 //! Verifies a DID log against the chain integrity rules of did:webvh 1.0.
 //!
+//! Call [`DIDLog::verify`]; see the [parent module][super] for an example.
+//!
 //! For every fetched DID log this module:
 //! - requires the method `did:webvh:1.0`,
 //! - rejects portable DIDs and witnesses, which the Swiss profile excludes,
@@ -36,103 +38,192 @@ use crate::didlog::scid::{derive_entry_hash, derive_key_hash, derive_scid};
 use crate::didlog::{DIDLog, DIDLogEntry, LogParameters};
 use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
-use crate::proof::{self, Cryptosuite, ProofError, ProofPurpose, eddsa_jcs_2022_hash};
+use crate::proof::{self, Cryptosuite, ProofPurpose, eddsa_jcs_2022_hash};
+
+pub use crate::proof::ProofError;
 
 // How far a `versionTime` may be ahead of the local clock, because clocks differ.
 const CLOCK_TOLERANCE: Duration = Duration::minutes(5);
 
+/// The rule of did:webvh 1.0 or of the Swiss profile that a DID log breaks, see [`DIDLog::verify`].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub enum DIDLogVerifyError {
+    /// The log has no entries.
     #[error("DID log is empty")]
     Empty,
+    /// The DID to verify the log against has no SCID.
     #[error("DID '{did}' has no SCID — cannot verify a did:webvh log against it")]
-    DidWithoutScid { did: String },
+    DidWithoutScid {
+        /// The DID.
+        did: String,
+    },
+    /// The first entry does not state the DID method.
     #[error("genesis entry must announce parameters.method")]
     MissingGenesisMethod,
+    /// An entry states another DID method or version than [`METHOD_VERSION`].
     #[error("entry {entry}: method '{method}' is not supported, only '{METHOD_VERSION}' is")]
-    UnsupportedMethod { entry: usize, method: String },
+    UnsupportedMethod {
+        /// The index of the entry, starting at 0.
+        entry: usize,
+        /// The stated method.
+        method: String,
+    },
+    /// An entry sets a parameter that the Swiss profile excludes.
     #[error("entry {entry}: parameters.{parameter} is not supported by the Swiss profile")]
     UnsupportedParameter {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The name of the parameter.
         parameter: &'static str,
     },
+    /// The SCID is not the hash of the first entry: the log belongs to another DID or was changed.
     #[error("genesis SCID mismatch: derived '{derived}', DID claims '{claimed}'")]
-    ScidMismatch { derived: String, claimed: String },
+    ScidMismatch {
+        /// The SCID computed from the first entry.
+        derived: String,
+        /// The SCID in the DID.
+        claimed: String,
+    },
+    /// A DID document describes another DID.
     #[error("entry {entry}: DID document id is '{actual}', expected '{expected}'")]
     DidIdentifierMismatch {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The DID the log is verified against.
         expected: String,
+        /// The `id` of the DID document.
         actual: String,
     },
+    /// The entries are not numbered 1, 2, 3, …
     #[error(
         "entry {entry}: versionId '{actual}' does not have the expected '{expected_seq}-' sequence prefix"
     )]
     VersionIdSequenceMismatch {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The expected number.
         expected_seq: u32,
+        /// The `versionId`.
         actual: String,
     },
+    /// The hash in a `versionId` is not the one of the entry: the entry was changed.
     #[error(
         "entry {entry}: entryHash mismatch — versionId claims '{claimed}', recomputed '{derived}'"
     )]
     EntryHashMismatch {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The hash in the `versionId`.
         claimed: String,
+        /// The hash computed from the entry.
         derived: String,
     },
+    /// The first entry does not state the update keys.
     #[error("genesis entry must announce parameters.updateKeys")]
     MissingGenesisUpdateKeys,
+    /// Key pre-rotation is active and an entry leaves out a parameter that is then required.
     #[error(
         "entry {entry}: parameters.{parameter} is missing; it is required because the previous entry commits to its next keys (nextKeyHashes)"
     )]
     MissingPreRotationParameter {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The name of the parameter.
         parameter: &'static str,
     },
+    /// Key pre-rotation is active and the previous entry does not commit to an update key.
     #[error("entry {entry}: update key '{multikey}' is not in the previous entry's nextKeyHashes")]
-    UpdateKeyNotCommitted { entry: usize, multikey: String },
+    UpdateKeyNotCommitted {
+        /// The index of the entry, starting at 0.
+        entry: usize,
+        /// The multikey of the key.
+        multikey: String,
+    },
+    /// The entry with the index given as value is not signed.
     #[error("entry {0}: no data integrity proof")]
     MissingProof(usize),
+    /// A proof cannot be read.
     #[error("entry {entry}: malformed proof: {message}")]
-    MalformedProof { entry: usize, message: String },
+    MalformedProof {
+        /// The index of the entry, starting at 0.
+        entry: usize,
+        /// What is wrong.
+        message: String,
+    },
+    /// A field of a proof is missing or not valid.
     #[error("entry {entry}: malformed proof: {source}")]
     InvalidProof {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The underlying error.
         #[source]
         source: ProofError,
     },
+    /// The key that signed an entry is not an Ed25519 multikey.
     #[error("entry {entry}: malformed proof key: {source}")]
     InvalidProofKey {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The underlying error.
         #[source]
         source: DIDDocError,
     },
+    /// An entry is signed by a key that may not sign it.
     #[error(
         "entry {entry}: proof verificationMethod '{verification_method}' references key '{multikey}', which is not in the authorized updateKeys"
     )]
     ProofKeyNotAuthorized {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The key id in the proof.
         verification_method: String,
+        /// The multikey of the key.
         multikey: String,
     },
+    /// The signature of the entry with the index given as value is wrong.
     #[error("entry {0}: proof signature is invalid")]
     SignatureInvalid(usize),
+    /// A `versionTime` is not an RFC 3339 time in UTC.
     #[error("entry {entry}: versionTime '{version_time}' is not an ISO-8601 time in UTC")]
-    InvalidVersionTime { entry: usize, version_time: String },
+    InvalidVersionTime {
+        /// The index of the entry, starting at 0.
+        entry: usize,
+        /// The `versionTime`.
+        version_time: String,
+    },
+    /// A `versionTime` is not later than the one of the previous entry.
     #[error(
         "entry {entry}: versionTime '{version_time}' is not later than the previous entry's '{previous}'"
     )]
     VersionTimeNotIncreasing {
+        /// The index of the entry, starting at 0.
         entry: usize,
+        /// The `versionTime`.
         version_time: String,
+        /// The `versionTime` of the previous entry.
         previous: String,
     },
+    /// A `versionTime` is more than five minutes ahead of the system clock.
     #[error("entry {entry}: versionTime '{version_time}' is in the future")]
-    VersionTimeInFuture { entry: usize, version_time: String },
+    VersionTimeInFuture {
+        /// The index of the entry, starting at 0.
+        entry: usize,
+        /// The `versionTime`.
+        version_time: String,
+    },
+    /// The entry with the index given as value follows one that deactivates the DID.
     #[error("entry {0}: the DID was deactivated by an earlier entry")]
     EntryAfterDeactivation(usize),
+    /// The DID document of an entry has no `id`.
     #[error("entry {entry}: malformed: {message}")]
-    MalformedEntry { entry: usize, message: String },
+    MalformedEntry {
+        /// The index of the entry, starting at 0.
+        entry: usize,
+        /// What is wrong.
+        message: String,
+    },
 }
 
 impl DIDLog {
@@ -330,7 +421,7 @@ fn verify_entry(
     use DIDLogVerifyError::*;
 
     let actual_did = entry
-        .did_doc()
+        .state()
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| MalformedEntry {
@@ -516,7 +607,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::diddoc::public_keys::{P256PublicKey, ed25519_verifying_key_to_multikey};
+    use crate::diddoc::public_keys::P256PublicKey;
     use crate::didlog::entry_edits::{finish_genesis_entry, finish_update_entry};
     use crate::multibase::encode_base58btc;
 
@@ -680,7 +771,7 @@ mod tests {
     }
 
     fn placeholder_did() -> DID {
-        DID::from_str("did:webvh:{SCID}:example.com").unwrap()
+        DID::try_new(None, "example.com".into(), None).unwrap()
     }
 
     fn unsigned_genesis_entry(multikey: &str) -> DIDLogEntry {
@@ -704,7 +795,9 @@ mod tests {
     // optional `expires` is present, the optional `created` is not.
     fn genesis_entry_with_optional_proof_fields() -> (Value, DID) {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-        let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
+        let multikey =
+            PublicKeyMultibase::from_ed25519_bytes(signing_key.verifying_key().as_bytes())
+                .to_string();
         let (mut entry, scid) =
             finish_genesis_entry(unsigned_genesis_entry(&multikey), &signing_key);
         strip_proof_slot(&mut entry);
@@ -719,7 +812,7 @@ mod tests {
         let signature = signing_key.sign(&eddsa_jcs_2022_hash(&entry, &proof));
         proof["proofValue"] = json!(encode_base58btc(&signature.to_bytes()));
         entry["proof"] = json!([proof]);
-        (entry, placeholder_did().with_scid(scid))
+        (entry, placeholder_did().with_scid(scid).unwrap())
     }
 
     #[test]
@@ -762,9 +855,8 @@ mod tests {
 
     #[test]
     fn did_without_scid_is_rejected() {
-        let did = DID::from_str("did:webvh::example.com").unwrap();
         assert!(matches!(
-            load_valid().verify(&did),
+            load_valid().verify(&placeholder_did()),
             Err(DIDLogVerifyError::DidWithoutScid { .. })
         ));
     }
@@ -871,8 +963,10 @@ mod tests {
 
     #[test]
     fn proof_key_that_is_not_a_did_key_is_rejected() {
-        let error =
-            verify_with_proof_field("verificationMethod", json!("did:webvh:abc:example.com#key"));
+        let error = verify_with_proof_field(
+            "verificationMethod",
+            json!("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key"),
+        );
         assert!(
             matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
             "got {error:?}"
@@ -882,7 +976,8 @@ mod tests {
     #[test]
     fn proof_by_a_key_outside_the_update_keys_is_rejected() {
         let stranger = SigningKey::from_bytes(&[8u8; 32]);
-        let multikey = ed25519_verifying_key_to_multikey(stranger.verifying_key().as_bytes());
+        let multikey =
+            PublicKeyMultibase::from_ed25519_bytes(stranger.verifying_key().as_bytes()).to_string();
         let error = verify_with_proof_field(
             "verificationMethod",
             json!(format!("did:key:{multikey}#{multikey}")),
@@ -894,6 +989,22 @@ mod tests {
             ),
             "got {error:?}"
         );
+    }
+
+    #[test]
+    fn proof_without_a_value_is_rejected() {
+        let (mut entry, did) = genesis_entry_with_optional_proof_fields();
+        entry["proof"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("proofValue");
+        assert!(matches!(
+            verify_genesis(&entry, &did),
+            Err(DIDLogVerifyError::InvalidProof {
+                entry: 0,
+                source: ProofError::MissingField("proofValue")
+            })
+        ));
     }
 
     #[test]
@@ -951,7 +1062,9 @@ mod tests {
 
     fn update_key(seed: u8) -> UpdateKey {
         let signing_key = SigningKey::from_bytes(&[seed; 32]);
-        let multikey = ed25519_verifying_key_to_multikey(signing_key.verifying_key().as_bytes());
+        let multikey =
+            PublicKeyMultibase::from_ed25519_bytes(signing_key.verifying_key().as_bytes())
+                .to_string();
         UpdateKey {
             signing_key,
             multikey,
@@ -1012,7 +1125,7 @@ mod tests {
             lines.push(entry.to_string());
         }
         let log = DIDLog::from_str(&lines.join("\n")).unwrap();
-        log.verify(&placeholder_did().with_scid(scid))
+        log.verify(&placeholder_did().with_scid(scid).unwrap())
     }
 
     #[test]
@@ -1295,6 +1408,27 @@ mod tests {
                 ),
                 "{witness}: {result:?}"
             );
+        }
+    }
+
+    // did:webvh 1.0 does not define `prerotation`, but a log that contains it is accepted, and the
+    // entry hash covers it.
+    #[test]
+    fn prerotation_parameter_is_accepted_and_covered_by_the_entry_hash() {
+        let key = update_key(1);
+        for prerotation in [true, false] {
+            let mut genesis = unsigned_genesis_entry(&key.multikey);
+            genesis.parameters.prerotation = Some(prerotation);
+            let (mut entry, scid) = finish_genesis_entry(genesis, &key.signing_key);
+            let did = placeholder_did().with_scid(scid).unwrap();
+            assert_eq!(entry["parameters"]["prerotation"], json!(prerotation));
+            verify_genesis(&entry, &did).unwrap();
+
+            entry["parameters"]["prerotation"] = json!(!prerotation);
+            assert!(matches!(
+                verify_genesis(&entry, &did),
+                Err(DIDLogVerifyError::EntryHashMismatch { entry: 0, .. })
+            ));
         }
     }
 

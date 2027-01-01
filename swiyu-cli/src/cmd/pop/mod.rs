@@ -9,8 +9,7 @@ use std::path::Path;
 
 use serde_json::json;
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::DIDDocError;
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
 use swiyu_core::jws::{SigningKey, VerifyingKey};
 use swiyu_core::key_id::KeyId;
 
@@ -80,7 +79,7 @@ fn resolve_role(
     let Some(relationship) = role.relationship() else {
         let signing_key = entry.load_eddsa(role, version)?;
         let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
+        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
         return Ok((
             KeyId::DidKey(multikey).to_string(),
             SigningKey::Ed25519(signing_key),

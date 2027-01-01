@@ -164,13 +164,13 @@ mod tests {
             .and(header("Authorization", "Bearer test-token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
                 {
-                    "did": "did:webvh:Qm1:example.com",
+                    "did": "did:webvh:Qm1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                     "nonce": "d8ba9ec9-0e23-44d4-be3f-87016198b102",
                     "status": "NOT_SUPPLIED",
                     "verifiedAt": null
                 },
                 {
-                    "did": "did:webvh:Qm2:example.com",
+                    "did": "did:webvh:Qm2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                     "nonce": "11111111-0e23-44d4-be3f-87016198b102",
                     "status": "VALID",
                     "verifiedAt": "2026-11-01T13:07:32.587856Z"
@@ -214,7 +214,7 @@ mod tests {
                 "submittedAt": null,
                 "proofOfPossessions": [
                     {
-                        "did": "did:webvh:Qm1:example.com",
+                        "did": "did:webvh:Qm1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                         "nonce": "n1",
                         "status": "VALID",
                         "verifiedAt": "2026-11-01T13:07:32Z"
@@ -286,14 +286,38 @@ mod tests {
             status: "UNSUBMITTED".into(),
             submitted_at: None,
             proof_of_possessions: vec![
-                challenge("did:webvh:Qm1:example.com", "VALID"),
-                challenge("did:webvh:Qm2:example.com", "NOT_SUPPLIED"),
+                challenge(
+                    "did:webvh:Qm1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
+                    "VALID",
+                ),
+                challenge(
+                    "did:webvh:Qm2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
+                    "NOT_SUPPLIED",
+                ),
             ],
         };
         assert!(submission.is_unsubmitted());
-        assert!(submission.accepted_proof_for(&"did:webvh:Qm1:example.com".parse().unwrap()));
-        assert!(!submission.accepted_proof_for(&"did:webvh:Qm2:example.com".parse().unwrap()));
-        assert!(!submission.accepted_proof_for(&"did:webvh:Qm3:example.com".parse().unwrap()));
+        assert!(
+            submission.accepted_proof_for(
+                &"did:webvh:Qm1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+                    .parse()
+                    .unwrap()
+            )
+        );
+        assert!(
+            !submission.accepted_proof_for(
+                &"did:webvh:Qm2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+                    .parse()
+                    .unwrap()
+            )
+        );
+        assert!(
+            !submission.accepted_proof_for(
+                &"did:webvh:Qm3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+                    .parse()
+                    .unwrap()
+            )
+        );
     }
 
     #[tokio::test]
@@ -303,7 +327,7 @@ mod tests {
             .and(path(PROOF_OF_POSSESSIONS_PATH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
                 { "did": "did:tdw:Qm1:example.com", "nonce": "n1", "status": "VALID" },
-                { "did": "did:webvh:Qm2:example.com", "nonce": "n2", "status": "NOT_SUPPLIED" }
+                { "did": "did:webvh:Qm2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com", "nonce": "n2", "status": "NOT_SUPPLIED" }
             ])))
             .mount(&server)
             .await;
@@ -313,6 +337,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(challenges[0].did, "did:tdw:Qm1:example.com");
-        assert_eq!(challenges[1].did, "did:webvh:Qm2:example.com");
+        assert_eq!(
+            challenges[1].did,
+            "did:webvh:Qm2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
     }
 }

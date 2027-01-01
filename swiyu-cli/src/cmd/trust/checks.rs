@@ -297,6 +297,7 @@ fn parse_and_verify_status_list(
         payload,
         signing_input,
         signature,
+        ..
     } = CompactJws::from_str(jwt).map_err(|source| TrustError::StatusListJws {
         url: url.to_string(),
         source,
@@ -458,7 +459,7 @@ mod tests {
         assert!(matches!(
             check_issuer(
                 &statement.envelope,
-                &did("did:webvh:QmOther:trust.example.com")
+                &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com")
             ),
             Check::Fail(_)
         ));
@@ -546,7 +547,9 @@ mod tests {
             ("kid", Value::Null),
             (
                 "kid",
-                json!("did:webvh:QmOther:trust.example.com#assert-key-01"),
+                json!(
+                    "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01"
+                ),
             ),
         ] {
             let mut header = status_list_header();
@@ -568,7 +571,9 @@ mod tests {
     fn status_list_signed_with_an_undeclared_key_id_is_rejected() {
         let (key, mut context) = trusted_issuer();
         let mut header = status_list_header();
-        header["kid"] = json!("did:webvh:QmIssuer:trust.example.com#assert-key-02");
+        header["kid"] = json!(
+            "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-02"
+        );
         let jwt = signed_jwt(
             &header,
             &status_list_payload("url", StatusValue::Valid),

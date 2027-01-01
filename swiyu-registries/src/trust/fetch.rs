@@ -150,7 +150,8 @@ mod tests {
     use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const SUBJECT: &str = "did:webvh:Qm123:host.example.com:api:v1:did:abc";
+    const SUBJECT: &str =
+        "did:webvh:Qm123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:host.example.com:api:v1:did:abc";
 
     fn client(server: &MockServer) -> TrustRegistryClient {
         TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())

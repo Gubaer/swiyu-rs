@@ -151,7 +151,8 @@ mod tests {
     fn listed_actors_follow_the_verdict() {
         let (key, mut context) = trusted_issuer();
         let server = serve_status_list(StatusValue::Valid, &key);
-        let other_actor = "did:webvh:QmOther:other.example.com";
+        let other_actor =
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com";
         let jwt = build_non_compliance_list_jwt(&[SUBJECT, other_actor], &server.uri(), &key);
 
         let text = describe(&jwt, &mut context).join("\n");

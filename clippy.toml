@@ -1,2 +1,6 @@
 # Paths longer than `module::item` must be imported (see CLAUDE.md, "Imports and paths").
 absolute-paths-max-segments = 2
+# Report every acronym in capitals, also within a name and in the public API. `DID` is the exception
+# (see CLAUDE.md, "Naming").
+avoid-breaking-exported-api = false
+upper-case-acronyms-aggressive = true

@@ -531,6 +531,7 @@ pub fn is_entry_hash(text: &str) -> bool {
 /// A DID given on the command line, either directly or as the hash of its key
 /// store entry.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub enum DIDTarget {
     Hash(String),
     Did(DID),
@@ -575,7 +576,8 @@ mod tests {
     use super::*;
 
     fn test_did() -> DID {
-        DID::from_str("did:webvh:abc123:example.com").unwrap()
+        DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+            .unwrap()
     }
 
     fn temp_store() -> (tempfile::TempDir, KeyStore) {
@@ -697,16 +699,25 @@ mod tests {
     #[test]
     fn list_returns_sorted_entries() {
         let (_dir, store) = temp_store();
-        let did1 = DID::from_str("did:webvh:abc123:example.com").unwrap();
-        let did2 = DID::from_str("did:webvh:def456:other.example.com").unwrap();
+        let did1 =
+            DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap();
+        let did2 = DID::from_str(
+            "did:webvh:QmDef456xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com",
+        )
+        .unwrap();
         store.commit(StagedKeys::generate(), &did1).unwrap();
         store.commit(StagedKeys::generate(), &did2).unwrap();
         let entries = store.list().unwrap();
         assert_eq!(entries.len(), 2);
         assert!(entries[0].hash <= entries[1].hash);
         let dids: Vec<&str> = entries.iter().map(|e| e.did.as_str()).collect();
-        assert!(dids.contains(&"did:webvh:abc123:example.com"));
-        assert!(dids.contains(&"did:webvh:def456:other.example.com"));
+        assert!(
+            dids.contains(&"did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+        );
+        assert!(dids.contains(
+            &"did:webvh:QmDef456xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com"
+        ));
     }
 
     #[test]
@@ -780,14 +791,17 @@ mod tests {
 
     #[test]
     fn did_hash_is_twelve_lowercase_hex_chars() {
-        let hash = did_to_hash("did:webvh:abc123:example.com");
+        let hash =
+            did_to_hash("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com");
         assert_eq!(hash.len(), 12);
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]
     fn entry_hashes_are_recognised() {
-        assert!(is_entry_hash(&did_to_hash("did:webvh:abc123:example.com")));
+        assert!(is_entry_hash(&did_to_hash(
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        )));
         assert!(!is_entry_hash("abc123"));
         assert!(!is_entry_hash("did:webvh:abc"));
         assert!(!is_entry_hash("0123456789xy"));

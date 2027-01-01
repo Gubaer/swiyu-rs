@@ -1,19 +1,46 @@
-//! Status-list types and decoding for the SD-JWT VC status mechanism used by
-//! SWIYU (`SwissTokenStatusList-1.0`, layered on the IETF Token Status List
-//! draft).
+//! Status lists: whether a credential or a trust statement has been revoked or suspended.
 //!
-//! Two distinct concepts:
+//! SWIYU uses the `SwissTokenStatusList-1.0`, which is based on the [Token Status
+//! List](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/) of the IETF.
 //!
-//! - [`StatusListPointer`] — the small object embedded at `payload.status.status_list`
-//!   of an SD-JWT VC. Tells a verifier *where* to fetch the list and *which slot* in
-//!   it represents the credential.
-//! - [`StatusList`] — the decoded, decompressed bitstring carried by the status-list
-//!   JWT itself. Constructed from the JWT's `payload.status_list` object via
-//!   `TryFrom<&Value>`; queried with [`StatusList::value_at`].
+//! - A credential or statement contains a [`StatusListPointer`]: the URL of a list and the index of
+//!   its slot in it.
+//! - The list is published as a signed JWT. [`StatusListJwtHeader`] and [`StatusListJwtPayload`]
+//!   are its two parts.
+//! - [`StatusList`] is the list itself. [`StatusList::value_at`] reads a slot as [`StatusValue`].
 //!
-//! This module is intentionally I/O-free. Fetching the JWT and verifying its
-//! signature live in the consuming application; this module only handles the
-//! wire-format decode and the slot-value semantics.
+//! The caller fetches the JWT and verifies its signature, its issuer and its expiry before using
+//! the list.
+//!
+//! # Examples
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
+//! use serde_json::{Value, json};
+//! use swiyu_core::statuslist::{
+//!     SWIYU_STATUS_LIST_BITS, StatusList, StatusListPointer, StatusValue,
+//! };
+//!
+//! // The issuer revokes the credential in slot 3 and publishes the list.
+//! let mut list = StatusList::new(SWIYU_STATUS_LIST_BITS, 1024)?;
+//! list.set_at(3, StatusValue::Revoked)?;
+//! let published = Value::from(&list);
+//!
+//! // The verifier looks up the slot the credential points to.
+//! let pointer = StatusListPointer::try_from(&json!({
+//!     "idx": 3,
+//!     "uri": "https://status.example.com/list.jwt",
+//! }))?;
+//! let list = StatusList::try_from(&published)?;
+//! let status = list.value_at(pointer.idx())?;
+//! assert_eq!(status, StatusValue::Revoked);
+//! assert!(!status.is_valid());
+//! #
+//! #     Ok(())
+//! # }
+//! ```
 
 use std::io::{self, Read, Write};
 
@@ -47,7 +74,9 @@ pub const STATUSLIST_JWT_TYP: &str = "statuslist+jwt";
 /// limit a small status-list JWT could fill the memory.
 pub const MAX_BITSTRING_BYTES: usize = 16 * 1024 * 1024;
 
+/// The reason why a status list, or an object that refers to one, cannot be read or written.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum StatusListError {
     /// A required field is missing from the payload.
     #[error("missing '{0}' in status_list")]
@@ -69,20 +98,35 @@ pub enum StatusListError {
     BitstringTooLarge,
     /// Slot index lies past the end of the bitstring.
     #[error("idx {idx} exceeds bitstring length ({slots} slots)")]
-    IdxOutOfRange { idx: u64, slots: u64 },
+    IdxOutOfRange {
+        /// The requested index.
+        idx: u64,
+        /// The number of slots.
+        slots: u64,
+    },
     /// `capacity * bits` is not a multiple of 8 (would leave a
     /// trailing partial byte).
     #[error("capacity {capacity} at bits={bits} does not align to whole bytes")]
-    InvalidCapacity { capacity: u64, bits: u8 },
+    InvalidCapacity {
+        /// The requested number of slots.
+        capacity: u64,
+        /// The width of a slot in bits.
+        bits: u8,
+    },
     /// A `StatusValue` does not fit in the list's `bits` width
     /// (e.g. `Suspended` or `Reserved(2..)` written to a 1-bit list).
     #[error("value {raw} does not fit in bits={bits}")]
-    ValueOutOfRange { raw: u8, bits: u8 },
+    ValueOutOfRange {
+        /// The number that stands for the value.
+        raw: u8,
+        /// The width of a slot in bits.
+        bits: u8,
+    },
 }
 
 /// Pointer at `payload.status.status_list` of an SD-JWT VC, identifying the
 /// status list to consult and the slot within it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusListPointer {
     // Issuer-supplied type tag, e.g. `"SwissTokenStatusList-1.0"`. Stored
     // verbatim; not interpreted by this crate (slot-width interpretation comes
@@ -96,6 +140,8 @@ pub struct StatusListPointer {
 }
 
 impl StatusListPointer {
+    /// Creates a pointer to slot `idx` of the list at `uri`. `type_` is usually
+    /// [`SWIYU_STATUS_LIST_TYPE`].
     pub fn new(type_: String, idx: u64, uri: String) -> Self {
         Self {
             type_: Some(type_),
@@ -104,14 +150,17 @@ impl StatusListPointer {
         }
     }
 
+    /// The type of the list, e.g. [`SWIYU_STATUS_LIST_TYPE`]. Trust statements leave it out.
     pub fn type_(&self) -> Option<&str> {
         self.type_.as_deref()
     }
 
+    /// The index of the slot, starting at 0.
     pub fn idx(&self) -> u64 {
         self.idx
     }
 
+    /// The URL of the status-list JWT.
     pub fn uri(&self) -> &str {
         &self.uri
     }
@@ -119,6 +168,10 @@ impl StatusListPointer {
 
 /// Parses the `status_list` object embedded inside an SD-JWT VC's
 /// `payload.status` claim. Requires `idx` and `uri`; `type` is optional.
+///
+/// # Errors
+///
+/// Returns [`StatusListError::MissingField`] or [`StatusListError::InvalidFieldType`].
 impl TryFrom<&Value> for StatusListPointer {
     type Error = StatusListError;
 
@@ -172,8 +225,11 @@ impl From<&StatusListPointer> for Value {
 /// `Valid` (0) and `Revoked` (1) appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusValue {
+    /// Neither revoked nor suspended (0).
     Valid,
+    /// Revoked for good (1).
     Revoked,
+    /// Not valid for now (2).
     Suspended,
     /// Any non-{0,1,2} value. Carries the raw bit pattern for diagnostics.
     Reserved(u8),
@@ -265,12 +321,14 @@ fn check_bits(bits: u8) -> Result<(), StatusListError> {
 }
 
 impl StatusList {
-    /// Constructs an all-zero status list of the given width and capacity.
+    /// Creates a list of `capacity` slots of `bits` bits, all [`Valid`][StatusValue::Valid].
     ///
-    /// `bits` must be 1 or 2; other widths are reserved by the IETF
-    /// draft and rejected here. `capacity * bits` must be a multiple
-    /// of 8 — partial trailing bytes are disallowed so that
-    /// [`Self::len`] always equals the capacity the caller asked for.
+    /// SWIYU uses [`SWIYU_STATUS_LIST_BITS`] and [`SWIYU_STATUS_LIST_CAPACITY`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatusListError::UnsupportedBits`] if `bits` is not 1 or 2, and
+    /// [`StatusListError::InvalidCapacity`] if the slots do not fill whole bytes.
     pub fn new(bits: u8, capacity: u64) -> Result<Self, StatusListError> {
         check_bits(bits)?;
         let total_bits = capacity
@@ -286,23 +344,23 @@ impl StatusList {
         })
     }
 
-    /// Wraps an already-decompressed bitstring. Use this when the bytes
-    /// have come from somewhere other than a JWT payload — e.g. a
-    /// database column on the issuer side. `bits` must be 1 or 2;
-    /// any `bytes.len()` is accepted and yields a list whose
-    /// [`Self::len`] is `bytes.len() * (8 / bits)`.
+    /// Creates a list from its decompressed bitstring, e.g. one saved with
+    /// [`as_bytes`][Self::as_bytes].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatusListError::UnsupportedBits`] if `bits` is not 1 or 2.
     pub fn from_raw(bits: u8, bytes: Vec<u8>) -> Result<Self, StatusListError> {
         check_bits(bits)?;
         Ok(Self { bits, bytes })
     }
 
+    /// The width of a slot in bits: 1 or 2.
     pub fn bits(&self) -> u8 {
         self.bits
     }
 
-    /// Borrowed view of the decompressed bitstring. Use when persisting
-    /// the list verbatim (e.g. writing the issuer-side `bitstring`
-    /// column) or computing a hash over the raw layout.
+    /// The decompressed bitstring, e.g. to save the list. See [`from_raw`][Self::from_raw].
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -314,12 +372,17 @@ impl StatusList {
         self.bytes.len() as u64 * slots_per_byte
     }
 
+    /// Whether the list has no slots.
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
     }
 
-    /// Reads the slot at `idx`. Errors with [`StatusListError::IdxOutOfRange`]
-    /// if `idx` lies past the end of the bitstring.
+    /// Reads the slot at `idx`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatusListError::IdxOutOfRange`] if the list has no such slot. Do not treat the
+    /// credential as valid in this case.
     pub fn value_at(&self, idx: u64) -> Result<StatusValue, StatusListError> {
         let raw = match self.bits {
             1 => {
@@ -351,12 +414,13 @@ impl StatusList {
         Ok(StatusValue::from_raw(raw, self.bits))
     }
 
-    /// Writes the slot at `idx`. Mirror of [`Self::value_at`].
+    /// Writes the slot at `idx`.
     ///
-    /// Errors with [`StatusListError::IdxOutOfRange`] for out-of-range
-    /// indices and with [`StatusListError::ValueOutOfRange`] when
-    /// `value` does not fit in the list's width (e.g. `Suspended` on a
-    /// 1-bit list).
+    /// # Errors
+    ///
+    /// Returns [`StatusListError::IdxOutOfRange`] if the list has no such slot, and
+    /// [`StatusListError::ValueOutOfRange`] if `value` does not fit in it, e.g.
+    /// [`Suspended`][StatusValue::Suspended] in a 1-bit list.
     pub fn set_at(&mut self, idx: u64, value: StatusValue) -> Result<(), StatusListError> {
         let raw = value.to_raw(self.bits)?;
         let slots = self.len();
@@ -385,11 +449,13 @@ impl StatusList {
     }
 }
 
-/// Parses the inner `status_list` object from a status-list JWT's
-/// payload: reads `bits` (default `1` per the IETF draft),
-/// base64url-decodes `lst`, and zlib-decompresses to obtain the raw
-/// bitstring of at most [`MAX_BITSTRING_BYTES`]. The caller is responsible
-/// for extracting `status_list` from the outer payload.
+/// Reads the `status_list` object of the payload of a status-list JWT. `bits` is 1 if it is
+/// missing.
+///
+/// # Errors
+///
+/// Returns a [`StatusListError`] if a field is missing or not valid, or if the decompressed list is
+/// longer than [`MAX_BITSTRING_BYTES`].
 impl TryFrom<&Value> for StatusList {
     type Error = StatusListError;
 
@@ -446,14 +512,10 @@ impl From<&StatusList> for Value {
     }
 }
 
-/// JOSE header for a status-list JWT (`application/statuslist+jwt`).
+/// The JOSE header of a status-list JWT.
 ///
-/// Producer side (issuer crate) builds one and emits it with
-/// `Value::from(&header)`; verifier side parses with
-/// `StatusListJwtHeader::try_from(&value)`. Application policy on
-/// `alg` and `kid` (e.g. requiring `ES256`, anchoring `kid` to a
-/// known issuer DID) lives in the consumer; this struct only owns
-/// the wire shape.
+/// Convert it from and to JSON with [`TryFrom<&Value>`][TryFrom] and [`From`]. The values are not
+/// checked: compare `typ` with [`STATUSLIST_JWT_TYP`], and `kid` with the expected issuer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusListJwtHeader {
     alg: String,
@@ -462,18 +524,22 @@ pub struct StatusListJwtHeader {
 }
 
 impl StatusListJwtHeader {
+    /// Creates a header. `typ` is usually [`STATUSLIST_JWT_TYP`].
     pub fn new(alg: String, typ: String, kid: String) -> Self {
         Self { alg, typ, kid }
     }
 
+    /// The signature algorithm, e.g. `ES256`.
     pub fn alg(&self) -> &str {
         &self.alg
     }
 
+    /// The type of the token.
     pub fn typ(&self) -> &str {
         &self.typ
     }
 
+    /// The id of the key that signed the token.
     pub fn kid(&self) -> &str {
         &self.kid
     }
@@ -518,16 +584,32 @@ impl From<&StatusListJwtHeader> for Value {
     }
 }
 
-/// Payload of a status-list JWT: the issuer DID, the registry URL the
-/// JWT is hosted at, the issued-at timestamp, optional expiry, and
-/// the `StatusList` itself.
+/// The payload of a status-list JWT.
 ///
-/// `From<&StatusListJwtPayload>` for `Value` produces the full
-/// payload object, with `status_list` set to the inner
-/// `{ "bits", "lst" }` shape `StatusList` already serialises to.
-/// `TryFrom<&Value>` is the inverse and replaces the hand-rolled
-/// `payload.get("status_list")` extraction the verifier would otherwise
-/// have to do.
+/// Convert it from and to JSON with [`TryFrom<&Value>`][TryFrom] and [`From`]. Whether the list has
+/// expired is for the caller to check.
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use serde_json::Value;
+/// use swiyu_core::statuslist::{StatusList, StatusListJwtPayload};
+///
+/// let payload = StatusListJwtPayload::new(
+///     "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com".into(),
+///     "https://status.example.com/list.jwt".into(),
+///     1_767_225_600,
+///     None,
+///     StatusList::new(2, 1024)?,
+/// );
+/// let claims = Value::from(&payload);
+/// let received = StatusListJwtPayload::try_from(&claims)?;
+/// assert_eq!(received.list().len(), 1024);
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct StatusListJwtPayload {
     iss: String,
@@ -538,6 +620,7 @@ pub struct StatusListJwtPayload {
 }
 
 impl StatusListJwtPayload {
+    /// Creates a payload from its claims, see the getters of the same names.
     pub fn new(iss: String, sub: String, iat: u64, exp: Option<u64>, list: StatusList) -> Self {
         Self {
             iss,
@@ -548,26 +631,32 @@ impl StatusListJwtPayload {
         }
     }
 
+    /// The DID of the issuer.
     pub fn iss(&self) -> &str {
         &self.iss
     }
 
+    /// The URL the JWT is published at.
     pub fn sub(&self) -> &str {
         &self.sub
     }
 
+    /// When the JWT was issued, in Unix seconds.
     pub fn iat(&self) -> u64 {
         self.iat
     }
 
+    /// When the JWT expires, in Unix seconds.
     pub fn exp(&self) -> Option<u64> {
         self.exp
     }
 
+    /// The status list.
     pub fn list(&self) -> &StatusList {
         &self.list
     }
 
+    /// Consumes the payload and returns the status list.
     pub fn into_list(self) -> StatusList {
         self.list
     }
@@ -1065,14 +1154,18 @@ mod tests {
         let original = StatusListJwtHeader::new(
             "ES256".to_string(),
             STATUSLIST_JWT_TYP.to_string(),
-            "did:webvh:abc:example.com#assert-key-01".to_string(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#assert-key-01"
+                .to_string(),
         );
         let value = Value::from(&original);
         let parsed = StatusListJwtHeader::try_from(&value).unwrap();
         assert_eq!(parsed, original);
         assert_eq!(parsed.alg(), "ES256");
         assert_eq!(parsed.typ(), STATUSLIST_JWT_TYP);
-        assert_eq!(parsed.kid(), "did:webvh:abc:example.com#assert-key-01");
+        assert_eq!(
+            parsed.kid(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#assert-key-01"
+        );
     }
 
     #[test]
@@ -1099,7 +1192,7 @@ mod tests {
         list.set_at(5, StatusValue::Revoked).unwrap();
 
         let original = StatusListJwtPayload::new(
-            "did:webvh:abc:example.com".to_string(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com".to_string(),
             "https://status-reg.example.com/lists/abc.jwt".to_string(),
             1_700_000_000,
             Some(1_800_000_000),
@@ -1107,7 +1200,10 @@ mod tests {
         );
         let value = Value::from(&original);
         let parsed = StatusListJwtPayload::try_from(&value).unwrap();
-        assert_eq!(parsed.iss(), "did:webvh:abc:example.com");
+        assert_eq!(
+            parsed.iss(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
         assert_eq!(parsed.sub(), "https://status-reg.example.com/lists/abc.jwt");
         assert_eq!(parsed.iat(), 1_700_000_000);
         assert_eq!(parsed.exp(), Some(1_800_000_000));

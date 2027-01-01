@@ -784,7 +784,10 @@ mod tests {
         let statement = TrustStatement::Identity(statement(json!({})));
         assert!(check_subject(&statement, &did(SUBJECT)).passed());
         assert!(matches!(
-            check_subject(&statement, &did("did:webvh:QmOther:actor.example.com")),
+            check_subject(
+                &statement,
+                &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com")
+            ),
             Check::Fail(_)
         ));
     }
@@ -797,7 +800,7 @@ mod tests {
         let mut context = VerifyContext::new(Client::new());
         let report = verify_one(
             &statement,
-            &did("did:webvh:QmOther:trust.example.com"),
+            &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com"),
             Some(&did(SUBJECT)),
             1_800_000_000,
             &mut context,
@@ -925,7 +928,7 @@ mod tests {
     #[test]
     fn subject_is_only_checked_against_an_expected_did() {
         let (key, mut context) = trusted_issuer();
-        let other = "did:webvh:QmOther:actor.example.com";
+        let other = "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
         let statement = verification_query(json!({ "sub": other }), &key);
 
         assert!(!verify(&statement, &mut context).unwrap().passed());
@@ -1080,8 +1083,14 @@ mod tests {
             check_compliance(&did(SUBJECT), &list, &did(ISSUER), NOW, &mut context).unwrap()
         };
 
-        assert!(check(&["did:webvh:QmOther:actor.example.com"]).passed());
-        let listed = check(&["did:webvh:QmOther:actor.example.com", SUBJECT]);
+        assert!(
+            check(&["did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com"])
+                .passed()
+        );
+        let listed = check(&[
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com",
+            SUBJECT,
+        ]);
         assert!(!listed.passed());
         assert_eq!(
             listed.message(),
@@ -1116,7 +1125,9 @@ mod tests {
             "https://status.example.com/1.jwt",
             &key,
         ));
-        args.trust_issuer = Some(did("did:webvh:QmOther:trust.example.com"));
+        args.trust_issuer = Some(did(
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
+        ));
         assert!(matches!(
             verify_jwt(args.jwt.as_deref().unwrap(), Some(&did(SUBJECT)), &args),
             Err(TrustError::ListHasNoSubject)
@@ -1189,7 +1200,9 @@ mod tests {
     // The statements name another issuer than expected, so nothing is fetched.
     #[test]
     fn a_jwt_needs_only_the_issuer_of_its_type() {
-        let other_issuer = Some(did("did:webvh:QmOther:trust.example.com"));
+        let other_issuer = Some(did(
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
+        ));
         let query = build_verification_query_jwt("age", json!({}), &generate_ecdsa_key_pair().0);
         let identity = build_identity_statement_jwt(SUBJECT, json!({}));
         let args = |jwt: &str, trust_issuer, transparency_issuer| VerifyArgs {
@@ -1227,7 +1240,9 @@ mod tests {
         let mut args = verify_args();
         args.did = None;
         args.jwt_file = Some(path.clone());
-        args.transparency_issuer = Some(did("did:webvh:QmOther:trust.example.com"));
+        args.transparency_issuer = Some(did(
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
+        ));
         let jwt = build_verification_query_jwt("age", json!({}), &generate_ecdsa_key_pair().0);
         fs::write(&path, format!("{jwt}\n")).unwrap();
 

@@ -1,15 +1,56 @@
-pub mod public_keys;
-pub use public_keys::{KeyUse, PublicKey, PublicKeyJWK, PublicKeyMultibase};
+//! DID documents: the public keys of a DID and what each of them may be used for.
+//!
+//! A [`DIDDoc`] is part of every entry of a DID log; [`DIDLog::did_doc`][crate::DIDLog::did_doc]
+//! returns the current one. It declares its keys as [`VerificationMethod`]s and refers to them from
+//! a [`VerificationRelationship`]. To check a signature, look the key up with
+//! [`DIDDoc::method_for`], which finds it only if the document allows it for that purpose.
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
+//! use swiyu_core::diddoc::public_keys::P256PublicKey;
+//! use swiyu_core::diddoc::{DIDDoc, DocumentKey, VerificationRelationship};
+//! use swiyu_core::DID;
+//!
+//! # let authentication_key = P256PublicKey { x: [1; 32], y: [2; 32] };
+//! # let assertion_key = P256PublicKey { x: [3; 32], y: [4; 32] };
+//! let did: DID = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com".parse()?;
+//! let document = DIDDoc::new_with_key_ids(
+//!     &did,
+//!     DocumentKey {
+//!         key_id: "auth-key-01".into(),
+//!         public_key: authentication_key,
+//!     },
+//!     DocumentKey {
+//!         key_id: "assert-key-02".into(),
+//!         public_key: assertion_key,
+//!     },
+//! );
+//!
+//! let key_id = format!("{did}#assert-key-02");
+//! assert!(document
+//!     .method_for(VerificationRelationship::AssertionMethod, &key_id)
+//!     .is_some());
+//! assert!(document
+//!     .method_for(VerificationRelationship::Authentication, &key_id)
+//!     .is_none());
+//! #
+//! #     Ok(())
+//! # }
+//! ```
 
-use public_keys::{ECKey, P256PublicKey};
+pub mod public_keys;
+pub use public_keys::{KeyUse, PublicKey, PublicKeyJwk, PublicKeyMultibase};
+
+use public_keys::{EcKey, P256PublicKey};
 use serde_json::{Map, Value, json};
 use std::str::FromStr;
 
 use crate::did::DID;
 use crate::key_role::{ASSERTION_KEY_ID_STEM, AUTHENTICATION_KEY_ID_STEM};
-use crate::multibase::MultibaseError;
 
-pub type DIDDocResult<T> = Result<T, DIDDocError>;
+pub use crate::multibase::MultibaseError;
 
 /// `profile_version` of DID documents in the Swiss profile for `did:webvh`.
 pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
@@ -17,20 +58,29 @@ pub const SWISS_PROFILE_ANCHOR: &str = "swiss-profile-anchor:1.0.0";
 /// Verification method `type` of a key given as `publicKeyJwk`.
 pub const JSON_WEB_KEY_2020: &str = "JsonWebKey2020";
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+/// The reason why a JSON value or a key is not valid in a DID document.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub enum DIDDocError {
+    /// The required field given as value is missing.
     #[error("missing required field: {0}")]
     MissingField(String),
+    /// A field has the wrong JSON type. The value says which one.
     #[error("invalid field type: {0}")]
     InvalidFieldType(String),
+    /// A value has the right JSON type but is not valid. The value says why.
     #[error("invalid format: {0}")]
     InvalidFormat(String),
+    /// A public key is not a multibase string.
     #[error("invalid multibase key: {0}")]
     Multibase(#[source] MultibaseError),
 }
 
 /// A cryptographic key or other mechanism used to authenticate or prove control of a DID subject.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// To verify a signature with it, convert it to a [`VerifyingKey`][crate::jws::VerifyingKey].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerificationMethod {
     id: String,
     type_: String,
@@ -41,6 +91,7 @@ pub struct VerificationMethod {
 }
 
 impl VerificationMethod {
+    /// Creates a verification method. `type_` is its `type`, e.g. [`JSON_WEB_KEY_2020`].
     pub fn new(id: String, type_: String, controller: String, public_key: PublicKey) -> Self {
         Self {
             id,
@@ -50,26 +101,31 @@ impl VerificationMethod {
         }
     }
 
+    /// The DID URL of the method: `<DID>#<key id>`.
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    /// The `type`, e.g. [`JSON_WEB_KEY_2020`].
     pub fn type_(&self) -> &str {
         &self.type_
     }
 
+    /// The DID that controls the key.
     pub fn controller(&self) -> &str {
         &self.controller
     }
 
+    /// The public key.
     pub fn public_key(&self) -> &PublicKey {
         &self.public_key
     }
 }
 
 /// A verification method that is either embedded inline or referenced by DID URL.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerificationMethodOrRef {
+    /// A verification method that is declared in place.
     Embedded(Box<VerificationMethod>),
     /// A DID URL pointing to a verification method declared elsewhere in the document.
     Reference(String),
@@ -79,7 +135,9 @@ pub enum VerificationMethodOrRef {
 /// verification methods may be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerificationRelationship {
+    /// For proving control of the DID.
     Authentication,
+    /// For signing credentials and statements.
     AssertionMethod,
 }
 
@@ -94,7 +152,7 @@ impl VerificationRelationship {
 }
 
 /// A network endpoint through which the DID subject can be reached or interacted with.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
     id: String,
     type_: Vec<String>,
@@ -102,6 +160,7 @@ pub struct Service {
 }
 
 impl Service {
+    /// Creates a service. `type_` are the values of its `type`.
     pub fn new(id: String, type_: Vec<String>, service_endpoint: Value) -> Self {
         Self {
             id,
@@ -110,21 +169,55 @@ impl Service {
         }
     }
 
+    /// The `id` of the service.
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    /// The values of `type`.
     pub fn type_(&self) -> &[String] {
         &self.type_
     }
 
+    /// The `serviceEndpoint`: a URL, an object or a list of them.
     pub fn service_endpoint(&self) -> &Value {
         &self.service_endpoint
     }
 }
 
+/// A public key of a DID document with its key id, e.g. `assert-key-01`.
+///
+/// See the [module][self] for an example.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentKey {
+    /// The name of the key within the document, used in the id of the verification method and as
+    /// JWK `kid`.
+    pub key_id: String,
+    /// The public key.
+    pub public_key: P256PublicKey,
+}
+
+impl DocumentKey {
+    // The key id is both the fragment of the verification method id and the JWK `kid`.
+    fn into_verification_method(self, did: &DID) -> VerificationMethod {
+        let id = format!("{did}#{}", self.key_id);
+        let jwk = EcKey::from_p256_coordinates(&self.public_key.x, &self.public_key.y)
+            .with_kid(self.key_id);
+        VerificationMethod::new(
+            id,
+            JSON_WEB_KEY_2020.into(),
+            did.to_string(),
+            PublicKey::Jwk(Box::new(PublicKeyJwk::Ec(jwk))),
+        )
+    }
+}
+
 /// A DID Document as defined by the W3C DID 1.0 data model.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Convert it from and to JSON with [`TryFrom<&Value>`][TryFrom] and [`From`]. See the
+/// [module][self] for an example.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub struct DIDDoc {
     // The JSON-LD context(s). `None` omits `@context`, as the Swiss
     // profile for `did:webvh` does.
@@ -172,16 +265,20 @@ impl DIDDoc {
     ) -> Self {
         Self::new_with_key_ids(
             did,
-            authentication,
-            assertion,
-            &format!("{AUTHENTICATION_KEY_ID_STEM}-01"),
-            &format!("{ASSERTION_KEY_ID_STEM}-01"),
+            DocumentKey {
+                key_id: format!("{AUTHENTICATION_KEY_ID_STEM}-01"),
+                public_key: *authentication,
+            },
+            DocumentKey {
+                key_id: format!("{ASSERTION_KEY_ID_STEM}-01"),
+                public_key: *assertion,
+            },
         )
     }
 
     /// Constructs a `did:webvh` DID document in the Swiss profile: no
     /// `@context`, `profile_version` set to [`SWISS_PROFILE_ANCHOR`], and two
-    /// `JsonWebKey2020` P-256 verification methods named by the given key ids
+    /// `JsonWebKey2020` P-256 verification methods named by their key ids
     /// (used as both the fragment of the verification method id and the JWK
     /// `kid`), referenced from `authentication` and `assertionMethod`.
     ///
@@ -189,38 +286,20 @@ impl DIDDoc {
     /// `parameters.updateKeys` of the DID log entry.
     pub fn new_with_key_ids(
         did: &DID,
-        authentication: &P256PublicKey,
-        assertion: &P256PublicKey,
-        authentication_key_id: &str,
-        assertion_key_id: &str,
+        authentication: DocumentKey,
+        assertion: DocumentKey,
     ) -> Self {
-        let auth_vm_id = format!("{did}#{authentication_key_id}");
-        let assert_vm_id = format!("{did}#{assertion_key_id}");
-
-        let auth_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
-            ECKey::from_p256_coordinates(&authentication.x, &authentication.y)
-                .with_kid(authentication_key_id.into()),
-        )));
-        let assert_key = PublicKey::Jwk(Box::new(PublicKeyJWK::EC(
-            ECKey::from_p256_coordinates(&assertion.x, &assertion.y)
-                .with_kid(assertion_key_id.into()),
-        )));
+        let authentication = authentication.into_verification_method(did);
+        let assertion = assertion.into_verification_method(did);
+        let authentication_reference =
+            VerificationMethodOrRef::Reference(authentication.id().to_string());
+        let assertion_reference = VerificationMethodOrRef::Reference(assertion.id().to_string());
 
         let mut doc = DIDDoc::new(did.to_string())
-            .add_verification_method(VerificationMethod::new(
-                auth_vm_id.clone(),
-                JSON_WEB_KEY_2020.into(),
-                did.to_string(),
-                auth_key,
-            ))
-            .add_verification_method(VerificationMethod::new(
-                assert_vm_id.clone(),
-                JSON_WEB_KEY_2020.into(),
-                did.to_string(),
-                assert_key,
-            ))
-            .add_authentication(VerificationMethodOrRef::Reference(auth_vm_id))
-            .add_assertion_method(VerificationMethodOrRef::Reference(assert_vm_id));
+            .add_verification_method(authentication)
+            .add_verification_method(assertion)
+            .add_authentication(authentication_reference)
+            .add_assertion_method(assertion_reference);
         doc.context = None;
         doc.profile_version = Some(SWISS_PROFILE_ANCHOR.into());
         doc
@@ -256,42 +335,52 @@ impl DIDDoc {
         self
     }
 
+    /// The DID the document describes.
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    /// The Swiss profile the document follows, e.g. [`SWISS_PROFILE_ANCHOR`].
     pub fn profile_version(&self) -> Option<&str> {
         self.profile_version.as_deref()
     }
 
+    /// Other identifiers of the DID subject (`alsoKnownAs`).
     pub fn also_known_as(&self) -> &[String] {
         &self.also_known_as
     }
 
+    /// The DIDs that may change the document, if it names any.
     pub fn controller(&self) -> &[String] {
         &self.controller
     }
 
+    /// The keys the document declares (`verificationMethod`), whatever they may be used for.
     pub fn verification_method(&self) -> &[VerificationMethod] {
         &self.verification_method
     }
 
+    /// The `authentication` entries. See [`methods_for`][Self::methods_for] to get the keys.
     pub fn authentication(&self) -> &[VerificationMethodOrRef] {
         &self.authentication
     }
 
+    /// The `assertionMethod` entries. See [`methods_for`][Self::methods_for] to get the keys.
     pub fn assertion_method(&self) -> &[VerificationMethodOrRef] {
         &self.assertion_method
     }
 
+    /// The `keyAgreement` entries.
     pub fn key_agreement(&self) -> &[VerificationMethodOrRef] {
         &self.key_agreement
     }
 
+    /// The `capabilityInvocation` entries.
     pub fn capability_invocation(&self) -> &[VerificationMethodOrRef] {
         &self.capability_invocation
     }
 
+    /// The `capabilityDelegation` entries.
     pub fn capability_delegation(&self) -> &[VerificationMethodOrRef] {
         &self.capability_delegation
     }
@@ -338,13 +427,15 @@ impl DIDDoc {
             .find(|method| method.id() == id)
     }
 
+    /// The services.
     pub fn service(&self) -> &[Service] {
         &self.service
     }
 }
 
-/// Serialises a `DIDDoc` to JSON as described in
-/// <https://www.w3.org/TR/did-1.0/#production-0>.
+/// Serialises a `DIDDoc` to JSON as described in the [DID specification][production].
+///
+/// [production]: https://www.w3.org/TR/did-1.0/#production-0
 impl From<DIDDoc> for Value {
     fn from(doc: DIDDoc) -> Self {
         let mut map = Map::new();
@@ -396,10 +487,15 @@ impl From<DIDDoc> for Value {
     }
 }
 
-/// Parses a `DIDDoc` from an already-parsed JSON-LD value.
+/// Parses a DID document from JSON as described in the [DID specification][consumption]. Fields
+/// that are not modelled are ignored.
 ///
-/// Expects the JSON-LD representation described in
-/// <https://www.w3.org/TR/did-1.0/#consumption-0>.
+/// # Errors
+///
+/// Returns a [`DIDDocError`] if the value is not an object, has no `id`, or a modelled field is not
+/// valid.
+///
+/// [consumption]: https://www.w3.org/TR/did-1.0/#consumption-0
 impl TryFrom<&Value> for DIDDoc {
     type Error = DIDDocError;
 
@@ -495,7 +591,7 @@ fn string_or_array_value(values: &[String]) -> Value {
 // --- parsing helpers ---
 // pub(super) so that public_keys.rs can call them without duplicating the logic.
 
-pub(super) fn required_string(obj: &Map<String, Value>, key: &str) -> DIDDocResult<String> {
+pub(super) fn required_string(obj: &Map<String, Value>, key: &str) -> Result<String, DIDDocError> {
     obj.get(key)
         .ok_or_else(|| DIDDocError::MissingField(key.into()))?
         .as_str()
@@ -503,7 +599,10 @@ pub(super) fn required_string(obj: &Map<String, Value>, key: &str) -> DIDDocResu
         .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be a string")))
 }
 
-pub(super) fn optional_string(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Option<String>> {
+pub(super) fn optional_string(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, DIDDocError> {
     match obj.get(key) {
         None => Ok(None),
         Some(v) => v
@@ -516,7 +615,7 @@ pub(super) fn optional_string(obj: &Map<String, Value>, key: &str) -> DIDDocResu
 pub(super) fn optional_string_array(
     obj: &Map<String, Value>,
     key: &str,
-) -> DIDDocResult<Option<Vec<String>>> {
+) -> Result<Option<Vec<String>>, DIDDocError> {
     let arr = match obj.get(key) {
         None => return Ok(None),
         Some(v) => v
@@ -530,12 +629,12 @@ pub(super) fn optional_string_array(
                 DIDDocError::InvalidFieldType(format!("'{key}' elements must be strings"))
             })
         })
-        .collect::<DIDDocResult<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, DIDDocError>>()?;
     Ok(Some(strings))
 }
 
 // Accepts a string or an array of strings; always returns Vec.
-fn string_or_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<String>> {
+fn string_or_array(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, DIDDocError> {
     match obj.get(key) {
         None => Ok(Vec::new()),
         Some(Value::String(s)) => Ok(vec![s.clone()]),
@@ -553,7 +652,10 @@ fn string_or_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<Stri
     }
 }
 
-fn parse_vm_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<VerificationMethod>> {
+fn parse_vm_array(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> Result<Vec<VerificationMethod>, DIDDocError> {
     let arr = match obj.get(key) {
         None => return Ok(Vec::new()),
         Some(v) => v
@@ -566,7 +668,7 @@ fn parse_vm_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<Verif
 fn parse_vm_or_ref_array(
     obj: &Map<String, Value>,
     key: &str,
-) -> DIDDocResult<Vec<VerificationMethodOrRef>> {
+) -> Result<Vec<VerificationMethodOrRef>, DIDDocError> {
     let arr = match obj.get(key) {
         None => return Ok(Vec::new()),
         Some(v) => v
@@ -576,7 +678,7 @@ fn parse_vm_or_ref_array(
     arr.iter().map(VerificationMethodOrRef::try_from).collect()
 }
 
-fn parse_service_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<Service>> {
+fn parse_service_array(obj: &Map<String, Value>, key: &str) -> Result<Vec<Service>, DIDDocError> {
     let arr = match obj.get(key) {
         None => return Ok(Vec::new()),
         Some(v) => v
@@ -589,7 +691,7 @@ fn parse_service_array(obj: &Map<String, Value>, key: &str) -> DIDDocResult<Vec<
 impl TryFrom<&Value> for VerificationMethod {
     type Error = DIDDocError;
 
-    fn try_from(v: &Value) -> DIDDocResult<Self> {
+    fn try_from(v: &Value) -> Result<Self, DIDDocError> {
         let obj = v.as_object().ok_or_else(|| {
             DIDDocError::InvalidFieldType("verification method must be an object".into())
         })?;
@@ -597,7 +699,7 @@ impl TryFrom<&Value> for VerificationMethod {
         let type_ = required_string(obj, "type")?;
         let controller = required_string(obj, "controller")?;
         let public_key = if let Some(jwk) = obj.get("publicKeyJwk") {
-            PublicKey::Jwk(Box::new(PublicKeyJWK::try_from(jwk)?))
+            PublicKey::Jwk(Box::new(PublicKeyJwk::try_from(jwk)?))
         } else if let Some(mb) = obj.get("publicKeyMultibase").and_then(|v| v.as_str()) {
             PublicKey::Multibase(PublicKeyMultibase::from_str(mb)?)
         } else {
@@ -617,7 +719,7 @@ impl TryFrom<&Value> for VerificationMethod {
 impl TryFrom<&Value> for VerificationMethodOrRef {
     type Error = DIDDocError;
 
-    fn try_from(v: &Value) -> DIDDocResult<Self> {
+    fn try_from(v: &Value) -> Result<Self, DIDDocError> {
         if let Some(s) = v.as_str() {
             Ok(VerificationMethodOrRef::Reference(s.to_string()))
         } else {
@@ -631,7 +733,7 @@ impl TryFrom<&Value> for VerificationMethodOrRef {
 impl TryFrom<&Value> for Service {
     type Error = DIDDocError;
 
-    fn try_from(v: &Value) -> DIDDocResult<Self> {
+    fn try_from(v: &Value) -> Result<Self, DIDDocError> {
         let obj = v
             .as_object()
             .ok_or_else(|| DIDDocError::InvalidFieldType("service must be an object".into()))?;
@@ -647,7 +749,7 @@ impl TryFrom<&Value> for Service {
                         )
                     })
                 })
-                .collect::<DIDDocResult<Vec<_>>>()?,
+                .collect::<Result<Vec<_>, DIDDocError>>()?,
             Some(_) => {
                 return Err(DIDDocError::InvalidFieldType(
                     "service 'type' must be a string or array of strings".into(),
@@ -675,13 +777,13 @@ mod tests {
     fn sample_doc_json() -> Value {
         json!({
             "@context": ["https://www.w3.org/ns/did/v1"],
-            "id": "did:webvh:abc123:example.com",
+            "id": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
             "alsoKnownAs": ["https://example.com/user/alice"],
-            "controller": "did:webvh:abc123:example.com",
+            "controller": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
             "verificationMethod": [{
-                "id": "did:webvh:abc123:example.com#key-1",
+                "id": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1",
                 "type": "JsonWebKey2020",
-                "controller": "did:webvh:abc123:example.com",
+                "controller": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                 "publicKeyJwk": {
                     "kty": "OKP",
                     "crv": "Ed25519",
@@ -689,16 +791,16 @@ mod tests {
                 }
             }],
             "authentication": [
-                "did:webvh:abc123:example.com#key-1",
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1",
                 {
-                    "id": "did:webvh:abc123:example.com#key-2",
+                    "id": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-2",
                     "type": "Ed25519VerificationKey2020",
-                    "controller": "did:webvh:abc123:example.com",
+                    "controller": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                     "publicKeyMultibase": "z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
                 }
             ],
             "service": [{
-                "id": "did:webvh:abc123:example.com#linked-domain",
+                "id": "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#linked-domain",
                 "type": "LinkedDomains",
                 "serviceEndpoint": "https://example.com"
             }]
@@ -708,9 +810,15 @@ mod tests {
     #[test]
     fn parse_full_doc() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
-        assert_eq!(doc.id(), "did:webvh:abc123:example.com");
+        assert_eq!(
+            doc.id(),
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
         assert_eq!(doc.also_known_as(), &["https://example.com/user/alice"]);
-        assert_eq!(doc.controller(), &["did:webvh:abc123:example.com"]);
+        assert_eq!(
+            doc.controller(),
+            &["did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"]
+        );
         assert_eq!(doc.verification_method().len(), 1);
         assert_eq!(doc.authentication().len(), 2);
         assert_eq!(doc.service().len(), 1);
@@ -720,9 +828,15 @@ mod tests {
     fn parse_verification_method_jwk() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         let vm = &doc.verification_method()[0];
-        assert_eq!(vm.id(), "did:webvh:abc123:example.com#key-1");
+        assert_eq!(
+            vm.id(),
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1"
+        );
         assert_eq!(vm.type_(), "JsonWebKey2020");
-        assert_eq!(vm.controller(), "did:webvh:abc123:example.com");
+        assert_eq!(
+            vm.controller(),
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
         let PublicKey::Jwk(jwk) = vm.public_key() else {
             panic!("expected Jwk");
         };
@@ -749,7 +863,7 @@ mod tests {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         assert!(matches!(
             &doc.authentication()[0],
-            VerificationMethodOrRef::Reference(s) if s == "did:webvh:abc123:example.com#key-1"
+            VerificationMethodOrRef::Reference(s) if s == "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1"
         ));
         assert!(matches!(
             &doc.authentication()[1],
@@ -768,8 +882,8 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "did:webvh:abc123:example.com#key-1",
-                "did:webvh:abc123:example.com#key-2"
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1",
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-2"
             ]
         );
         assert!(
@@ -782,13 +896,20 @@ mod tests {
     fn verification_method_by_id_finds_declared_methods_only() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         let method = doc
-            .verification_method_by_id("did:webvh:abc123:example.com#key-1")
+            .verification_method_by_id(
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1",
+            )
             .unwrap();
-        assert_eq!(method.id(), "did:webvh:abc123:example.com#key-1");
+        assert_eq!(
+            method.id(),
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1"
+        );
         // key-2 is embedded in `authentication`, not declared in `verificationMethod`.
         assert!(
-            doc.verification_method_by_id("did:webvh:abc123:example.com#key-2")
-                .is_none()
+            doc.verification_method_by_id(
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-2"
+            )
+            .is_none()
         );
     }
 
@@ -796,8 +917,8 @@ mod tests {
     fn method_for_finds_only_methods_of_the_relationship() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         for id in [
-            "did:webvh:abc123:example.com#key-1",
-            "did:webvh:abc123:example.com#key-2",
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1",
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-2",
         ] {
             let method = doc.method_for(VerificationRelationship::Authentication, id);
             assert_eq!(method.unwrap().id(), id);
@@ -810,9 +931,12 @@ mod tests {
 
     #[test]
     fn methods_for_skips_dangling_references() {
-        let doc = DIDDoc::new("did:webvh:abc123:example.com".into()).add_authentication(
-            VerificationMethodOrRef::Reference("did:webvh:abc123:example.com#missing".into()),
-        );
+        let doc = DIDDoc::new(
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com".into(),
+        )
+        .add_authentication(VerificationMethodOrRef::Reference(
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#missing".into(),
+        ));
         assert!(
             doc.methods_for(VerificationRelationship::Authentication)
                 .is_empty()
@@ -823,7 +947,10 @@ mod tests {
     fn parse_service() {
         let doc = DIDDoc::try_from(&sample_doc_json()).unwrap();
         let svc = &doc.service()[0];
-        assert_eq!(svc.id(), "did:webvh:abc123:example.com#linked-domain");
+        assert_eq!(
+            svc.id(),
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#linked-domain"
+        );
         assert_eq!(svc.type_(), &["LinkedDomains"]);
         assert_eq!(svc.service_endpoint(), "https://example.com");
     }
@@ -831,7 +958,7 @@ mod tests {
     #[test]
     fn document_without_context_round_trips_without_context() {
         let v = json!({
-            "id": "did:webvh:abc:example.com",
+            "id": "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
             "profile_version": "swiss-profile-anchor:1.0.0",
         });
         let doc = DIDDoc::try_from(&v).unwrap();
@@ -841,7 +968,9 @@ mod tests {
 
     #[test]
     fn new_genesis_follows_the_swiss_profile() {
-        let did = &DID::from_str("did:webvh:QmScid:example.com").unwrap();
+        let did =
+            &DID::from_str("did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap();
         let doc = DIDDoc::new_genesis(did, &fixture_p256(), &fixture_p256());
         let value = Value::from(doc);
 
@@ -885,11 +1014,19 @@ mod tests {
 
     #[test]
     fn new_constructor() {
-        let doc = DIDDoc::new("did:webvh:abc:example.com".into());
-        assert_eq!(doc.id(), "did:webvh:abc:example.com");
+        let doc = DIDDoc::new(
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com".into(),
+        );
+        assert_eq!(
+            doc.id(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
         assert!(doc.service().is_empty());
         let v = Value::from(doc);
-        assert_eq!(v["id"], "did:webvh:abc:example.com");
+        assert_eq!(
+            v["id"],
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
         assert!(v.get("service").is_none());
     }
 
@@ -905,7 +1042,9 @@ mod tests {
 
     #[test]
     fn new_genesis_embeds_did_and_two_verification_methods() {
-        let did = &DID::from_str("did:webvh:abc:example.com").unwrap();
+        let did =
+            &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap();
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
@@ -920,7 +1059,9 @@ mod tests {
 
     #[test]
     fn new_genesis_does_not_embed_authorized_key() {
-        let did = &DID::from_str("did:webvh:abc:example.com").unwrap();
+        let did =
+            &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap();
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
@@ -935,7 +1076,9 @@ mod tests {
 
     #[test]
     fn new_genesis_uses_p256_jwk_for_both_keys() {
-        let did = &DID::from_str("did:webvh:abc:example.com").unwrap();
+        let did =
+            &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap();
         let auth = fixture_p256();
         let assertion = fixture_p256();
 
@@ -1033,16 +1176,20 @@ mod tests {
             "capabilityInvocation",
             "capabilityDelegation",
         ] {
-            document[relationship] =
-                json!([format!("did:webvh:abc123:example.com#{relationship}")]);
+            document[relationship] = json!([format!(
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#{relationship}"
+            )]);
         }
-        document["controller"] = json!(["did:webvh:abc123:a.com", "did:webvh:abc123:b.com"]);
+        document["controller"] = json!([
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:a.com",
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:b.com"
+        ]);
 
         let parsed = DIDDoc::try_from(&document).unwrap();
 
         let reference = |relationship: &str| {
             VerificationMethodOrRef::Reference(format!(
-                "did:webvh:abc123:example.com#{relationship}"
+                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#{relationship}"
             ))
         };
         assert_eq!(parsed.assertion_method(), [reference("assertionMethod")]);

@@ -20,7 +20,9 @@ pub const PROTECTED_VERIFICATION_AUTHORIZATION_TYP: &str =
 /// validity period and the revocation status are the caller's to check, and so
 /// are the content rules, see [`check_content`][Self::check_content].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ProtectedVerificationAuthorization {
+    /// The parts all statements have: issuer, validity period and signature.
     pub envelope: StatementEnvelope,
     /// The DID of the verifier.
     pub sub: DID,
@@ -34,6 +36,10 @@ impl ProtectedVerificationAuthorization {
     /// Checks the rule of the Trust Protocol that the statement names at least
     /// one field. Not part of parsing, so that a statement breaking it can still
     /// be shown.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatementContentError::NoAuthorizedField`] if it names none.
     pub fn check_content(&self) -> Result<(), StatementContentError> {
         if self.authorized_fields.is_empty() {
             return Err(StatementContentError::NoAuthorizedField);
@@ -65,7 +71,7 @@ mod tests {
 
     fn payload() -> Value {
         json!({
-            "sub": "did:webvh:QmVerifier:verifier.example.com",
+            "sub": "did:webvh:QmVerifierxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:verifier.example.com",
             "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
             "iat": 1690360968u64,
             "exp": 1753432968u64,
@@ -79,7 +85,7 @@ mod tests {
             "typ": PROTECTED_VERIFICATION_AUTHORIZATION_TYP,
             "profile_version": "swiss-profile-trust:1.0.0",
             "alg": "ES256",
-            "kid": "did:webvh:QmIssuer:trust.example.com#assert-key-01",
+            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01",
         });
         let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
         format!("{}.{}.c2ln", encode(&header), encode(payload)).parse()

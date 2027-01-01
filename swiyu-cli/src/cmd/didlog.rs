@@ -111,6 +111,7 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
 // ---------------------------------------------------------------------------
 // Loading
 
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub(crate) struct PersistedDIDLog {
     // The entries exactly as persisted. Serialising `log` again would sort the keys
     // and normalise whitespace, which changes the bytes of logs written by
@@ -122,6 +123,7 @@ pub(crate) struct PersistedDIDLog {
     pub(crate) source_path: Option<PathBuf>,
 }
 
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub(crate) enum DIDLogSource {
     // Fetched over HTTPS; the log must verify as this DID.
     Did(DID),
@@ -566,7 +568,10 @@ mod tests {
     #[test]
     fn did_and_input_cannot_be_combined() {
         let (_directory, store, input) = store_and_log();
-        let did = DIDTarget::from_str("did:webvh:abc123:example.com").unwrap();
+        let did = DIDTarget::from_str(
+            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
+        )
+        .unwrap();
         assert!(matches!(
             DIDLogSource::from_args(&store, Some(did), Some(input)),
             Err(LogError::AmbiguousSource)

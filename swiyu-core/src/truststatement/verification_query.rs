@@ -34,20 +34,27 @@ const REQUEST_TYPE_DCQL: &str = "DCQL";
 /// validity period are the caller's to check, and so are the content rules, see
 /// [`check_content`][Self::check_content].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct VerificationQueryPublicStatement {
+    /// The parts all statements have: issuer, validity period and signature.
     pub envelope: StatementEnvelope,
     /// The DID of the verifier.
     pub sub: DID,
+    /// The short name of the purpose the verifier asks for.
     pub purpose_name: LocalizedText,
+    /// Why the verifier asks.
     pub purpose_description: LocalizedText,
+    /// What the verifier asks for.
     pub request: VerificationRequest,
 }
 
 /// The presentation request a verification query public statement is about.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct VerificationRequest {
     /// The OpenID4VP `scope` by which presentation requests refer to the query.
     pub scope: String,
+    /// The credentials and claims asked for.
     pub query: DcqlQuery,
 }
 
@@ -55,7 +62,9 @@ pub struct VerificationRequest {
 /// received.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Value")]
+#[non_exhaustive]
 pub struct DcqlQuery {
+    /// The queries for single credentials.
     pub credentials: Vec<CredentialQuery>,
     /// The complete query, with the members that are not modelled, such as
     /// `credential_sets`.
@@ -76,10 +85,15 @@ impl TryFrom<Value> for DcqlQuery {
     }
 }
 
+/// The query for one credential in a [`DcqlQuery`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct CredentialQuery {
+    /// The name of this query within the DCQL query.
     pub id: String,
+    /// The format of the credential, e.g. `dc+sd-jwt`.
     pub format: String,
+    /// What the credential must be.
     #[serde(default)]
     pub meta: CredentialQueryMeta,
     /// The requested claims. Empty if the query names none.
@@ -87,15 +101,20 @@ pub struct CredentialQuery {
     pub claims: Vec<ClaimQuery>,
 }
 
+/// The `meta` object of a [`CredentialQuery`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct CredentialQueryMeta {
     /// The accepted credential types.
     #[serde(default)]
     pub vct_values: Vec<String>,
 }
 
+/// The query for one claim in a [`CredentialQuery`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct ClaimQuery {
+    /// Where the claim is in the credential.
     pub path: ClaimPath,
 }
 
@@ -104,12 +123,15 @@ pub struct ClaimQuery {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ClaimPath(pub Vec<ClaimPathElement>);
 
+/// One step of a [`ClaimPath`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum ClaimPathElement {
+    /// The member of an object with this name.
     Name(String),
+    /// The element of an array at this index, starting at 0.
     Index(u64),
-    /// `null` in the query.
+    /// All elements of an array. Written as `null` in the query.
     AllElements,
 }
 
@@ -127,38 +149,80 @@ impl fmt::Display for ClaimPath {
     }
 }
 
-/// Checks the rules of the Trust Protocol for the content of a verification
-/// query public statement, published or yet to be submitted: the length of the
-/// texts, and that every credential query names a credential type.
-pub fn check_verification_query_content(
-    purpose_name: &LocalizedText,
-    purpose_description: &LocalizedText,
-    query: &DcqlQuery,
-) -> Result<(), StatementContentError> {
-    purpose_name.check_length("purpose_name", PURPOSE_NAME_MAX_CHARS)?;
-    purpose_description.check_length("purpose_description", PURPOSE_DESCRIPTION_MAX_CHARS)?;
-    if query.credentials.is_empty() {
-        return Err(StatementContentError::NoCredentialQuery);
-    }
-    for credential in &query.credentials {
-        if credential.meta.vct_values.is_empty() {
-            return Err(StatementContentError::NoCredentialType(
-                credential.id.clone(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 impl VerificationQueryPublicStatement {
-    /// See [`check_verification_query_content`]. Not part of parsing, so that a
-    /// statement breaking the rules can still be shown.
+    /// Checks the content of this statement, see [`check_draft`][Self::check_draft]. Not part of
+    /// parsing, so that a statement breaking the rules can still be shown.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StatementContentError`] if the content breaks a rule.
     pub fn check_content(&self) -> Result<(), StatementContentError> {
-        check_verification_query_content(
+        Self::check_draft(
             &self.purpose_name,
             &self.purpose_description,
             &self.request.query,
         )
+    }
+
+    /// Checks the rules of the Trust Protocol for the content of a statement that is yet to be
+    /// submitted: the length of the texts, and that every credential query names a credential
+    /// type.
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// #
+    /// # fn main() -> Result<(), Box<dyn Error>> {
+    /// use std::collections::BTreeMap;
+    ///
+    /// use serde_json::json;
+    /// use swiyu_core::truststatement::{
+    ///     DcqlQuery, LocalizedText, VerificationQueryPublicStatement,
+    /// };
+    ///
+    /// let purpose_name = LocalizedText {
+    ///     default: "Age check".into(),
+    ///     localized: BTreeMap::new(),
+    /// };
+    /// let purpose_description = LocalizedText {
+    ///     default: "We check that you are at least 18 years old.".into(),
+    ///     localized: BTreeMap::new(),
+    /// };
+    /// let query = DcqlQuery::try_from(json!({
+    ///     "credentials": [{
+    ///         "id": "id-card",
+    ///         "format": "dc+sd-jwt",
+    ///         "meta": { "vct_values": ["urn:example:id-card"] },
+    ///         "claims": [{ "path": ["age_over_18"] }],
+    ///     }],
+    /// }))?;
+    /// VerificationQueryPublicStatement::check_draft(&purpose_name, &purpose_description, &query)?;
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatementContentError::TextTooLong`], [`StatementContentError::NoCredentialQuery`]
+    /// or [`StatementContentError::NoCredentialType`].
+    pub fn check_draft(
+        purpose_name: &LocalizedText,
+        purpose_description: &LocalizedText,
+        query: &DcqlQuery,
+    ) -> Result<(), StatementContentError> {
+        purpose_name.check_length("purpose_name", PURPOSE_NAME_MAX_CHARS)?;
+        purpose_description.check_length("purpose_description", PURPOSE_DESCRIPTION_MAX_CHARS)?;
+        if query.credentials.is_empty() {
+            return Err(StatementContentError::NoCredentialQuery);
+        }
+        for credential in &query.credentials {
+            if credential.meta.vct_values.is_empty() {
+                return Err(StatementContentError::NoCredentialType(
+                    credential.id.clone(),
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -199,7 +263,7 @@ mod tests {
 
     fn payload() -> Value {
         json!({
-            "sub": "did:webvh:QmVerifier:verifier.example.com",
+            "sub": "did:webvh:QmVerifierxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:verifier.example.com",
             "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
             "iat": 1690360968u64,
             "exp": 1753432968u64,
@@ -227,7 +291,7 @@ mod tests {
             "typ": VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
             "profile_version": "swiss-profile-trust:1.0.0",
             "alg": "ES256",
-            "kid": "did:webvh:QmIssuer:transparency.example.com#assert-key-01",
+            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:transparency.example.com#assert-key-01",
         });
         let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
         format!("{}.{}.c2ln", encode(&header), encode(payload)).parse()

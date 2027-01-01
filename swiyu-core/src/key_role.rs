@@ -1,3 +1,5 @@
+//! The roles of the keys of a DID, and the key ids that name them. See [`KeyRole`] for an example.
+
 use std::fmt;
 
 use crate::diddoc::VerificationRelationship;
@@ -7,24 +9,34 @@ pub const AUTHENTICATION_KEY_ID_STEM: &str = "auth-key";
 /// Stem of the key ids of assertion keys: `assert-key-01`, `assert-key-02`, …
 pub const ASSERTION_KEY_ID_STEM: &str = "assert-key";
 
-/// The role a key pair plays for a DID-based issuer.
+/// The role a key pair plays for a DID. Every DID has one key per role.
 ///
-/// Every issuer holds three private keys, one per role.
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use swiyu_core::KeyRole;
+/// use swiyu_core::diddoc::VerificationRelationship;
 ///
-/// - `Authorized` — signs DID log entries (e.g. the
-///   `DataIntegrityStatement` for `did:webvh`).
-/// - `Authentication` — its public key is embedded in DID log entries
-///   for the DID's `authentication` verification relationship.
-/// - `Assertion` — signs verifiable credentials issued by the DID
-///   (corresponds to the `assertionMethod` verification relationship).
+/// let role = KeyRole::from_key_id("assert-key-02").ok_or("not a key id of this crate")?;
+/// assert_eq!(role, KeyRole::Assertion);
+/// assert_eq!(role.relationship(), Some(VerificationRelationship::AssertionMethod));
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyRole {
+    /// Signs the entries of the DID log. An Ed25519 key.
     Authorized,
+    /// Proves control of the DID. A P-256 key.
     Authentication,
+    /// Signs credentials and statements. A P-256 key.
     Assertion,
 }
 
 impl KeyRole {
+    /// All roles.
     pub const ALL: [KeyRole; 3] = [Self::Authorized, Self::Authentication, Self::Assertion];
 
     /// The role whose key a DID document key id like `assert-key-02` names:

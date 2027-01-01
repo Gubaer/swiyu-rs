@@ -1,8 +1,9 @@
-//! Public key types for DID verification methods.
+//! Public keys in DID documents.
 //!
-//! Provides [`PublicKeyJWK`] (RFC 7517/7518) and [`PublicKeyMultibase`] (base58btc multibase),
-//! which are the two key representations used in W3C DID documents. Both are wrapped by the
-//! [`PublicKey`] enum, which is embedded in every [`super::VerificationMethod`].
+//! A [`PublicKey`] is either a [`PublicKeyJwk`] (RFC 7517 and 7518) or a [`PublicKeyMultibase`]. To
+//! verify a signature with one, convert it to a [`VerifyingKey`][crate::jws::VerifyingKey]. See
+//! [`P256PublicKey`] and [`PublicKeyMultibase::from_ed25519_bytes`] for examples with the two key
+//! types of SWIYU.
 
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::{Error as EcdsaError, VerifyingKey as EcdsaVerifyingKey};
@@ -10,7 +11,7 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use std::str::FromStr;
 
-use super::{DIDDocError, DIDDocResult};
+use super::DIDDocError;
 
 /// JWK `crv` of P-256 keys.
 pub const CURVE_P256: &str = "P-256";
@@ -19,7 +20,7 @@ pub const CURVE_ED25519: &str = "Ed25519";
 use crate::multibase::{decode_base58btc, encode_base58btc};
 
 /// Intended use of a JWK key (RFC 7517 §4.2).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyUse {
     /// Key is used for digital signature or MAC operations (`"sig"`).
     Sig,
@@ -30,7 +31,7 @@ pub enum KeyUse {
 impl FromStr for KeyUse {
     type Err = DIDDocError;
 
-    fn from_str(s: &str) -> DIDDocResult<Self> {
+    fn from_str(s: &str) -> Result<Self, DIDDocError> {
         match s {
             "sig" => Ok(Self::Sig),
             "enc" => Ok(Self::Enc),
@@ -50,15 +51,19 @@ impl fmt::Display for KeyUse {
     }
 }
 
+/// The reason why an [`EcKey`] is not a P-256 public key.
 #[derive(Debug, thiserror::Error)]
-pub enum ECKeyError {
+#[non_exhaustive]
+pub enum EcKeyError {
     /// The key's curve is not P-256.
     #[error("unsupported curve '{0}' (expected 'P-256')")]
     UnsupportedCurve(String),
     /// `x` or `y` is not valid base64url.
     #[error("JWK '{component}' not base64url: {source}")]
     InvalidCoordinate {
+        /// The name of the coordinate, `x` or `y`.
         component: &'static str,
+        /// The underlying error.
         #[source]
         source: base64::DecodeError,
     },
@@ -68,8 +73,10 @@ pub enum ECKeyError {
 }
 
 /// Elliptic Curve public key (`kty = "EC"`). Curves: "P-256", "P-384", "P-521".
-#[derive(Debug, Clone, PartialEq)]
-pub struct ECKey {
+///
+/// See [`P256PublicKey`] for how to get the coordinates of a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcKey {
     crv: String,
     x: String,
     y: String,
@@ -79,7 +86,7 @@ pub struct ECKey {
     kid: Option<String>,
 }
 
-impl ECKey {
+impl EcKey {
     /// Creates an EC public key. `crv` is the curve name (e.g. `"P-256"`), `x` and `y` are the
     /// base64url-encoded public point coordinates.
     pub fn new(crv: String, x: String, y: String) -> Self {
@@ -105,8 +112,8 @@ impl ECKey {
     ///
     /// # See also
     ///
-    /// [`ECKey::with_kid`] to set the key ID after construction.
-    pub fn from_p256_coordinates(x_bytes: &[u8], y_bytes: &[u8]) -> Self {
+    /// [`EcKey::with_kid`] to set the key ID after construction.
+    pub fn from_p256_coordinates(x_bytes: &[u8; 32], y_bytes: &[u8; 32]) -> Self {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
         Self::new(
             CURVE_P256.into(),
@@ -115,14 +122,17 @@ impl ECKey {
         )
     }
 
+    /// The name of the curve, e.g. `P-256` or `Ed25519`.
     pub fn crv(&self) -> &str {
         &self.crv
     }
 
+    /// The base64url-encoded x coordinate.
     pub fn x(&self) -> &str {
         &self.x
     }
 
+    /// The base64url-encoded y coordinate.
     pub fn y(&self) -> &str {
         &self.y
     }
@@ -157,10 +167,10 @@ impl ECKey {
     }
 }
 
-impl TryFrom<&Map<String, Value>> for ECKey {
+impl TryFrom<&Map<String, Value>> for EcKey {
     type Error = DIDDocError;
 
-    fn try_from(obj: &Map<String, Value>) -> DIDDocResult<Self> {
+    fn try_from(obj: &Map<String, Value>) -> Result<Self, DIDDocError> {
         Ok(Self {
             crv: super::required_string(obj, "crv")?,
             x: super::required_string(obj, "x")?,
@@ -173,8 +183,8 @@ impl TryFrom<&Map<String, Value>> for ECKey {
     }
 }
 
-impl From<ECKey> for Value {
-    fn from(key: ECKey) -> Self {
+impl From<EcKey> for Value {
+    fn from(key: EcKey) -> Self {
         let mut map = Map::new();
         map.insert("kty".into(), json!("EC"));
         map.insert("crv".into(), Value::String(key.crv));
@@ -187,30 +197,30 @@ impl From<ECKey> for Value {
 
 /// Decodes a JWK EC key as a `p256::ecdsa::VerifyingKey`.
 ///
-/// Returns [`ECKeyError::UnsupportedCurve`] if `crv` is not `"P-256"`,
-/// [`ECKeyError::InvalidCoordinate`] if `x` or `y` is not valid base64url,
-/// and [`ECKeyError::InvalidPublicKey`] if the SEC1 uncompressed point is
+/// Returns [`EcKeyError::UnsupportedCurve`] if `crv` is not `"P-256"`,
+/// [`EcKeyError::InvalidCoordinate`] if `x` or `y` is not valid base64url,
+/// and [`EcKeyError::InvalidPublicKey`] if the SEC1 uncompressed point is
 /// rejected by the `p256` crate (wrong length, point not on curve, etc.).
-impl TryFrom<&ECKey> for EcdsaVerifyingKey {
-    type Error = ECKeyError;
+impl TryFrom<&EcKey> for EcdsaVerifyingKey {
+    type Error = EcKeyError;
 
-    fn try_from(key: &ECKey) -> Result<Self, Self::Error> {
+    fn try_from(key: &EcKey) -> Result<Self, Self::Error> {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
         if key.crv != CURVE_P256 {
-            return Err(ECKeyError::UnsupportedCurve(key.crv.clone()));
+            return Err(EcKeyError::UnsupportedCurve(key.crv.clone()));
         }
         let x_bytes =
             URL_SAFE_NO_PAD
                 .decode(&key.x)
-                .map_err(|source| ECKeyError::InvalidCoordinate {
+                .map_err(|source| EcKeyError::InvalidCoordinate {
                     component: "x",
                     source,
                 })?;
         let y_bytes =
             URL_SAFE_NO_PAD
                 .decode(&key.y)
-                .map_err(|source| ECKeyError::InvalidCoordinate {
+                .map_err(|source| EcKeyError::InvalidCoordinate {
                     component: "y",
                     source,
                 })?;
@@ -218,13 +228,13 @@ impl TryFrom<&ECKey> for EcdsaVerifyingKey {
         sec1.push(0x04); // uncompressed-point prefix
         sec1.extend_from_slice(&x_bytes);
         sec1.extend_from_slice(&y_bytes);
-        EcdsaVerifyingKey::from_sec1_bytes(&sec1).map_err(ECKeyError::InvalidPublicKey)
+        EcdsaVerifyingKey::from_sec1_bytes(&sec1).map_err(EcKeyError::InvalidPublicKey)
     }
 }
 
 /// Octet Key Pair public key (`kty = "OKP"`). Curves: "Ed25519", "X25519".
-#[derive(Debug, Clone, PartialEq)]
-pub struct OKPKey {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OkpKey {
     crv: String,
     x: String,
     use_: Option<KeyUse>,
@@ -233,7 +243,7 @@ pub struct OKPKey {
     kid: Option<String>,
 }
 
-impl OKPKey {
+impl OkpKey {
     /// Creates an OKP public key. `crv` is the curve name (e.g. `"Ed25519"`), `x` is the
     /// base64url-encoded public key value.
     pub fn new(crv: String, x: String) -> Self {
@@ -259,10 +269,12 @@ impl OKPKey {
         Self::new(CURVE_ED25519.into(), URL_SAFE_NO_PAD.encode(key_bytes))
     }
 
+    /// The name of the curve, e.g. `P-256` or `Ed25519`.
     pub fn crv(&self) -> &str {
         &self.crv
     }
 
+    /// The base64url-encoded public key.
     pub fn x(&self) -> &str {
         &self.x
     }
@@ -291,10 +303,10 @@ impl OKPKey {
     }
 }
 
-impl TryFrom<&Map<String, Value>> for OKPKey {
+impl TryFrom<&Map<String, Value>> for OkpKey {
     type Error = DIDDocError;
 
-    fn try_from(obj: &Map<String, Value>) -> DIDDocResult<Self> {
+    fn try_from(obj: &Map<String, Value>) -> Result<Self, DIDDocError> {
         Ok(Self {
             crv: super::required_string(obj, "crv")?,
             x: super::required_string(obj, "x")?,
@@ -306,8 +318,8 @@ impl TryFrom<&Map<String, Value>> for OKPKey {
     }
 }
 
-impl From<OKPKey> for Value {
-    fn from(key: OKPKey) -> Self {
+impl From<OkpKey> for Value {
+    fn from(key: OkpKey) -> Self {
         let mut map = Map::new();
         map.insert("kty".into(), json!("OKP"));
         map.insert("crv".into(), Value::String(key.crv));
@@ -318,8 +330,8 @@ impl From<OKPKey> for Value {
 }
 
 /// RSA public key (`kty = "RSA"`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct RSAKey {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RsaKey {
     n: String,
     e: String,
     use_: Option<KeyUse>,
@@ -328,7 +340,7 @@ pub struct RSAKey {
     kid: Option<String>,
 }
 
-impl RSAKey {
+impl RsaKey {
     /// Creates an RSA public key. `n` is the base64url-encoded modulus and `e` the public exponent.
     pub fn new(n: String, e: String) -> Self {
         Self {
@@ -375,10 +387,10 @@ impl RSAKey {
     }
 }
 
-impl TryFrom<&Map<String, Value>> for RSAKey {
+impl TryFrom<&Map<String, Value>> for RsaKey {
     type Error = DIDDocError;
 
-    fn try_from(obj: &Map<String, Value>) -> DIDDocResult<Self> {
+    fn try_from(obj: &Map<String, Value>) -> Result<Self, DIDDocError> {
         Ok(Self {
             n: super::required_string(obj, "n")?,
             e: super::required_string(obj, "e")?,
@@ -390,8 +402,8 @@ impl TryFrom<&Map<String, Value>> for RSAKey {
     }
 }
 
-impl From<RSAKey> for Value {
-    fn from(key: RSAKey) -> Self {
+impl From<RsaKey> for Value {
+    fn from(key: RsaKey) -> Self {
         let mut map = Map::new();
         map.insert("kty".into(), json!("RSA"));
         map.insert("n".into(), Value::String(key.n));
@@ -402,62 +414,65 @@ impl From<RSAKey> for Value {
 }
 
 /// Public key in JWK format (RFC 7517/7518), public key material only.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PublicKeyJWK {
-    EC(ECKey),
-    OKP(OKPKey),
-    RSA(RSAKey),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublicKeyJwk {
+    /// An elliptic curve key, e.g. P-256.
+    Ec(EcKey),
+    /// An octet key pair, e.g. Ed25519.
+    Okp(OkpKey),
+    /// An RSA key.
+    Rsa(RsaKey),
 }
 
-impl PublicKeyJWK {
+impl PublicKeyJwk {
     /// Creates an EC public key. `crv` is the curve name (e.g. `"P-256"`), `x` and `y` are the
     /// base64url-encoded public point coordinates.
     pub fn new_ec(crv: String, x: String, y: String) -> Self {
-        Self::EC(ECKey::new(crv, x, y))
+        Self::Ec(EcKey::new(crv, x, y))
     }
 
     /// Creates an OKP public key. `crv` is the curve name (e.g. `"Ed25519"`), `x` is the
     /// base64url-encoded public key value.
     pub fn new_okp(crv: String, x: String) -> Self {
-        Self::OKP(OKPKey::new(crv, x))
+        Self::Okp(OkpKey::new(crv, x))
     }
 
     /// Creates an RSA public key. `n` is the base64url-encoded modulus and `e` the public exponent.
     pub fn new_rsa(n: String, e: String) -> Self {
-        Self::RSA(RSAKey::new(n, e))
+        Self::Rsa(RsaKey::new(n, e))
     }
 
     /// Returns the key type: `"EC"`, `"OKP"`, or `"RSA"`.
     pub fn kty(&self) -> &str {
         match self {
-            Self::EC(_) => "EC",
-            Self::OKP(_) => "OKP",
-            Self::RSA(_) => "RSA",
+            Self::Ec(_) => "EC",
+            Self::Okp(_) => "OKP",
+            Self::Rsa(_) => "RSA",
         }
     }
 
     /// Returns the curve name. Present for EC and OKP keys; `None` for RSA.
     pub fn crv(&self) -> Option<&str> {
         match self {
-            Self::EC(key) => Some(key.crv()),
-            Self::OKP(key) => Some(key.crv()),
-            Self::RSA(_) => None,
+            Self::Ec(key) => Some(key.crv()),
+            Self::Okp(key) => Some(key.crv()),
+            Self::Rsa(_) => None,
         }
     }
 
     /// Returns the x coordinate / public key value. Present for EC and OKP keys; `None` for RSA.
     pub fn x(&self) -> Option<&str> {
         match self {
-            Self::EC(key) => Some(key.x()),
-            Self::OKP(key) => Some(key.x()),
-            Self::RSA(_) => None,
+            Self::Ec(key) => Some(key.x()),
+            Self::Okp(key) => Some(key.x()),
+            Self::Rsa(_) => None,
         }
     }
 
     /// Returns the y coordinate. Present for EC keys only.
     pub fn y(&self) -> Option<&str> {
         match self {
-            Self::EC(key) => Some(key.y()),
+            Self::Ec(key) => Some(key.y()),
             _ => None,
         }
     }
@@ -465,7 +480,7 @@ impl PublicKeyJWK {
     /// Returns the RSA modulus. Present for RSA keys only.
     pub fn n(&self) -> Option<&str> {
         match self {
-            Self::RSA(key) => Some(key.n()),
+            Self::Rsa(key) => Some(key.n()),
             _ => None,
         }
     }
@@ -473,7 +488,7 @@ impl PublicKeyJWK {
     /// Returns the RSA public exponent. Present for RSA keys only.
     pub fn e(&self) -> Option<&str> {
         match self {
-            Self::RSA(key) => Some(key.e()),
+            Self::Rsa(key) => Some(key.e()),
             _ => None,
         }
     }
@@ -481,9 +496,9 @@ impl PublicKeyJWK {
     /// Returns the intended use of the key. Corresponds to the `use` field in RFC 7517 §4.2.
     pub fn use_(&self) -> Option<KeyUse> {
         match self {
-            Self::EC(key) => key.use_(),
-            Self::OKP(key) => key.use_(),
-            Self::RSA(key) => key.use_(),
+            Self::Ec(key) => key.use_(),
+            Self::Okp(key) => key.use_(),
+            Self::Rsa(key) => key.use_(),
         }
     }
 
@@ -491,9 +506,9 @@ impl PublicKeyJWK {
     /// Corresponds to the `key_ops` field in RFC 7517 §4.3.
     pub fn key_ops(&self) -> Option<&[String]> {
         match self {
-            Self::EC(key) => key.key_ops(),
-            Self::OKP(key) => key.key_ops(),
-            Self::RSA(key) => key.key_ops(),
+            Self::Ec(key) => key.key_ops(),
+            Self::Okp(key) => key.key_ops(),
+            Self::Rsa(key) => key.key_ops(),
         }
     }
 
@@ -501,9 +516,9 @@ impl PublicKeyJWK {
     /// Corresponds to the `alg` field in RFC 7517 §4.4.
     pub fn alg(&self) -> Option<&str> {
         match self {
-            Self::EC(key) => key.alg(),
-            Self::OKP(key) => key.alg(),
-            Self::RSA(key) => key.alg(),
+            Self::Ec(key) => key.alg(),
+            Self::Okp(key) => key.alg(),
+            Self::Rsa(key) => key.alg(),
         }
     }
 
@@ -511,19 +526,19 @@ impl PublicKeyJWK {
     /// Corresponds to the `kid` field in RFC 7517 §4.5.
     pub fn kid(&self) -> Option<&str> {
         match self {
-            Self::EC(key) => key.kid(),
-            Self::OKP(key) => key.kid(),
-            Self::RSA(key) => key.kid(),
+            Self::Ec(key) => key.kid(),
+            Self::Okp(key) => key.kid(),
+            Self::Rsa(key) => key.kid(),
         }
     }
 }
 
-impl From<PublicKeyJWK> for Value {
-    fn from(jwk: PublicKeyJWK) -> Self {
+impl From<PublicKeyJwk> for Value {
+    fn from(jwk: PublicKeyJwk) -> Self {
         match jwk {
-            PublicKeyJWK::EC(key) => Value::from(key),
-            PublicKeyJWK::OKP(key) => Value::from(key),
-            PublicKeyJWK::RSA(key) => Value::from(key),
+            PublicKeyJwk::Ec(key) => Value::from(key),
+            PublicKeyJwk::Okp(key) => Value::from(key),
+            PublicKeyJwk::Rsa(key) => Value::from(key),
         }
     }
 }
@@ -538,22 +553,28 @@ impl From<PublicKeyJWK> for Value {
 /// # Example
 ///
 /// ```
-/// use swiyu_core::diddoc::{PublicKeyJWK, DIDDocError};
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
 /// use serde_json::json;
+/// use swiyu_core::diddoc::{DIDDocError, PublicKeyJwk};
 ///
 /// let v = json!({
 ///     "kty": "OKP",
 ///     "crv": "Ed25519",
 ///     "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
 /// });
-/// let jwk = PublicKeyJWK::try_from(&v).unwrap();
+/// let jwk = PublicKeyJwk::try_from(&v)?;
 /// assert_eq!(jwk.kty(), "OKP");
 /// assert_eq!(jwk.crv(), Some("Ed25519"));
 ///
 /// let bad = json!({ "kty": "oct", "k": "secret" });
-/// assert!(matches!(PublicKeyJWK::try_from(&bad), Err(DIDDocError::InvalidFormat(_))));
+/// assert!(matches!(PublicKeyJwk::try_from(&bad), Err(DIDDocError::InvalidFormat(_))));
+/// #
+/// #     Ok(())
+/// # }
 /// ```
-impl TryFrom<&Value> for PublicKeyJWK {
+impl TryFrom<&Value> for PublicKeyJwk {
     type Error = DIDDocError;
 
     fn try_from(v: &Value) -> Result<Self, Self::Error> {
@@ -562,9 +583,9 @@ impl TryFrom<&Value> for PublicKeyJWK {
         })?;
         let kty = super::required_string(obj, "kty")?;
         match kty.as_str() {
-            "EC" => Ok(Self::EC(ECKey::try_from(obj)?)),
-            "OKP" => Ok(Self::OKP(OKPKey::try_from(obj)?)),
-            "RSA" => Ok(Self::RSA(RSAKey::try_from(obj)?)),
+            "EC" => Ok(Self::Ec(EcKey::try_from(obj)?)),
+            "OKP" => Ok(Self::Okp(OkpKey::try_from(obj)?)),
+            "RSA" => Ok(Self::Rsa(RsaKey::try_from(obj)?)),
             other => Err(DIDDocError::InvalidFormat(format!(
                 "unsupported JWK key type '{other}'; expected 'EC', 'OKP', or 'RSA'"
             ))),
@@ -576,7 +597,7 @@ const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
 
 /// Public key encoded as a multibase string. Only base58btc encoding (prefix `z`) is supported,
 /// as used by `Ed25519VerificationKey2020` and similar suites in DID documents.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicKeyMultibase {
     key: Vec<u8>,
 }
@@ -589,7 +610,26 @@ impl PublicKeyMultibase {
     }
 
     /// Creates a `PublicKeyMultibase` for an Ed25519 public key by prefixing the 32-byte
-    /// raw key with the Ed25519 multicodec identifier (`0xed 0x01`).
+    /// raw key with the Ed25519 multicodec identifier (`0xed 0x01`). Its string form is the
+    /// [multikey][multikey] of the key.
+    ///
+    /// [multikey]: https://www.w3.org/TR/vc-di-eddsa/
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use swiyu_core::diddoc::PublicKeyMultibase;
+    ///
+    /// // In practice, key_bytes comes from Ed25519VerifyingKey::as_bytes().
+    /// let key_bytes: [u8; 32] = [
+    ///     0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7,
+    ///     0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
+    ///     0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25,
+    ///     0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
+    /// ];
+    /// let multikey = PublicKeyMultibase::from_ed25519_bytes(&key_bytes).to_string();
+    /// assert_eq!(multikey, "z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw");
+    /// ```
     pub fn from_ed25519_bytes(key_bytes: &[u8; 32]) -> Self {
         let mut bytes = Vec::with_capacity(MULTICODEC_ED25519.len() + key_bytes.len());
         bytes.extend_from_slice(&MULTICODEC_ED25519);
@@ -597,6 +637,7 @@ impl PublicKeyMultibase {
         Self { key: bytes }
     }
 
+    /// The decoded bytes, including the multicodec identifier of the key type.
     pub fn raw_key(&self) -> &[u8] {
         &self.key
     }
@@ -648,47 +689,46 @@ impl TryFrom<&PublicKeyMultibase> for Ed25519VerifyingKey {
 /// base64url encoding) for the `Authentication` and `Assertion`
 /// keys embedded in DID documents. The `Authorized` key uses
 /// Ed25519 and is encoded as a multikey string instead — see
-/// [`ed25519_verifying_key_to_multikey`].
+/// [`from_ed25519_bytes`][PublicKeyMultibase::from_ed25519_bytes].
+///
+/// Whether the coordinates are a point on the curve is not checked.
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use swiyu_core::diddoc::public_keys::P256PublicKey;
+/// use swiyu_core::p256::ecdsa::SigningKey;
+///
+/// // Use a random key in practice.
+/// let signing_key = SigningKey::from_slice(&[7; 32])?;
+/// let point = signing_key.verifying_key().to_sec1_point(false);
+/// let public_key = P256PublicKey {
+///     x: (*point.x().ok_or("the point has no x")?).into(),
+///     y: (*point.y().ok_or("the point has no y")?).into(),
+/// };
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct P256PublicKey {
+    /// The x coordinate, big-endian.
     pub x: [u8; 32],
+    /// The y coordinate, big-endian.
     pub y: [u8; 32],
 }
 
-/// Encodes a raw Ed25519 public key as a multikey string using base58btc encoding,
-/// as specified in the [Multikey data integrity cryptosuite][multikey].
-///
-/// [multikey]: https://www.w3.org/TR/vc-di-eddsa/
-///
-/// # Example
-///
-/// ```
-/// use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-///
-/// // In practice, key_bytes comes from Ed25519VerifyingKey::as_bytes().
-/// let key_bytes: [u8; 32] = [
-///     0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7,
-///     0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
-///     0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25,
-///     0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
-/// ];
-/// let multikey = ed25519_verifying_key_to_multikey(&key_bytes);
-/// assert_eq!(multikey, "z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw");
-/// ```
-pub fn ed25519_verifying_key_to_multikey(key_bytes: &[u8; 32]) -> String {
-    PublicKeyMultibase::from_ed25519_bytes(key_bytes).to_string()
-}
-
 /// The public key material of a verification method.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PublicKey {
     /// Public key in JWK format (RFC 7517). Must not contain private key material.
-    Jwk(Box<PublicKeyJWK>),
+    Jwk(Box<PublicKeyJwk>),
     /// Public key as a base58btc multibase string (prefix `z`).
     Multibase(PublicKeyMultibase),
 }
 
-fn parse_key_use(obj: &Map<String, Value>) -> DIDDocResult<Option<KeyUse>> {
+fn parse_key_use(obj: &Map<String, Value>) -> Result<Option<KeyUse>, DIDDocError> {
     match obj.get("use") {
         None => Ok(None),
         Some(v) => {
@@ -732,7 +772,7 @@ mod tests {
     #[test]
     fn ed25519_multikey_encoding() {
         let key_bytes = [0x42u8; 32];
-        let multikey = ed25519_verifying_key_to_multikey(&key_bytes);
+        let multikey = PublicKeyMultibase::from_ed25519_bytes(&key_bytes).to_string();
 
         assert!(multikey.starts_with('z'));
 
@@ -744,7 +784,7 @@ mod tests {
     #[test]
     fn ed25519_multikey_decodes_to_the_encoded_key() {
         let key = Ed25519SigningKey::from_bytes(&[7u8; 32]).verifying_key();
-        let multikey = ed25519_verifying_key_to_multikey(key.as_bytes());
+        let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
 
         let multibase = PublicKeyMultibase::from_str(&multikey).unwrap();
         let expected_bytes = [&MULTICODEC_ED25519[..], key.as_bytes()].concat();
@@ -771,7 +811,7 @@ mod tests {
 
     #[test]
     fn ec_key_from_p256_coordinates() {
-        let key = ECKey::from_p256_coordinates(&[0x01u8; 32], &[0x02u8; 32]);
+        let key = EcKey::from_p256_coordinates(&[0x01u8; 32], &[0x02u8; 32]);
         assert_eq!(key.crv(), "P-256");
         assert_eq!(key.x(), "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE");
         assert_eq!(key.y(), "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI");
@@ -780,7 +820,7 @@ mod tests {
 
     #[test]
     fn ec_key_with_kid() {
-        let key = ECKey::from_p256_coordinates(&[0x01u8; 32], &[0x02u8; 32])
+        let key = EcKey::from_p256_coordinates(&[0x01u8; 32], &[0x02u8; 32])
             .with_kid("assert-key-01".into());
         assert_eq!(key.kid(), Some("assert-key-01"));
     }
@@ -797,7 +837,7 @@ mod tests {
         let point = verifying.to_sec1_point(false);
         let x_bytes = point.x().unwrap();
         let y_bytes = point.y().unwrap();
-        let key = ECKey::from_p256_coordinates(x_bytes, y_bytes);
+        let key = EcKey::from_p256_coordinates(x_bytes.as_ref(), y_bytes.as_ref());
 
         let recovered = VerifyingKey::try_from(&key).unwrap();
         assert_eq!(&recovered, verifying);
@@ -805,18 +845,18 @@ mod tests {
 
     #[test]
     fn p256_verifying_key_try_from_ec_key_rejects_wrong_curve() {
-        let key = ECKey::new("P-384".into(), "x".into(), "y".into());
+        let key = EcKey::new("P-384".into(), "x".into(), "y".into());
         let err = EcdsaVerifyingKey::try_from(&key).unwrap_err();
-        assert!(matches!(err, ECKeyError::UnsupportedCurve(c) if c == "P-384"));
+        assert!(matches!(err, EcKeyError::UnsupportedCurve(c) if c == "P-384"));
     }
 
     #[test]
     fn p256_verifying_key_try_from_ec_key_rejects_invalid_base64() {
-        let key = ECKey::new("P-256".into(), "!!!not-base64".into(), "y".into());
+        let key = EcKey::new("P-256".into(), "!!!not-base64".into(), "y".into());
         let err = EcdsaVerifyingKey::try_from(&key).unwrap_err();
         assert!(matches!(
             err,
-            ECKeyError::InvalidCoordinate { component: "x", .. }
+            EcKeyError::InvalidCoordinate { component: "x", .. }
         ));
     }
 
@@ -833,7 +873,7 @@ mod tests {
     #[test]
     fn jwk_okp_roundtrip() {
         let v = json!({ "kty": "OKP", "crv": "Ed25519", "x": "abc123" });
-        let jwk = PublicKeyJWK::try_from(&v).unwrap();
+        let jwk = PublicKeyJwk::try_from(&v).unwrap();
         assert_eq!(jwk.kty(), "OKP");
         assert_eq!(jwk.crv(), Some("Ed25519"));
         assert_eq!(jwk.x(), Some("abc123"));
@@ -845,7 +885,7 @@ mod tests {
     #[test]
     fn jwk_ec_roundtrip() {
         let v = json!({ "kty": "EC", "crv": "P-256", "x": "xval", "y": "yval" });
-        let jwk = PublicKeyJWK::try_from(&v).unwrap();
+        let jwk = PublicKeyJwk::try_from(&v).unwrap();
         assert_eq!(jwk.kty(), "EC");
         assert_eq!(jwk.crv(), Some("P-256"));
         assert_eq!(jwk.x(), Some("xval"));
@@ -857,7 +897,7 @@ mod tests {
     #[test]
     fn jwk_rsa_roundtrip() {
         let v = json!({ "kty": "RSA", "n": "modulus", "e": "AQAB" });
-        let jwk = PublicKeyJWK::try_from(&v).unwrap();
+        let jwk = PublicKeyJwk::try_from(&v).unwrap();
         assert_eq!(jwk.kty(), "RSA");
         assert_eq!(jwk.n(), Some("modulus"));
         assert_eq!(jwk.e(), Some("AQAB"));
@@ -869,7 +909,7 @@ mod tests {
     fn jwk_unknown_kty() {
         let v = json!({ "kty": "oct", "k": "secret" });
         assert!(matches!(
-            PublicKeyJWK::try_from(&v).unwrap_err(),
+            PublicKeyJwk::try_from(&v).unwrap_err(),
             DIDDocError::InvalidFormat(_)
         ));
     }
@@ -877,7 +917,7 @@ mod tests {
     #[test]
     fn ec_key_direct_access() {
         let v = json!({ "kty": "EC", "crv": "P-256", "x": "xval", "y": "yval" });
-        let PublicKeyJWK::EC(key) = PublicKeyJWK::try_from(&v).unwrap() else {
+        let PublicKeyJwk::Ec(key) = PublicKeyJwk::try_from(&v).unwrap() else {
             panic!("expected EC");
         };
         assert_eq!(key.crv(), "P-256");
@@ -888,7 +928,7 @@ mod tests {
     #[test]
     fn okp_key_direct_access() {
         let v = json!({ "kty": "OKP", "crv": "Ed25519", "x": "abc123" });
-        let PublicKeyJWK::OKP(key) = PublicKeyJWK::try_from(&v).unwrap() else {
+        let PublicKeyJwk::Okp(key) = PublicKeyJwk::try_from(&v).unwrap() else {
             panic!("expected OKP");
         };
         assert_eq!(key.crv(), "Ed25519");
@@ -898,7 +938,7 @@ mod tests {
     #[test]
     fn rsa_key_direct_access() {
         let v = json!({ "kty": "RSA", "n": "modulus", "e": "AQAB" });
-        let PublicKeyJWK::RSA(key) = PublicKeyJWK::try_from(&v).unwrap() else {
+        let PublicKeyJwk::Rsa(key) = PublicKeyJwk::try_from(&v).unwrap() else {
             panic!("expected RSA");
         };
         assert_eq!(key.n(), "modulus");
@@ -918,7 +958,7 @@ mod tests {
             key["alg"] = json!("some-alg");
             key["kid"] = json!("key-01");
 
-            let jwk = PublicKeyJWK::try_from(&key).unwrap();
+            let jwk = PublicKeyJwk::try_from(&key).unwrap();
 
             assert_eq!(jwk.use_(), Some(KeyUse::Enc));
             assert_eq!(
@@ -935,13 +975,13 @@ mod tests {
     fn jwk_with_an_invalid_use_is_rejected() {
         let mut key = json!({ "kty": "OKP", "crv": "Ed25519", "x": "eA", "use": "sign" });
         assert!(matches!(
-            PublicKeyJWK::try_from(&key),
+            PublicKeyJwk::try_from(&key),
             Err(DIDDocError::InvalidFormat(_))
         ));
 
         key["use"] = json!(1);
         assert!(matches!(
-            PublicKeyJWK::try_from(&key),
+            PublicKeyJwk::try_from(&key),
             Err(DIDDocError::InvalidFieldType(_))
         ));
     }

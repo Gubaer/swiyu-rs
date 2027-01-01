@@ -6,9 +6,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 use swiyu_core::did::DID;
-use swiyu_core::truststatement::{
-    DcqlQuery, LocalizedText, VerificationQueryPublicStatement, check_verification_query_content,
-};
+use swiyu_core::truststatement::{DcqlQuery, LocalizedText, VerificationQueryPublicStatement};
 use swiyu_registries::common::{AccessToken, RegistryError};
 use swiyu_registries::trust::{
     SubjectStatementType, TrustRegistryClient, VqpsSubmission, VqpsSubmissionRequest,
@@ -79,7 +77,7 @@ impl VqpsDraft {
         if self.scope.is_empty() || self.scope.contains(char::is_whitespace) {
             return Err(VqpsError::InvalidScope(self.scope));
         }
-        check_verification_query_content(
+        VerificationQueryPublicStatement::check_draft(
             &self.purpose_name,
             &self.purpose_description,
             &self.query,
@@ -264,7 +262,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const SCOPE: &str = "com.example.age_check";
-    const OTHER_DID: &str = "did:webvh:QmOther:other.example.com";
+    const OTHER_DID: &str =
+        "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com";
 
     // The same query as in the statements of `build_verification_query_jwt`.
     fn draft_json() -> Value {

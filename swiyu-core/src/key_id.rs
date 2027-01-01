@@ -1,3 +1,23 @@
+//! Key ids: how a signature refers to the key that made it.
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
+//! use swiyu_core::key_id::KeyId;
+//!
+//! let text = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com#assert-key-01";
+//! let key_id: KeyId = text.parse()?;
+//! let KeyId::Method(method) = key_id else {
+//!     return Err("the key is not in a DID document".into());
+//! };
+//! assert_eq!(method.did.domain(), "example.com");
+//! assert_eq!(method.fragment, "assert-key-01");
+//! #
+//! #     Ok(())
+//! # }
+//! ```
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -5,9 +25,11 @@ use crate::did::{DID, DIDError};
 
 const DID_KEY_PREFIX: &str = "did:key:";
 
-/// A key id (JWS `kid`, Data Integrity `verificationMethod`) in one of the
-/// two forms this codebase uses.
-#[derive(Debug, Clone, PartialEq)]
+/// A key id (JWS `kid`, Data Integrity `verificationMethod`) in one of the two forms that SWIYU
+/// uses.
+///
+/// See the [module][self] for an example.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyId {
     /// `did:key:<multikey>#<multikey>`: an Ed25519 key that names itself.
     /// Used for the authorized (update) key, which is not part of the DID
@@ -19,22 +41,36 @@ pub enum KeyId {
 
 /// `<DID>#<fragment>`: the id of a verification method of a `did:webvh` DID
 /// document.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Its string form is the `id` of the method in the document, see
+/// [`DIDDoc::method_for`][crate::DIDDoc::method_for].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerificationMethodId {
+    /// The DID whose document declares the verification method.
     pub did: DID,
+    /// The name of the key within the document, e.g. `assert-key-01`.
     pub fragment: String,
 }
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+/// The reason why a text is not a valid [`KeyId`] or [`VerificationMethodId`].
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyIdError {
+    /// There is no `#`.
     #[error("key id has no '#' fragment")]
     MissingFragment,
+    /// The multikey before and after the `#` of a `did:key` id differ.
     #[error("did:key key id must have the form did:key:<mk>#<mk>")]
     DidKeyFragmentMismatch,
+    /// The part before the `#` is not a `did:webvh` DID.
     #[error("key id does not start with a valid DID: {0}")]
     Did(#[source] DIDError),
 }
 
+/// # Errors
+///
+/// Returns a [`KeyIdError`] if the text has neither of the two forms. The multikey of a `did:key`
+/// id is not decoded.
 impl FromStr for KeyId {
     type Err = KeyIdError;
 
@@ -91,14 +127,14 @@ mod tests {
 
     #[test]
     fn method_key_id_round_trips() {
-        let text = "did:webvh:QmScid:example.com:path#assert-key-01";
+        let text = "did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:path#assert-key-01";
         let key_id = KeyId::from_str(text).unwrap();
         let KeyId::Method(method_id) = &key_id else {
             panic!("expected a method key id");
         };
         assert_eq!(
             method_id.did.to_string(),
-            "did:webvh:QmScid:example.com:path"
+            "did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:path"
         );
         assert_eq!(method_id.fragment, "assert-key-01");
         assert_eq!(key_id.to_string(), text);
@@ -107,7 +143,7 @@ mod tests {
     #[test]
     fn malformed_key_ids_are_rejected() {
         assert_eq!(
-            KeyId::from_str("did:webvh:QmScid:example.com"),
+            KeyId::from_str("did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"),
             Err(KeyIdError::MissingFragment)
         );
         assert_eq!(

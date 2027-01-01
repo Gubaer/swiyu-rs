@@ -87,6 +87,7 @@ Write code for human readers first. A future engineer should be able to understa
 **Naming.**
 
 - Name values by their role in the domain, not by the operation that uses them: `expected_did`, not `did_for_verify`; `PersistedDIDLog`, not `LoadedLog`.
+- In type and variant names an acronym counts as one word: `PublicKeyJwk`, `CompactJws`, `MissingScid`. The one exception is `DID`, which stays in capitals (`DID`, `DIDDoc`, `DIDLog`), as in most Rust crates for DIDs. `clippy::upper_case_acronyms` enforces this (configured in `clippy.toml`); each `DID` name carries `#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]`. Do not use that attribute for any other acronym.
 
 **Self-review before reporting done.**
 
@@ -94,19 +95,33 @@ Write code for human readers first. A future engineer should be able to understa
 
 ## Comments
 
-Write comments only when the *why* is not obvious from the code itself. Do not restate what the code does. Do not write module-level or function-level doc comments unless the item is part of a public API intended for external consumers.
+Write comments only when the *why* is not obvious from the code itself. Do not restate what the code does. Do not write module-level or function-level doc comments unless the item is part of a public API intended for external consumers. The public API of `swiyu-core` is one; see "Public API of swiyu-core".
 
 Comments of every kind (`//`, `///`, `//!`, including a `//` comment trailing code) are wrapped so that no line, indentation included, exceeds 100 characters — the same limit rustfmt applies to code. rustfmt does not wrap comments, so wrap them by hand. Code inside a doc comment is split like ordinary code rather than broken mid-expression. The clap help texts in `main.rs` are doc comments too; clap joins consecutive lines into one paragraph, so wrapping does not change `--help`.
 
 Doc comment conventions:
 
 - Refer to a field name or identifier with a bare backtick identifier: `` `kid` ``, not `` `"kid"` ``.
-- When a doc comment references another item (method, field, type, variant), use an intra-doc link, not plain backticks. Prefer the shortcut form `` [`name`][Type::name] `` over the full-path form `` [`Type::name`] ``: the visible text stays a bare identifier so the prose reads naturally, while the link still resolves. Reserve full-path link text for the rare case where the type qualification adds disambiguation a reader needs. After a docs change, ask the user to verify the links with `RUSTDOCFLAGS="-D rustdoc::broken-intra-doc-links" cargo doc -p <crate> --no-deps --document-private-items`.
+- When a doc comment references another item (method, field, type, variant), use an intra-doc link, not plain backticks. Prefer the shortcut form `` [`name`][Type::name] `` over the full-path form `` [`Type::name`] ``: the visible text stays a bare identifier so the prose reads naturally, while the link still resolves. Reserve full-path link text for the rare case where the type qualification adds disambiguation a reader needs. After a docs change, verify the links with `RUSTDOCFLAGS="-D rustdoc::broken-intra-doc-links" cargo doc -p <crate> --no-deps --document-private-items`.
 - Don't link every mention. Link the first reference in a paragraph; leave later mentions of the same item as plain backticks. State-machine vocabulary (`Pending`, `InProgress`, etc.) used as English nouns in flowing prose stays plain backticks; link only the items a reader would want to navigate to (methods, error variants, cross-module symbols).
 
 Do not reference `specs/` files (e.g. `specs/impl-issuer.md`) in source comments. The specs are not part of the repo's public surface and the reference rots. Say what the code does; omit the pointer to where the design came from.
 
 Test files (under `tests/` and `examples/`) may carry a module-level `//!` header that describes the test scope, setup, and what's mocked vs real — this is the file's only documentation surface for human readers orienting themselves. Keep it short and focused on context a newcomer needs (which middleware is exercised, which boundaries are mocked, what each test seeds). Do not write `///` doc comments on private test fixtures or helper fns.
+
+## Public API of swiyu-core
+
+`swiyu-core` is meant to be published on crates.io. Its public API follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/); go through their [checklist](https://rust-lang.github.io/api-guidelines/checklist.html) when you add or change a public item. Where the guidelines and this file disagree, this file wins. `DID` instead of `Did` is a decided deviation, see "Naming". Other existing deviations are decisions for the user: report them, do not change them in passing.
+
+The documentation follows the chapter [Documentation](https://rust-lang.github.io/api-guidelines/documentation.html):
+
+- Every public item has a doc comment: modules, types, variants, fields, functions and methods. `missing_docs` and `clippy::missing_errors_doc`, switched on in `swiyu-core/src/lib.rs`, enforce it. Write what a reader cannot see from the name and the type, in one line if that is enough.
+- Every module and every type a user starts with has an example that shows why one would use it, or a link to one (C-EXAMPLE), usually ``See the [module][self] for an example.``
+- Examples use `?`, never `unwrap` or `expect`, inside a hidden `fn main() -> Result<(), Box<dyn Error>>` (C-QUESTION-MARK). They run as tests: no `ignore`.
+- A function that returns a `Result` has an `# Errors` section, one that can panic a `# Panics` section (C-FAILURE). Do not add `# Panics` for an `expect` that cannot fail.
+- Say what the function does not check, above all that parsing does not verify a signature.
+- Write for users of the crate: do not mention `swiyu-cli`, "this codebase" or how the code came about. Implementation notes are `//` comments (C-HIDDEN).
+- Links are intra-doc links, as described under "Comments", not the HTML paths the guidelines show.
 
 ## Markdown
 
@@ -134,6 +149,6 @@ In Markdown files, do not hard-wrap prose paragraphs. Each paragraph is one long
 
 ## Build and Commit Workflow
 
-- The assistant may run `cargo fmt`, `cargo clippy` and `cargo test` itself. It does not run `cargo build`, `cargo run` or `cargo doc`; it asks the user to run them and report the results (e.g. `cargo build` before live checks with `target/debug/swiyu-cli`).
+- The assistant may run `cargo fmt`, `cargo clippy`, `cargo test` and `cargo doc` itself. It does not run `cargo build` or `cargo run`; it asks the user to run them and report the results (e.g. `cargo build` before live checks with `target/debug/swiyu-cli`).
 - Every commit the assistant creates, including one-line `[refactoring]` commits, ends with a `Co-Authored-By:` trailer naming the assistant's current model, separated from the subject by a blank line.
 - Rewriting commits that are already pushed needs the user's explicit OK and a force-push with lease.

@@ -15,7 +15,9 @@ pub const PROTECTED_ISSUANCE_TRUST_LIST_TYP: &str =
 /// Parsing checks the statement's form only. The signature, the issuer, the
 /// validity period and the revocation status are the caller's to check.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ProtectedIssuanceTrustList {
+    /// The parts all statements have: issuer, validity period and signature.
     pub envelope: StatementEnvelope,
     /// The protected credential types.
     pub vct_values: Vec<String>,
@@ -47,7 +49,7 @@ mod tests {
             "typ": PROTECTED_ISSUANCE_TRUST_LIST_TYP,
             "profile_version": "swiss-profile-trust:1.0.0",
             "alg": "ES256",
-            "kid": "did:webvh:QmIssuer:trust.example.com#assert-key-01",
+            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01",
         });
         let payload = json!({
             "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",

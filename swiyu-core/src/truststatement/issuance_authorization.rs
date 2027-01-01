@@ -24,7 +24,9 @@ pub const ISSUANCE_REASON_MAX_CHARS: usize = 1000;
 /// validity period and the revocation status are the caller's to check, and so
 /// are the content rules, see [`check_content`][Self::check_content].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ProtectedIssuanceAuthorization {
+    /// The parts all statements have: issuer, validity period and signature.
     pub envelope: StatementEnvelope,
     /// The DID of the issuer.
     pub sub: DID,
@@ -41,6 +43,10 @@ pub struct ProtectedIssuanceAuthorization {
 impl ProtectedIssuanceAuthorization {
     /// Checks the length of the texts against the rules of the Trust Protocol.
     /// Not part of parsing, so that a statement breaking them can still be shown.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatementContentError::TextTooLong`] if `vct_name` or `reason` is too long.
     pub fn check_content(&self) -> Result<(), StatementContentError> {
         self.vct_name.check_length("vct_name", VCT_NAME_MAX_CHARS)?;
         if let Some(reason) = &self.reason {
@@ -83,7 +89,7 @@ mod tests {
 
     fn payload() -> Value {
         json!({
-            "sub": "did:webvh:QmIssuer:issuer.example.com",
+            "sub": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:issuer.example.com",
             "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
             "iat": 1690360968u64,
             "exp": 1753432968u64,
@@ -102,7 +108,7 @@ mod tests {
             "typ": PROTECTED_ISSUANCE_AUTHORIZATION_TYP,
             "profile_version": "swiss-profile-trust:1.0.0",
             "alg": "ES256",
-            "kid": "did:webvh:QmIssuer:trust.example.com#assert-key-01",
+            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01",
         });
         let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
         format!("{}.{}.c2ln", encode(&header), encode(payload)).parse()

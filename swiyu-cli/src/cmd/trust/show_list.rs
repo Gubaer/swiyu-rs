@@ -231,7 +231,9 @@ mod tests {
                     jwt_file: Some(path),
                     scope: None,
                     trust_registry_url: None,
-                    trust_issuer: Some(did("did:webvh:QmOther:trust.example.com")),
+                    trust_issuer: Some(did(
+                        "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
+                    )),
                     transparency_issuer: None,
                 },
             );

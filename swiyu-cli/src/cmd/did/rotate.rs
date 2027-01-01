@@ -4,8 +4,9 @@ use std::str::FromStr;
 use clap::ValueEnum;
 use tracing::debug;
 
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
-use swiyu_core::diddoc::{DIDDoc, DIDDocError, VerificationRelationship};
+use swiyu_core::diddoc::{
+    DIDDoc, DIDDocError, DocumentKey, PublicKeyMultibase, VerificationRelationship,
+};
 use swiyu_core::didlog::DIDLogEntry;
 use swiyu_core::key_id::{KeyIdError, VerificationMethodId};
 
@@ -104,11 +105,13 @@ fn rotate(
     // --- previous authorized key (signs the new entry, unless pre-rotation is active) ---
     let prev_authorized = key_store_entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
     let prev_authorized_multikey =
-        ed25519_verifying_key_to_multikey(prev_authorized.verifying_key().as_bytes());
+        PublicKeyMultibase::from_ed25519_bytes(prev_authorized.verifying_key().as_bytes())
+            .to_string();
 
     // --- stage new key set ---
     let staged = stage_keys(key_store_entry, prev_version, &plan)?;
-    let new_authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
+    let new_authorized_multikey =
+        PublicKeyMultibase::from_ed25519_bytes(staged.authorized_key_bytes()).to_string();
     let authorized_rotated = prev_authorized_multikey != new_authorized_multikey;
     debug!("authorized rotated: {}", authorized_rotated);
     if pre_rotation_active {
@@ -123,14 +126,18 @@ fn rotate(
     // --- new DID document, with the rotated roles' key ids counted up ---
     let last = update.last_entry();
     let previous_document =
-        DIDDoc::try_from(last.did_doc()).map_err(RotateError::PreviousDocument)?;
+        DIDDoc::try_from(last.state()).map_err(RotateError::PreviousDocument)?;
     let key_ids = rotated_key_ids(&previous_document, &plan)?;
     let new_did_doc = DIDDoc::new_with_key_ids(
         update.did(),
-        &staged.authentication_key_coords(),
-        &staged.assertion_key_coords(),
-        &key_ids.authentication,
-        &key_ids.assertion,
+        DocumentKey {
+            key_id: key_ids.authentication,
+            public_key: staged.authentication_key_coords(),
+        },
+        DocumentKey {
+            key_id: key_ids.assertion,
+            public_key: staged.assertion_key_coords(),
+        },
     );
 
     // --- entry ---
@@ -770,7 +777,7 @@ mod tests {
 
     fn multikey(path: &Path) -> String {
         let key = read_private_key_eddsa(path).unwrap();
-        ed25519_verifying_key_to_multikey(key.verifying_key().as_bytes())
+        PublicKeyMultibase::from_ed25519_bytes(key.verifying_key().as_bytes()).to_string()
     }
 
     #[test]

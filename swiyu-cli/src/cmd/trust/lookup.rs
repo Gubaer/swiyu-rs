@@ -401,7 +401,7 @@ mod tests {
         let text = describe(&jwt, SUBJECT);
 
         assert!(text.starts_with("#1  identity trust statement (swiss-profile-trust:1.0.0)\n"));
-        assert!(text.contains("  issuer:            did:webvh:QmIssuer:trust.example.com\n"));
+        assert!(text.contains("  issuer:            did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com\n"));
         assert!(text.contains(&format!("  subject:           {SUBJECT}\n")));
         assert!(text.contains("  entity name:       Example AG\n"));
         assert!(text.contains("                     fr-CH: Exemple SA\n"));
@@ -452,7 +452,10 @@ mod tests {
     #[test]
     fn description_flags_a_statement_about_another_did() {
         let jwt = build_identity_statement_jwt(SUBJECT, json!({}));
-        let text = describe(&jwt, "did:webvh:QmOther:other.example.com");
+        let text = describe(
+            &jwt,
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com",
+        );
         assert!(text.contains("(not the requested DID)"));
     }
 

@@ -22,7 +22,7 @@ use time::{Duration, OffsetDateTime, UtcOffset};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::entry_edits::finish_update_entry;
 use swiyu_core::didlog::scid::derive_key_hash;
 use swiyu_core::didlog::verify::DIDLogVerifyError;
@@ -312,7 +312,8 @@ impl LogUpdate {
 
     // With key pre-rotation, the next entry must announce a key the log has committed to.
     pub(super) fn check_prepared_key(&self, key: &Ed25519SigningKey) -> Result<(), LogUpdateError> {
-        let multikey = ed25519_verifying_key_to_multikey(key.verifying_key().as_bytes());
+        let multikey =
+            PublicKeyMultibase::from_ed25519_bytes(key.verifying_key().as_bytes()).to_string();
         let hashes = self.log.next_key_hashes();
         if !hashes.contains(&derive_key_hash(&multikey)) {
             return Err(LogUpdateError::PreparedKeyNotCommitted {
@@ -467,7 +468,12 @@ mod tests {
     fn update_that_would_be_discarded_is_refused() {
         let (_directory, store, log_path) = store_and_log_path();
         let args = LogUpdateArgs {
-            did: Some(DIDTarget::from_str("did:webvh:abc123:example.com").unwrap()),
+            did: Some(
+                DIDTarget::from_str(
+                    "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
+                )
+                .unwrap(),
+            ),
             input: None,
             ..local_args(&log_path)
         };

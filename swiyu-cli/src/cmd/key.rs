@@ -127,7 +127,9 @@ mod tests {
     fn store_with_entry() -> (TempDir, KeyStore, DIDTarget) {
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let did = DID::from_str("did:webvh:abc123:example.com").unwrap();
+        let did =
+            DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap();
         store.commit(StagedKeys::generate(), &did).unwrap();
         (directory, store, DIDTarget::Did(did))
     }

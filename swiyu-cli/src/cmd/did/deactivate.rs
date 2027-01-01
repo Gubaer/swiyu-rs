@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::DIDLogEntry;
 
 use super::{LogUpdate, LogUpdateArgs, LogUpdateError, version_time};
@@ -45,8 +45,8 @@ fn deactivate(
             let last = update.last_entry();
             let entry = DIDLogEntry::new_pre_rotation_end(
                 last.version_id(),
-                last.did_doc().clone(),
-                &ed25519_verifying_key_to_multikey(key.verifying_key().as_bytes()),
+                last.state().clone(),
+                &PublicKeyMultibase::from_ed25519_bytes(key.verifying_key().as_bytes()).to_string(),
                 &version_time(Some(last.version_time())),
             );
             update.append(entry, &key)?;
@@ -63,7 +63,7 @@ fn deactivate(
     let last = update.last_entry();
     let deactivation_entry = DIDLogEntry::new_deactivation(
         last.version_id(),
-        last.did_doc().clone(),
+        last.state().clone(),
         &version_time(Some(last.version_time())),
     );
     update.append(deactivation_entry, &signing_key)?;

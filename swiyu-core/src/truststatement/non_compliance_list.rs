@@ -17,20 +17,26 @@ pub const NON_COMPLIANCE_TRUST_LIST_TYP: &str = "swiyu-non-compliance-trust-list
 /// Parsing checks the statement's form only. The signature, the issuer, the
 /// validity period and the revocation status are the caller's to check.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct NonComplianceTrustList {
+    /// The parts all statements have: issuer, validity period and signature.
     pub envelope: StatementEnvelope,
+    /// The actors on the list. See [`entry_of`][Self::entry_of] to look one up.
     pub non_compliant_actors: Vec<NonCompliantActor>,
     /// Where to check whether the statement has been revoked.
     pub status: StatusListPointer,
 }
 
+/// An entry of a [`NonComplianceTrustList`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NonCompliantActor {
     /// The DID of the actor. Kept as a string, so that an actor with another DID
     /// method does not make the whole list unreadable.
     pub actor: String,
     /// When the actor was put on the list, in RFC 3339 format.
     pub flagged_at: String,
+    /// Why the actor is on the list.
     pub reason: LocalizedText,
 }
 
@@ -79,7 +85,7 @@ mod tests {
             "typ": NON_COMPLIANCE_TRUST_LIST_TYP,
             "profile_version": "swiss-profile-trust:1.0.0",
             "alg": "ES256",
-            "kid": "did:webvh:QmIssuer:trust.example.com#assert-key-01",
+            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01",
         });
         let payload = json!({
             "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
@@ -103,7 +109,7 @@ mod tests {
 
     #[test]
     fn an_actor_is_found_by_its_did() {
-        let listed = "did:webvh:QmBad:bad.example.com";
+        let listed = "did:webvh:QmBadxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bad.example.com";
         // The entry with another DID method does not get in the way.
         let list = parse(json!([
             entry("did:tdw:QmOld:old.example.com"),
@@ -116,7 +122,9 @@ mod tests {
         assert_eq!(found.flagged_at, "2026-12-01T08:00:00Z");
         assert_eq!(found.reason.default, "Phishing");
         assert_eq!(found.reason.localized["de-CH"], "Phishing-Versuche");
-        let other = "did:webvh:QmBad:other.example.com".parse().unwrap();
+        let other = "did:webvh:QmBadxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com"
+            .parse()
+            .unwrap();
         assert_eq!(list.entry_of(&other), None);
     }
 
@@ -124,7 +132,8 @@ mod tests {
     #[test]
     fn a_malformed_entry_makes_the_list_malformed() {
         for member in ["actor", "flagged_at", "reason"] {
-            let mut malformed = entry("did:webvh:QmBad:bad.example.com");
+            let mut malformed =
+                entry("did:webvh:QmBadxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bad.example.com");
             malformed.as_object_mut().unwrap().remove(member);
             assert!(matches!(
                 parse(json!([malformed])),
@@ -132,7 +141,9 @@ mod tests {
             ));
         }
         assert!(matches!(
-            parse(json!(["did:webvh:QmBad:bad.example.com"])),
+            parse(json!([
+                "did:webvh:QmBadxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:bad.example.com"
+            ])),
             Err(TrustStatementError::WrongClaimType(_))
         ));
     }

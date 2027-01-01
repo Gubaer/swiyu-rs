@@ -17,7 +17,9 @@ pub const IDENTITY_TRUST_STATEMENT_TYP: &str = "swiyu-identity-trust-statement+j
 /// (`type` `UID`, `value` `CHE-123.456.789`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryId {
+    /// The type of the register, e.g. `UID`.
     pub type_: String,
+    /// The identifier in the register.
     pub value: String,
 }
 
@@ -28,7 +30,9 @@ pub struct RegistryId {
 /// Parsing checks the statement's form only. The signature, the issuer, the
 /// validity period and the revocation status are the caller's to check.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct IdentityTrustStatement {
+    /// The parts all statements have: issuer, validity period and signature.
     pub envelope: StatementEnvelope,
     /// The DID the statement is about.
     pub sub: DID,
@@ -37,6 +41,7 @@ pub struct IdentityTrustStatement {
     pub entity_name: LocalizedText,
     /// Whether the subject is a government-approved state actor.
     pub is_state_actor: bool,
+    /// The identifiers of the subject in public registers. Empty if the statement names none.
     pub registry_ids: Vec<RegistryId>,
     /// Where to check whether the statement has been revoked.
     pub status: StatusListPointer,
@@ -89,8 +94,10 @@ mod tests {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
 
-    const ISSUER: &str = "did:webvh:QmIssuer:trust.example.com";
-    const SUBJECT: &str = "did:webvh:QmSubject:actor.example.com";
+    const ISSUER: &str =
+        "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com";
+    const SUBJECT: &str =
+        "did:webvh:QmSubjectxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
 
     fn header() -> Value {
         json!({

@@ -1,35 +1,40 @@
-//! JWS (JSON Web Signature) verification keyed by a public key the
-//! header carries inline as `jwk`.
+//! JSON Web Signatures (JWS) with Ed25519 (`EdDSA`) and P-256 (`ES256`) keys.
 //!
-//! Two callers in this codebase share this shape:
+//! - [`CompactJws`] splits and decodes a token `<header>.<payload>.<signature>`.
+//! - [`VerifyingKey`] verifies a signature. Get it from a [`VerificationMethod`] of a DID document
+//!   or from a [`PublicKeyJwk`].
+//! - [`SigningKey`] signs a token.
+//! - [`verify_with_embedded_jwk`] verifies a signature with the key in the header of the token.
 //!
-//! - swiyu-issuer's OIDC4VCI credential endpoint (the wallet
-//!   proof-of-possession JWT).
-//! - swiyu-cli's `verify-pop` command.
+//! What the claims mean, and whether the key belongs to the expected signer, is for the caller to
+//! check.
 //!
-//! Both want to take a parsed JWS header, dispatch on `alg`, parse
-//! the embedded `jwk` into a verifying key, and check the signature
-//! over the JWS signing input. The supported set is the same in
-//! both places: `EdDSA` (Ed25519) and `ES256` (P-256) — these are
-//! the algorithms SD-JWT VC and OIDC4VCI wallet stacks actually use.
-//!
-//! [`CompactJws`] splits and decodes a JWS in compact serialisation
-//! (`header.payload.signature`). Higher-level concerns (header and
-//! claim validation, error mapping) stay at the call site.
-//!
-//! # Example
-//!
-//! ```ignore
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
 //! use serde_json::json;
-//! use swiyu_core::jws::verify_with_embedded_jwk;
+//! use swiyu_core::ed25519_dalek;
+//! use swiyu_core::jws::{CompactJws, SigningKey, VerifyingKey};
 //!
-//! let header = json!({
-//!     "alg": "EdDSA",
-//!     "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "<base64url>" },
-//! });
-//! verify_with_embedded_jwk(&header, signing_input, &signature_bytes)?;
+//! // Use a random key in practice.
+//! let private_key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+//! let verifying_key = VerifyingKey::Ed25519(private_key.verifying_key());
+//! let key_id = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com#key-1";
+//! let jwt = SigningKey::Ed25519(private_key).sign_compact(key_id, &json!({ "nonce": "abc" }));
+//!
+//! let jws: CompactJws = jwt.parse()?;
+//! if jws.header["alg"] != verifying_key.alg() {
+//!     return Err("the token is signed with another algorithm".into());
+//! }
+//! verifying_key.verify(jws.signing_input.as_bytes(), &jws.signature)?;
+//! assert_eq!(jws.payload["nonce"], "abc");
+//! #
+//! #     Ok(())
+//! # }
 //! ```
 
+use std::fmt;
 use std::str::FromStr;
 
 use base64::Engine;
@@ -44,8 +49,8 @@ use p256::ecdsa::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256, ECKeyError};
-use crate::diddoc::{DIDDocError, PublicKey, PublicKeyJWK, PublicKeyMultibase, VerificationMethod};
+use crate::diddoc::public_keys::{CURVE_ED25519, CURVE_P256, EcKeyError};
+use crate::diddoc::{DIDDocError, PublicKey, PublicKeyJwk, PublicKeyMultibase, VerificationMethod};
 
 /// JWS `alg` of Ed25519 signatures.
 pub const ALG_EDDSA: &str = "EdDSA";
@@ -54,7 +59,9 @@ pub const ALG_ES256: &str = "ES256";
 /// The JWS algorithms this module verifies.
 pub const SUPPORTED_ALGS: [&str; 2] = [ALG_EDDSA, ALG_ES256];
 
+/// The reason why a signature could not be verified, or a key not be used for it.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum JwsVerifyError {
     /// Header `alg` is not one of the algorithms this module
     /// supports (`EdDSA` or `ES256`).
@@ -63,7 +70,12 @@ pub enum JwsVerifyError {
     /// Header `alg` is supported, but the embedded `jwk` describes
     /// a key for a different algorithm.
     #[error("alg {alg:?} does not match the jwk type (jwk implies alg={jwk_alg:?})")]
-    AlgKeyMismatch { alg: String, jwk_alg: &'static str },
+    AlgKeyMismatch {
+        /// The `alg` in the header.
+        alg: String,
+        /// The algorithm of the key.
+        jwk_alg: &'static str,
+    },
     /// `jwk` field is missing, has the wrong shape, or the encoded
     /// key material is invalid.
     #[error("malformed jwk: {0}")]
@@ -79,7 +91,7 @@ pub enum JwsVerifyError {
     Ed25519Key(#[source] SignatureError),
     /// A P-256 JWK is not a valid public key.
     #[error("malformed jwk: {0}")]
-    P256Key(#[source] ECKeyError),
+    P256Key(#[source] EcKeyError),
     /// A multibase-encoded key is not a valid Ed25519 multikey.
     #[error("malformed multikey: {0}")]
     MalformedMultikey(#[source] DIDDocError),
@@ -87,18 +99,25 @@ pub enum JwsVerifyError {
     /// EdDSA and ES256 (in JWS form, raw `R || S`) are both 64
     /// bytes.
     #[error("invalid signature length: expected {expected} bytes, got {actual}")]
-    InvalidSignatureLength { expected: usize, actual: usize },
+    InvalidSignatureLength {
+        /// The required length in bytes.
+        expected: usize,
+        /// The length of the signature in bytes.
+        actual: usize,
+    },
     /// Signature is well-formed but did not verify against the key.
     #[error("signature did not verify")]
     SignatureMismatch,
 }
 
-/// A verifying key parsed from a `jwk`. Two variants because that's
-/// the closed set this codebase uses for JWS verification; extend
-/// here when a new algorithm lands.
-#[derive(Debug, Clone, PartialEq)]
+/// A public key that verifies a JWS: Ed25519 (`EdDSA`) or P-256 (`ES256`).
+///
+/// See the [module][self] for an example.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifyingKey {
+    /// An Ed25519 key.
     Ed25519(Ed25519VerifyingKey),
+    /// A P-256 key.
     EcdsaP256(EcdsaVerifyingKey),
 }
 
@@ -111,11 +130,15 @@ impl VerifyingKey {
         }
     }
 
-    /// Verifies `signature` over `signing_input`. Both `EdDSA` and
-    /// `ES256` produce 64-byte signatures in JWS form (raw `R || S`
-    /// for ES256), so a non-64 length is rejected up front rather
-    /// than letting the underlying verifier fail with a less
-    /// specific error.
+    /// Verifies `signature` over `signing_input`, the bytes `<header>.<payload>` of the token as
+    /// received.
+    ///
+    /// For both algorithms the signature is 64 bytes long; for `ES256` it is `r || s`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JwsVerifyError::InvalidSignatureLength`] if the signature is not 64 bytes long,
+    /// and [`JwsVerifyError::SignatureMismatch`] if it does not match.
     pub fn verify(&self, signing_input: &[u8], signature: &[u8]) -> Result<(), JwsVerifyError> {
         if signature.len() != 64 {
             return Err(JwsVerifyError::InvalidSignatureLength {
@@ -143,18 +166,18 @@ impl VerifyingKey {
     }
 }
 
-/// Parses a typed [`PublicKeyJWK`] into a [`VerifyingKey`] usable
-/// for JWS signature verification. Accepts only the two shapes JWS
-/// callers in this codebase actually use:
+/// Accepts an [`OkpKey`][crate::diddoc::public_keys::OkpKey] with the curve `Ed25519` and an
+/// [`EcKey`][crate::diddoc::public_keys::EcKey] with the curve `P-256`.
 ///
-/// - `OKPKey` with `crv = "Ed25519"`
-/// - `ECKey`  with `crv = "P-256"`
-impl TryFrom<&PublicKeyJWK> for VerifyingKey {
+/// # Errors
+///
+/// Returns a [`JwsVerifyError`] if the JWK has another type or curve, or is not a valid public key.
+impl TryFrom<&PublicKeyJwk> for VerifyingKey {
     type Error = JwsVerifyError;
 
-    fn try_from(jwk: &PublicKeyJWK) -> Result<Self, Self::Error> {
+    fn try_from(jwk: &PublicKeyJwk) -> Result<Self, Self::Error> {
         match jwk {
-            PublicKeyJWK::OKP(k) if k.crv() == CURVE_ED25519 => {
+            PublicKeyJwk::Okp(k) if k.crv() == CURVE_ED25519 => {
                 let x = URL_SAFE_NO_PAD
                     .decode(k.x())
                     .map_err(JwsVerifyError::JwkCoordinate)?;
@@ -168,7 +191,7 @@ impl TryFrom<&PublicKeyJWK> for VerifyingKey {
                     Ed25519VerifyingKey::from_bytes(&arr).map_err(JwsVerifyError::Ed25519Key)?;
                 Ok(VerifyingKey::Ed25519(vk))
             }
-            PublicKeyJWK::EC(k) if k.crv() == CURVE_P256 => {
+            PublicKeyJwk::Ec(k) if k.crv() == CURVE_P256 => {
                 let vk = EcdsaVerifyingKey::try_from(k).map_err(JwsVerifyError::P256Key)?;
                 Ok(VerifyingKey::EcdsaP256(vk))
             }
@@ -181,7 +204,11 @@ impl TryFrom<&PublicKeyJWK> for VerifyingKey {
     }
 }
 
-/// Parses an Ed25519 multikey (the only multikey type this codebase uses).
+/// Accepts an Ed25519 multikey.
+///
+/// # Errors
+///
+/// Returns [`JwsVerifyError::MalformedMultikey`] for any other key.
 impl TryFrom<&PublicKeyMultibase> for VerifyingKey {
     type Error = JwsVerifyError;
 
@@ -194,6 +221,10 @@ impl TryFrom<&PublicKeyMultibase> for VerifyingKey {
 
 /// The public key of a verification method, given as `publicKeyJwk` or
 /// `publicKeyMultibase`.
+///
+/// # Errors
+///
+/// Returns a [`JwsVerifyError`] if the key is neither an Ed25519 nor a P-256 key, or not valid.
 impl TryFrom<&VerificationMethod> for VerifyingKey {
     type Error = JwsVerifyError;
 
@@ -205,15 +236,38 @@ impl TryFrom<&VerificationMethod> for VerifyingKey {
     }
 }
 
-/// One-shot verification of a JWS whose public key is embedded in
-/// the header as `jwk`. `header` is the parsed JOSE header (a JSON
-/// object with `alg` and `jwk` fields).
+/// Verifies a signature with the public key that the token carries in its header as `jwk`.
 ///
-/// Combines `VerifyingKey::try_from(&PublicKeyJWK)` and
-/// [`VerifyingKey::verify`] behind a single call; the lower-level
-/// pieces stay public so callers that already have a
-/// [`VerifyingKey`] (from a multikey or a DID-document lookup) can
-/// skip parsing.
+/// `header` is the decoded JOSE header. This proves only that the signer has the private key, not
+/// who they are: anyone can put their own key in a header.
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// use serde_json::{Value, json};
+/// use swiyu_core::diddoc::public_keys::OkpKey;
+/// use swiyu_core::ed25519_dalek::{Signer, SigningKey};
+/// use swiyu_core::jws::verify_with_embedded_jwk;
+///
+/// // Use a random key in practice.
+/// let key = SigningKey::from_bytes(&[7; 32]);
+/// let jwk = OkpKey::from_ed25519_bytes(key.verifying_key().as_bytes());
+/// let header = json!({ "alg": "EdDSA", "jwk": Value::from(jwk) });
+///
+/// // `<header>.<payload>` of the token, as received.
+/// let signing_input = b"header.payload";
+/// let signature = key.sign(signing_input).to_bytes();
+/// verify_with_embedded_jwk(&header, signing_input, &signature)?;
+/// #
+/// #     Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns a [`JwsVerifyError`] if `alg` or `jwk` is missing or not supported, if they do not match
+/// each other, or if the signature is wrong.
 pub fn verify_with_embedded_jwk(
     header: &Value,
     signing_input: &[u8],
@@ -229,7 +283,7 @@ pub fn verify_with_embedded_jwk(
     let jwk_value = header
         .get("jwk")
         .ok_or_else(|| JwsVerifyError::MalformedJwk("header missing `jwk`".into()))?;
-    let jwk = PublicKeyJWK::try_from(jwk_value).map_err(JwsVerifyError::Jwk)?;
+    let jwk = PublicKeyJwk::try_from(jwk_value).map_err(JwsVerifyError::Jwk)?;
     let key = VerifyingKey::try_from(&jwk)?;
     if alg != key.alg() {
         return Err(JwsVerifyError::AlgKeyMismatch {
@@ -240,22 +294,31 @@ pub fn verify_with_embedded_jwk(
     key.verify(signing_input, signature)
 }
 
+/// The reason why a text is not a JWS in compact serialisation.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CompactJwsError {
     /// The text does not have three dot-separated segments.
     #[error("expected 3 dot-separated parts, got {got}")]
-    Shape { got: usize },
+    Shape {
+        /// The number of segments.
+        got: usize,
+    },
     /// A segment is not base64url without padding.
     #[error("{segment} not base64url: {source}")]
     Base64 {
+        /// The segment: `header`, `payload` or `signature`.
         segment: &'static str,
+        /// The underlying error.
         #[source]
         source: base64::DecodeError,
     },
     /// The header or the payload is not a JSON object.
     #[error("{segment} not a JSON object: {source}")]
     Json {
+        /// The segment: `header`, `payload` or `signature`.
         segment: &'static str,
+        /// The underlying error.
         #[source]
         source: serde_json::Error,
     },
@@ -267,15 +330,24 @@ pub enum CompactJwsError {
 /// Parsing checks the form only: three segments, base64url without
 /// padding, and a JSON object as header and as payload. The signature
 /// is the caller's to verify, over [`Self::signing_input`].
+///
+/// See the [module][self] for an example.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CompactJws {
+    /// The decoded header.
     pub header: Map<String, Value>,
+    /// The decoded payload.
     pub payload: Map<String, Value>,
     /// The bytes the signature covers: `<header>.<payload>` as received.
     pub signing_input: String,
+    /// The decoded signature.
     pub signature: Vec<u8>,
 }
 
+/// # Errors
+///
+/// Returns a [`CompactJwsError`] if the text does not have the form described at [`CompactJws`].
 impl FromStr for CompactJws {
     type Err = CompactJwsError;
 
@@ -298,7 +370,7 @@ impl FromStr for CompactJws {
 /// Decodes only the header of a compact JWS, without looking at the
 /// payload or the signature. Lets a caller reject a token on its header
 /// (e.g. a wrong `typ`) before the rest is decoded.
-pub fn decode_header(text: &str) -> Result<Map<String, Value>, CompactJwsError> {
+pub(crate) fn decode_header(text: &str) -> Result<Map<String, Value>, CompactJwsError> {
     let segments: Vec<&str> = text.trim().split('.').collect();
     if segments.len() != 3 {
         return Err(CompactJwsError::Shape {
@@ -323,9 +395,24 @@ fn decode_json_object(
 }
 
 /// A private key that signs a JWS: Ed25519 (`EdDSA`) or P-256 (`ES256`).
+///
+/// See the [module][self] for an example.
 pub enum SigningKey {
+    /// An Ed25519 key.
     Ed25519(Ed25519SigningKey),
+    /// A P-256 key.
     EcdsaP256(EcdsaSigningKey),
+}
+
+// Written by hand so that it never prints the key.
+impl fmt::Debug for SigningKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let variant = match self {
+            Self::Ed25519(_) => "Ed25519",
+            Self::EcdsaP256(_) => "EcdsaP256",
+        };
+        f.debug_tuple(variant).finish_non_exhaustive()
+    }
 }
 
 impl SigningKey {
@@ -398,8 +485,8 @@ mod tests {
         json!({ "kty": "EC", "crv": "P-256", "x": x_b64, "y": y_b64 })
     }
 
-    fn parse_jwk(v: &Value) -> PublicKeyJWK {
-        PublicKeyJWK::try_from(v).expect("fixture jwk parses")
+    fn parse_jwk(v: &Value) -> PublicKeyJwk {
+        PublicKeyJwk::try_from(v).expect("fixture jwk parses")
     }
 
     #[test]
@@ -604,9 +691,9 @@ mod tests {
 
     fn ed25519_method(public_key: PublicKey) -> VerificationMethod {
         VerificationMethod::new(
-            "did:webvh:abc:example.com#key-1".into(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#key-1".into(),
             "Multikey".into(),
-            "did:webvh:abc:example.com".into(),
+            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com".into(),
             public_key,
         )
     }
@@ -629,6 +716,14 @@ mod tests {
             VerifyingKey::try_from(&multibase),
             Err(JwsVerifyError::MalformedMultikey(_))
         ));
+    }
+
+    #[test]
+    fn debug_output_of_a_signing_key_hides_the_key() {
+        let ed25519 = SigningKey::Ed25519(Ed25519SigningKey::from_bytes(&ED25519_SEED));
+        assert_eq!(format!("{ed25519:?}"), "Ed25519(..)");
+        let ecdsa = SigningKey::EcdsaP256(EcdsaSigningKey::from_slice(&ECDSA_SCALAR).unwrap());
+        assert_eq!(format!("{ecdsa:?}"), "EcdsaP256(..)");
     }
 
     #[test]

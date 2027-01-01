@@ -63,6 +63,7 @@ pub enum VerifyPopError {
     #[error(
         "the PoP is signed with a did:key, which does not prove that it belongs to the DID in payload.iss; pass --did or --input"
     )]
+    #[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
     DIDLogRequired,
     #[error("JWT expired at {exp_iso} ({delta} ago)")]
     Expired { exp_iso: String, delta: String },
@@ -88,6 +89,7 @@ pub enum VerifyPopError {
     #[error("DID log is empty")]
     EmptyLog,
     #[error("DID '{0}' is deactivated; its keys are no longer valid")]
+    #[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
     DIDDeactivated(DID),
     #[error("cannot read JWT from '{}': {source}", path.display())]
     ReadJwt {
@@ -115,13 +117,10 @@ impl From<JwsVerifyError> for VerifyPopError {
             },
             JwsVerifyError::MalformedJwk(msg) => VerifyPopError::JwtMalformed(msg),
             JwsVerifyError::MalformedMultikey(source) => VerifyPopError::Multikey(source),
-            JwsVerifyError::Jwk(_)
-            | JwsVerifyError::JwkCoordinate(_)
-            | JwsVerifyError::Ed25519Key(_)
-            | JwsVerifyError::P256Key(_) => VerifyPopError::Key(error),
             JwsVerifyError::InvalidSignatureLength { .. } | JwsVerifyError::SignatureMismatch => {
                 VerifyPopError::SignatureInvalid
             }
+            _ => VerifyPopError::Key(error),
         }
     }
 }
@@ -148,6 +147,7 @@ pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), Verif
         payload,
         signing_input,
         signature: signature_bytes,
+        ..
     } = CompactJws::from_str(&jwt_text).map_err(VerifyPopError::Jws)?;
 
     let alg = header
@@ -421,10 +421,10 @@ mod tests {
     use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
     use serde_json::json;
     use std::path::Path;
-    use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
 
     fn test_did() -> DID {
-        DID::from_str("did:webvh:abc123:example.com").unwrap()
+        DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+            .unwrap()
     }
 
     fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry) {
@@ -542,11 +542,11 @@ mod tests {
         let (_dir, store, log_path, entry) = make_real_did();
         let signing_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
         let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
+        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
         let kid = KeyId::DidKey(multikey).to_string();
         let now = unix_time::now();
         let payload = json!({
-            "iss": "did:webvh:QmOther:example.com",   // not the log's DID
+            "iss": "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",   // not the log's DID
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",
@@ -568,7 +568,7 @@ mod tests {
         // the unrelated multikey.
         let (other_key, _) = generate_eddsa_key_pair();
         let pub_bytes = other_key.verifying_key().to_bytes();
-        let multikey = ed25519_verifying_key_to_multikey(&pub_bytes);
+        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
         let kid = KeyId::DidKey(multikey).to_string();
 
         // We need a separate keystore for the verifier: it must not see the
@@ -579,7 +579,7 @@ mod tests {
 
         let now = unix_time::now();
         let payload = json!({
-            "iss": "did:webvh:QmIrrelevant:example.com",
+            "iss": "did:webvh:QmirreLevantxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",
@@ -687,7 +687,7 @@ mod tests {
             3600,
         );
         let parts: Vec<&str> = jwt.split('.').collect();
-        let header = json!({ "alg": "none", "kid": "did:webvh:QmXx:example.com#assert-key-01" });
+        let header = json!({ "alg": "none", "kid": "did:webvh:QmXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#assert-key-01" });
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
         let forged = format!("{}.{}.{}", header_b64, parts[1], parts[2]);
         let err = cmd_verify_pop(&store, args(&forged)).unwrap_err();
@@ -701,7 +701,7 @@ mod tests {
         let kid = format!("{}#assert-key-01", entry.did());
         let now = unix_time::now();
         let payload = json!({
-            "iss": "did:webvh:QmOther:example.com",
+            "iss": "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
             "iat": now,
             "exp": now + 3600,
             "nonce": "n",

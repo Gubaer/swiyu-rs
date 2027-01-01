@@ -5,7 +5,7 @@ use std::str::FromStr;
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::entry_edits::finish_genesis_entry;
 use swiyu_core::didlog::verify::DIDLogVerifyError;
 use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
@@ -119,7 +119,8 @@ fn create(
     // against the business partner's DID quota and cannot be undone.
     file::check_output(&args.out, args.force)?;
     let staged = prepare_keys(&args)?;
-    let authorized_multikey = ed25519_verifying_key_to_multikey(staged.authorized_key_bytes());
+    let authorized_multikey =
+        PublicKeyMultibase::from_ed25519_bytes(staged.authorized_key_bytes()).to_string();
     debug!("authorized multikey: {}", authorized_multikey);
     let next_keys = args
         .next_keys
@@ -170,7 +171,7 @@ fn create(
     let (entry_value, scid) = finish_genesis_entry(entry_template, staged.authorized_signing());
     debug!("derived SCID: {}", scid);
 
-    let real_did = did_placeholder.clone().with_scid(scid);
+    let real_did = did_placeholder.clone().with_scid(scid)?;
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 

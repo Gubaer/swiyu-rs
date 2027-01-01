@@ -232,7 +232,9 @@ mod tests {
 
     fn request() -> VqpsSubmissionRequest {
         VqpsSubmissionRequest {
-            sub: "did:webvh:QmVerifier:verifier.example.com".parse().unwrap(),
+            sub: "did:webvh:QmVerifierxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:verifier.example.com"
+                .parse()
+                .unwrap(),
             purpose_name: LocalizedText {
                 default: "Age check".into(),
                 localized: [("de-CH".to_string(), "Alterskontrolle".to_string())].into(),
@@ -265,7 +267,7 @@ mod tests {
             .and(header("Authorization", "Bearer test-token"))
             .and(body_json(json!({
                 "waitForPublication": false,
-                "sub": "did:webvh:QmVerifier:verifier.example.com",
+                "sub": "did:webvh:QmVerifierxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:verifier.example.com",
                 "purpose_name": { "default": "Age check", "de-CH": "Alterskontrolle" },
                 "purpose_description": { "default": "We check your age." },
                 "scope": "com.example.age_check",

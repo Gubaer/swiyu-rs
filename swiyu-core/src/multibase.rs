@@ -5,12 +5,17 @@ use bs58::decode;
 
 const BASE58BTC_PREFIX: char = 'z';
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+/// The reason why a text is not a multibase string in base58btc.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MultibaseError {
+    /// The text is empty.
     #[error("empty multibase string")]
     Empty,
+    /// The first character, given as value, is not `z`, the prefix of base58btc.
     #[error("unsupported multibase prefix '{0}'; only 'z' (base58btc) is supported")]
     UnsupportedPrefix(char),
+    /// The text after the prefix is not base58btc.
     #[error("invalid base58btc encoding: {0}")]
     InvalidBase58(#[source] decode::Error),
 }

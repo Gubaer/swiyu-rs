@@ -7,7 +7,7 @@ use std::path::{self, Path, PathBuf};
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use tracing::debug;
 
-use swiyu_core::diddoc::public_keys::ed25519_verifying_key_to_multikey;
+use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::scid::derive_key_hash;
 
 use crate::cmd::file::{self, OutputError};
@@ -71,7 +71,7 @@ impl NextKeyArgs {
                 path: path.clone(),
                 source,
             })?;
-            let multikey = ed25519_verifying_key_to_multikey(key.as_bytes());
+            let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
             if used_multikeys.contains(&multikey) || multikeys.contains(&multikey) {
                 return Err(NextKeyError::NotNew { path: path.clone() });
             }
@@ -94,7 +94,8 @@ impl NextKeyArgs {
             }
             debug!("generating the next Ed25519 key pair");
             let (key, public_key) = generate_eddsa_key_pair();
-            multikeys.push(ed25519_verifying_key_to_multikey(public_key.as_bytes()));
+            multikeys
+                .push(PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes()).to_string());
             generated.push((key, path.clone()));
         }
 
@@ -170,7 +171,7 @@ mod tests {
     fn write_public_key(path: &Path) -> String {
         let (_, public_key) = generate_eddsa_key_pair();
         write_public_key_eddsa(&public_key, path).unwrap();
-        ed25519_verifying_key_to_multikey(public_key.as_bytes())
+        PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes()).to_string()
     }
 
     #[test]
@@ -196,7 +197,8 @@ mod tests {
         let mut expected = vec![derive_key_hash(&spare_multikey)];
         for key_out in &key_outs {
             let saved = read_private_key_eddsa(key_out).unwrap();
-            let multikey = ed25519_verifying_key_to_multikey(saved.verifying_key().as_bytes());
+            let multikey = PublicKeyMultibase::from_ed25519_bytes(saved.verifying_key().as_bytes())
+                .to_string();
             expected.push(derive_key_hash(&multikey));
         }
         assert_eq!(next_keys.hashes(), expected);

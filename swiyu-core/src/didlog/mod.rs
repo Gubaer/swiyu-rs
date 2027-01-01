@@ -1,3 +1,38 @@
+//! DID logs: the history of a `did:webvh` DID.
+//!
+//! A DID log is a file with one JSON entry per line, usually `did.jsonl`. Each entry holds the
+//! complete DID document of its version and the [parameters][LogParameters] it changes, and is
+//! signed with an update key. A hash chains it to the entry before it.
+//!
+//! - **Read** a log: parse it as [`DIDLog`] and call [`DIDLog::verify`] before you trust it.
+//! - **Create or extend** a log: build an entry with one of the constructors of [`DIDLogEntry`],
+//!   then complete and sign it with the functions in [`entry_edits`].
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
+//! # let text = include_str!(concat!(
+//! #     env!("CARGO_MANIFEST_DIR"),
+//! #     "/tests/fixtures/valid_webvh_log.jsonl"
+//! # ));
+//! use swiyu_core::{DID, DIDLog};
+//!
+//! # let did = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:\
+//! #     identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:\
+//! #     2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
+//! let did: DID = did.parse()?;
+//! let log: DIDLog = text.parse()?;
+//! log.verify(&did)?;
+//! assert!(!log.is_deactivated());
+//! for entry in log.entries() {
+//!     println!("{} {}", entry.version_id(), entry.version_time());
+//! }
+//! #
+//! #     Ok(())
+//! # }
+//! ```
+
 pub mod entry_edits;
 pub mod scid;
 pub mod verify;
@@ -9,30 +44,41 @@ use crate::did::{DID, DIDError, METHOD_VERSION, SCID_PLACEHOLDER};
 use crate::diddoc::public_keys::P256PublicKey;
 use crate::diddoc::{DIDDoc, DIDDocError};
 
-pub type DIDLogResult<T> = Result<T, DIDLogError>;
-
+/// The reason why a text is not a DID log, or a JSON value not a log entry.
+///
+/// Whether a well-formed log is valid is checked by [`DIDLog::verify`], with its own [error
+/// type][verify::DIDLogVerifyError].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub enum DIDLogError {
+    /// The entry is not a JSON object.
     #[error("invalid format: {0}")]
     InvalidFormat(String),
+    /// The required field given as value is missing.
     #[error("missing required field: {0}")]
     MissingField(String),
+    /// A field has the wrong JSON type. The value says which one.
     #[error("invalid field type: {0}")]
     InvalidFieldType(String),
-    /// A field that did:webvh 1.0 does not define.
+    /// The entry or its parameters have a field, given as value, that is not known.
     #[error("unknown field: {0}")]
     UnknownField(String),
     /// A line of the JSON Lines log is not JSON.
     #[error("line {line}: {source}")]
     Json {
+        /// The number of the line, starting at 1.
         line: usize,
+        /// The underlying error.
         #[source]
         source: serde_json::Error,
     },
     /// A line of the log is JSON but not a valid log entry.
     #[error("line {line}: {source}")]
     Entry {
+        /// The number of the line, starting at 1.
         line: usize,
+        /// The underlying error.
         #[source]
         source: Box<DIDLogError>,
     },
@@ -53,7 +99,11 @@ const PARAMETER_FIELDS: [&str; 10] = [
     "watchers",
 ];
 
-/// The parameters field of a log entry, controlling DID generation and verification.
+/// The `parameters` of a log entry. They control how the DID is verified and who may change it.
+///
+/// An entry states only the parameters it sets, and the others are `None`. What this means differs:
+/// update keys and next key hashes stay as they were, see [`DIDLog::update_keys`] and
+/// [`DIDLog::next_key_hashes`].
 #[derive(Debug, Clone)]
 pub struct LogParameters {
     // The DID method version string (`did:webvh:1.0`). Present only in the first log entry.
@@ -61,8 +111,8 @@ pub struct LogParameters {
     // The self-certifying identifier hash. Present only in the first log entry.
     scid: Option<String>,
     update_keys: Option<Vec<String>>,
-    // When `true`, the next-key-hashes commitment is active and key rotation takes effect
-    // immediately upon publishing the current entry.
+    // Not defined by did:webvh 1.0, where `nextKeyHashes` alone activates key pre-rotation, but
+    // accepted in received logs. It is kept because the entry hash and the proof cover it.
     prerotation: Option<bool>,
     next_key_hashes: Option<Vec<String>>,
     portable: Option<bool>,
@@ -75,124 +125,114 @@ pub struct LogParameters {
 }
 
 impl LogParameters {
-    // The parameters object in the DID log spec has this many fields by design.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        method: Option<String>,
-        scid: Option<String>,
-        update_keys: Option<Vec<String>>,
-        prerotation: Option<bool>,
-        next_key_hashes: Option<Vec<String>>,
-        portable: Option<bool>,
-        deactivated: Option<bool>,
-        ttl: Option<u64>,
-        witness: Option<Value>,
-        watchers: Option<Vec<String>>,
-    ) -> Self {
+    /// Parameters with every field unset.
+    fn empty() -> Self {
         Self {
-            method,
-            scid,
-            update_keys,
-            prerotation,
-            next_key_hashes,
-            portable,
-            deactivated,
-            ttl,
-            witness,
-            watchers,
+            method: None,
+            scid: None,
+            update_keys: None,
+            prerotation: None,
+            next_key_hashes: None,
+            portable: None,
+            deactivated: None,
+            ttl: None,
+            witness: None,
+            watchers: None,
         }
     }
 
-    /// Parameters with every field unset.
-    fn empty() -> Self {
-        Self::new(None, None, None, None, None, None, None, None, None, None)
-    }
-
+    /// The DID method and its version, e.g. [`METHOD_VERSION`]. Required in the first entry.
     pub fn method(&self) -> Option<&str> {
         self.method.as_deref()
     }
 
+    /// The SCID of the DID, set by the first entry.
     pub fn scid(&self) -> Option<&str> {
         self.scid.as_deref()
     }
 
+    /// The multikeys of the keys that may sign log entries.
     pub fn update_keys(&self) -> Option<&[String]> {
         self.update_keys.as_deref()
     }
 
-    pub fn prerotation(&self) -> Option<bool> {
-        self.prerotation
-    }
-
+    /// The hashes of the keys the next entry may announce, see [`scid::derive_key_hash`]. Not empty
+    /// means that key pre-rotation is active.
     pub fn next_key_hashes(&self) -> Option<&[String]> {
         self.next_key_hashes.as_deref()
     }
 
+    /// Whether the DID may move to another domain. The Swiss profile does not allow it.
     pub fn portable(&self) -> Option<bool> {
         self.portable
     }
 
+    /// Whether the DID is deactivated.
     pub fn deactivated(&self) -> Option<bool> {
         self.deactivated
     }
 
+    /// How long resolvers may cache the DID document, in seconds.
     pub fn ttl(&self) -> Option<u64> {
         self.ttl
     }
 
+    /// The witnesses that must approve log entries, as JSON. The Swiss profile does not allow any.
     pub fn witness(&self) -> Option<&Value> {
         self.witness.as_ref()
     }
 
+    /// The URLs of services that keep a copy of the log.
     pub fn watchers(&self) -> Option<&[String]> {
         self.watchers.as_deref()
     }
 }
 
 /// A single entry in the DID log.
+///
+/// The constructors return an entry that is neither complete nor signed. See [`entry_edits`] for
+/// how to finish it, with an example.
 #[derive(Debug, Clone)]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub struct DIDLogEntry {
     // Unique identifier for this version of the DID document, composed of the sequence number
     // and a hash of the entry (e.g. `1-QmHash…`).
     version_id: String,
     version_time: String,
     parameters: LogParameters,
-    // The DID document of this version (the entry's `state`).
-    did_doc: Value,
+    // The DID document of this version.
+    state: Value,
     data_integrity_proofs: Vec<Value>,
 }
 
 impl DIDLogEntry {
-    pub fn new(
+    fn new(
         version_id: String,
         version_time: String,
         parameters: LogParameters,
-        did_doc: Value,
+        state: Value,
         data_integrity_proofs: Vec<Value>,
     ) -> Self {
         Self {
             version_id,
             version_time,
             parameters,
-            did_doc,
+            state,
             data_integrity_proofs,
         }
     }
 
-    /// Constructs the genesis DID-log entry, with `{SCID}` placeholders
-    /// in `versionId` and the embedded DID strings. Callers compute the
-    /// SCID over this preliminary entry, substitute the placeholders,
-    /// then compute the entryHash and append the proof.
+    /// Creates the first entry of a log, to be finished with [`entry_edits::finish_genesis_entry`].
     ///
-    /// Takes the `authentication` and `assertion` P-256 public keys
-    /// (which appear in the DID document) and the `authorized`
-    /// public key as its multikey string (which goes into
-    /// `parameters.updateKeys`); the caller is responsible for
-    /// converting from whatever keystore shape they use.
+    /// - `authorized_multikey` is the multikey string of the update key. Its private key signs this
+    ///   entry and, without key pre-rotation, the next one.
+    /// - `next_key_hashes` are the hashes ([`scid::derive_key_hash`]) of the keys the next entry
+    ///   may announce. If there are any, the DID uses key pre-rotation.
+    /// - `did_placeholder` is the DID without SCID, e.g. from [`DID::from_log_url`].
+    /// - `authentication` and `assertion` are the keys in the DID document.
+    /// - `now` is the time of creation in RFC 3339 format, in UTC.
     ///
-    /// `next_key_hashes` are the hashes ([`scid::derive_key_hash`]) of the keys
-    /// the next entry may announce. If there are any, the DID uses key
-    /// pre-rotation.
+    /// See [`entry_edits`] for an example.
     pub fn new_genesis(
         authorized_multikey: &str,
         next_key_hashes: &[String],
@@ -310,6 +350,7 @@ impl DIDLogEntry {
         )
     }
 
+    /// The id of this version: its number and the hash of the entry, e.g. `1-QmHash`.
     pub fn version_id(&self) -> &str {
         &self.version_id
     }
@@ -319,28 +360,35 @@ impl DIDLogEntry {
         self.parameters.deactivated() == Some(true)
     }
 
+    /// When the entry was created, as an RFC 3339 time in UTC.
     pub fn version_time(&self) -> &str {
         &self.version_time
     }
 
+    /// The parameters the entry sets.
     pub fn parameters(&self) -> &LogParameters {
         &self.parameters
     }
 
-    /// The DID document of this version (the entry's `state`).
-    pub fn did_doc(&self) -> &Value {
-        &self.did_doc
+    /// The DID document of this version, as received.
+    pub fn state(&self) -> &Value {
+        &self.state
     }
 
+    /// The Data Integrity proofs of the entry. [`DIDLog::verify`] checks the first one.
     pub fn data_integrity_proofs(&self) -> &[Value] {
         &self.data_integrity_proofs
     }
 }
 
+/// # Errors
+///
+/// Returns a [`DIDLogError`] if the value is not an object, or a field is unknown or has the wrong
+/// type.
 impl TryFrom<&Value> for LogParameters {
     type Error = DIDLogError;
 
-    fn try_from(v: &Value) -> DIDLogResult<Self> {
+    fn try_from(v: &Value) -> Result<Self, DIDLogError> {
         let obj = v.as_object().ok_or_else(|| {
             DIDLogError::InvalidFieldType("parameters must be a JSON object".into())
         })?;
@@ -406,12 +454,16 @@ impl From<DIDLogEntry> for Value {
         map.insert("versionId".into(), Value::String(entry.version_id));
         map.insert("versionTime".into(), Value::String(entry.version_time));
         map.insert("parameters".into(), Value::from(entry.parameters));
-        map.insert("state".into(), entry.did_doc);
+        map.insert("state".into(), entry.state);
         map.insert("proof".into(), Value::Array(entry.data_integrity_proofs));
         Value::Object(map)
     }
 }
 
+/// # Errors
+///
+/// Returns a [`DIDLogError`] if the value is not an object, or a field is missing, unknown or has
+/// the wrong type.
 impl TryFrom<&Value> for DIDLogEntry {
     type Error = DIDLogError;
 
@@ -432,10 +484,10 @@ impl TryFrom<&Value> for DIDLogEntry {
                 .ok_or_else(|| DIDLogError::MissingField("parameters".into()))?,
         )?;
 
-        let did_doc = obj
+        let state = obj
             .get("state")
             .ok_or_else(|| DIDLogError::MissingField("state".into()))?;
-        if !did_doc.is_object() {
+        if !state.is_object() {
             return Err(DIDLogError::InvalidFieldType(
                 "state must be a JSON object (the DID document)".into(),
             ));
@@ -452,7 +504,7 @@ impl TryFrom<&Value> for DIDLogEntry {
             version_id,
             version_time,
             parameters,
-            did_doc: did_doc.clone(),
+            state: state.clone(),
             data_integrity_proofs,
         })
     }
@@ -468,28 +520,39 @@ fn deactivated_did_doc(previous_did_doc: &Value) -> Value {
     Value::Object(reduced)
 }
 
-/// The full DID log: a sequential list of log entries stored as JSON Lines (did.jsonl).
+/// A DID log: the entries of a DID from the first to the newest.
+///
+/// Parsing checks the form only. Call [`verify`][Self::verify] before you trust the content, and
+/// [`is_deactivated`][Self::is_deactivated] before you use a key. See the [module][self] for an
+/// example.
 #[derive(Debug)]
+#[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub struct DIDLog {
     entries: Vec<DIDLogEntry>,
 }
 
 impl DIDLog {
+    /// Creates a log from its entries, in order. They are not checked.
     pub fn new(entries: Vec<DIDLogEntry>) -> Self {
         Self { entries }
     }
 
+    /// The entries, from the first to the newest.
     pub fn entries(&self) -> &[DIDLogEntry] {
         &self.entries
     }
 
     /// Returns the DID: the `id` of the newest entry's DID document, or
     /// `None` for an empty log or a document without a string `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DIDError`] if the `id` is not a `did:webvh` DID.
     pub fn did(&self) -> Result<Option<DID>, DIDError> {
         let Some(last) = self.entries.last() else {
             return Ok(None);
         };
-        match last.did_doc().get("id").and_then(Value::as_str) {
+        match last.state().get("id").and_then(Value::as_str) {
             Some(id) => Ok(Some(DID::from_str(id)?)),
             None => Ok(None),
         }
@@ -497,9 +560,13 @@ impl DIDLog {
 
     /// Returns the current DID document: the newest entry's state, or `None`
     /// for an empty log.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DIDDocError`] if the state is not a valid DID document.
     pub fn did_doc(&self) -> Result<Option<DIDDoc>, DIDDocError> {
         match self.entries.last() {
-            Some(last) => Ok(Some(DIDDoc::try_from(last.did_doc())?)),
+            Some(last) => Ok(Some(DIDDoc::try_from(last.state())?)),
             None => Ok(None),
         }
     }
@@ -517,13 +584,13 @@ impl DIDLog {
     /// Returns the update keys in force after the newest entry. An entry
     /// without `updateKeys` keeps the previous entry's keys, so this is the
     /// value of the newest entry that sets them; empty if none does.
-    pub fn update_keys(&self) -> Vec<String> {
+    pub fn update_keys(&self) -> &[String] {
         for entry in self.entries.iter().rev() {
             if let Some(keys) = entry.parameters().update_keys() {
-                return keys.to_vec();
+                return keys;
             }
         }
-        Vec::new()
+        &[]
     }
 
     /// The key hashes the next entry's update keys must match: the
@@ -538,12 +605,8 @@ impl DIDLog {
         &[]
     }
 
-    /// Consumes the log and returns its owned entries. Mirrors
-    /// `String::into_bytes` / `Vec::into_boxed_slice`. Useful when a
-    /// caller needs `Vec<DIDLogEntry>` rather than the borrow that
-    /// [`Self::entries`] hands out — for example, an HTTP-client
-    /// adapter that parses the JSONL body and surfaces a typed
-    /// entry list to its own callers.
+    /// Consumes the log and returns its owned entries. See
+    /// [`entries`][Self::entries] to borrow them instead.
     pub fn into_entries(self) -> Vec<DIDLogEntry> {
         self.entries
     }
@@ -551,13 +614,16 @@ impl DIDLog {
 
 /// Parses a DID log from JSONL text.
 ///
-/// Blank lines are skipped. Each line must be a single JSON value that parses via
-/// the `TryFrom<&Value> for DIDLogEntry` impl; on failure, the 1-based line number
-/// is included in the error message.
+/// Blank lines are skipped. An empty text is an empty log.
+///
+/// # Errors
+///
+/// Returns [`DIDLogError::Json`] or [`DIDLogError::Entry`], both with the line number, if a line
+/// is not JSON or not a log entry.
 impl FromStr for DIDLog {
     type Err = DIDLogError;
 
-    fn from_str(text: &str) -> DIDLogResult<Self> {
+    fn from_str(text: &str) -> Result<Self, DIDLogError> {
         let mut entries = Vec::new();
         for (i, line) in text.lines().enumerate() {
             let trimmed = line.trim();
@@ -581,7 +647,7 @@ impl FromStr for DIDLog {
 
 // The entry hash and the proof are checked against the typed entry, which has no place for an
 // unknown field. If it were ignored, anyone could add one to a signed entry unnoticed.
-fn reject_unknown_fields(obj: &Map<String, Value>, known: &[&str]) -> DIDLogResult<()> {
+fn reject_unknown_fields(obj: &Map<String, Value>, known: &[&str]) -> Result<(), DIDLogError> {
     for name in obj.keys() {
         if !known.contains(&name.as_str()) {
             return Err(DIDLogError::UnknownField(name.clone()));
@@ -592,7 +658,7 @@ fn reject_unknown_fields(obj: &Map<String, Value>, known: &[&str]) -> DIDLogResu
 
 // --- helpers for parsing optional typed fields from a JSON object ---
 
-fn string_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<String>> {
+fn string_field(obj: &Map<String, Value>, key: &str) -> Result<Option<String>, DIDLogError> {
     match obj.get(key) {
         None => Ok(None),
         Some(v) => v
@@ -602,7 +668,7 @@ fn string_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<Stri
     }
 }
 
-fn bool_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<bool>> {
+fn bool_field(obj: &Map<String, Value>, key: &str) -> Result<Option<bool>, DIDLogError> {
     match obj.get(key) {
         None => Ok(None),
         Some(v) => v
@@ -612,7 +678,7 @@ fn bool_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<bool>>
     }
 }
 
-fn u64_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<u64>> {
+fn u64_field(obj: &Map<String, Value>, key: &str) -> Result<Option<u64>, DIDLogError> {
     match obj.get(key) {
         None => Ok(None),
         Some(v) => v
@@ -622,7 +688,10 @@ fn u64_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<u64>> {
     }
 }
 
-fn string_array_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Option<Vec<String>>> {
+fn string_array_field(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<Vec<String>>, DIDLogError> {
     let arr = match obj.get(key) {
         None => return Ok(None),
         Some(v) => v
@@ -636,7 +705,7 @@ fn string_array_field(obj: &Map<String, Value>, key: &str) -> DIDLogResult<Optio
                 DIDLogError::InvalidFieldType(format!("'{key}' elements must be strings"))
             })
         })
-        .collect::<DIDLogResult<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, DIDLogError>>()?;
     Ok(Some(strings))
 }
 
@@ -650,7 +719,7 @@ mod tests {
             "versionId": format!("{version}-QmHash"),
             "versionTime": "2026-01-01T00:00:00Z",
             "parameters": parameters,
-            "state": {"id": format!("did:webvh:Qm:example.com:v{version}")},
+            "state": {"id": format!("did:webvh:Qmxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:v{version}")},
             "proof": []
         })
         .to_string()
@@ -661,7 +730,10 @@ mod tests {
         let text = [log_line(1, json!({})), log_line(2, json!({}))].join("\n");
         let log = DIDLog::from_str(&text).unwrap();
         let did = log.did().unwrap().unwrap();
-        assert_eq!(did.to_string(), "did:webvh:Qm:example.com:v2");
+        assert_eq!(
+            did.to_string(),
+            "did:webvh:Qmxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:v2"
+        );
     }
 
     #[test]
@@ -687,7 +759,10 @@ mod tests {
         let text = [log_line(1, json!({})), log_line(2, json!({}))].join("\n");
         let log = DIDLog::from_str(&text).unwrap();
         let document = log.did_doc().unwrap().unwrap();
-        assert_eq!(document.id(), "did:webvh:Qm:example.com:v2");
+        assert_eq!(
+            document.id(),
+            "did:webvh:Qmxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:v2"
+        );
     }
 
     #[test]
@@ -738,7 +813,7 @@ mod tests {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
             &[],
-            &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
+            &DID::try_new(None, "example.com".into(), None).unwrap(),
             &fixture_p256(),
             &fixture_p256(),
             "2026-05-03T12:00:00Z",
@@ -756,7 +831,7 @@ mod tests {
         let entry = DIDLogEntry::new_genesis(
             "z6Mk-authorized",
             &["QmNext".to_string(), "QmSpare".to_string()],
-            &DID::from_str("did:webvh:{SCID}:example.com").unwrap(),
+            &DID::try_new(None, "example.com".into(), None).unwrap(),
             &fixture_p256(),
             &fixture_p256(),
             "2026-05-03T12:00:00Z",
@@ -788,7 +863,8 @@ mod tests {
 
     fn fixture_did_doc() -> DIDDoc {
         DIDDoc::new_genesis(
-            &DID::from_str("did:webvh:abc:example.com").unwrap(),
+            &DID::from_str("did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
+                .unwrap(),
             &fixture_p256(),
             &fixture_p256(),
         )
@@ -811,7 +887,7 @@ mod tests {
         assert_eq!(
             value["state"],
             json!({
-                "id": "did:webvh:abc:example.com",
+                "id": "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                 "profile_version": "swiss-profile-anchor:1.0.0",
             })
         );
@@ -855,7 +931,7 @@ mod tests {
     fn parameters_that_are_not_set_are_not_added() {
         let genesis_parameters = json!({
             "method": "did:webvh:1.0",
-            "scid": "QmScid",
+            "scid": "QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "updateKeys": ["z6Mk-auth"]
         });
         for original in [genesis_parameters, json!({})] {
@@ -870,7 +946,7 @@ mod tests {
             "versionTime": "2024-07-29T17:00:27Z",
             "parameters": {
                 "method": "did:webvh:1.0",
-                "scid": "QmZz",
+                "scid": "QmZzxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
                 "updateKeys": ["z6Mk..."],
                 "prerotation": false,
                 "nextKeyHashes": ["QmNextKeyHash"],
@@ -880,7 +956,7 @@ mod tests {
                 "watchers": ["https://watcher.example.com/"]
             },
             "state": {
-                "id": "did:webvh:QmZz:example.com",
+                "id": "did:webvh:QmZzxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
                 "@context": ["https://www.w3.org/ns/did/v1"]
             },
             "proof": [
@@ -898,8 +974,11 @@ mod tests {
         );
         assert_eq!(entry.version_time(), "2024-07-29T17:00:27Z");
         assert_eq!(entry.parameters().method(), Some("did:webvh:1.0"));
-        assert_eq!(entry.parameters().scid(), Some("QmZz"));
-        assert_eq!(entry.parameters().prerotation(), Some(false));
+        assert_eq!(
+            entry.parameters().scid(),
+            Some("QmZzxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+        );
+        assert_eq!(entry.parameters().prerotation, Some(false));
         assert_eq!(
             entry.parameters().next_key_hashes(),
             Some(&[String::from("QmNextKeyHash")][..])
@@ -915,7 +994,10 @@ mod tests {
             entry.parameters().watchers(),
             Some(&[String::from("https://watcher.example.com/")][..])
         );
-        assert_eq!(entry.did_doc()["id"], "did:webvh:QmZz:example.com");
+        assert_eq!(
+            entry.state()["id"],
+            "did:webvh:QmZzxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
+        );
         assert_eq!(entry.data_integrity_proofs().len(), 1);
     }
 
@@ -928,7 +1010,7 @@ mod tests {
                 "deactivated": expected
             }))
             .unwrap();
-            assert_eq!(parameters.prerotation(), Some(expected));
+            assert_eq!(parameters.prerotation, Some(expected));
             assert_eq!(parameters.portable(), Some(expected));
             assert_eq!(parameters.deactivated(), Some(expected));
         }
@@ -937,6 +1019,14 @@ mod tests {
     #[test]
     fn roundtrip() {
         let original = entry_json();
+        let entry = DIDLogEntry::try_from(&original).unwrap();
+        assert_eq!(Value::from(entry), original);
+    }
+
+    #[test]
+    fn did_toolbox_entry_round_trips() {
+        let log = include_str!("../../tests/fixtures/valid_webvh_log.jsonl");
+        let original: Value = serde_json::from_str(log.trim()).unwrap();
         let entry = DIDLogEntry::try_from(&original).unwrap();
         assert_eq!(Value::from(entry), original);
     }

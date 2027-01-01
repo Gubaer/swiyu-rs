@@ -119,7 +119,9 @@ mod tests {
                 "2b8e9049-1505-49a7-bcc1-a2bc73a987b8",
                 "INITIALIZED",
                 Some("2026-12-14T12:30:00Z"),
-                Some("did:webvh:QmScid:identifier-reg.example:api:v1:did:2b8e9049"),
+                Some(
+                    "did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:identifier-reg.example:api:v1:did:2b8e9049",
+                ),
             ),
             entry("e1", "NOT_INITIALIZED", None, None),
         ];
@@ -130,7 +132,7 @@ mod tests {
             text,
             "DID-SPACE                             STATUS           CREATED               DID\n\
              2b8e9049-1505-49a7-bcc1-a2bc73a987b8  INITIALIZED      2026-12-14T12:30:00Z  \
-             did:webvh:QmScid:identifier-reg.example:api:v1:did:2b8e9049\n\
+             did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:identifier-reg.example:api:v1:did:2b8e9049\n\
              e1                                    NOT_INITIALIZED  -                     -\n\
              \n\
              1 of 2 DID space(s) hold no DID yet (NOT_INITIALIZED); `did create` uses \
@@ -144,7 +146,9 @@ mod tests {
             "17d4baef-47ac-4193-913d-f8a36ec901e3",
             "USER_DEACTIVATED",
             Some("2026-12-17T10:21:57.979604Z"),
-            Some("did:webvh:QmScid:identifier-reg.example:api:v1:did:17d4baef"),
+            Some(
+                "did:webvh:QmScidxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:identifier-reg.example:api:v1:did:17d4baef",
+            ),
         )];
 
         let text = render_spaces(&entries);

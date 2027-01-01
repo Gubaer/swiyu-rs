@@ -19,9 +19,12 @@ use crate::cmd::block_on;
 use crate::crypto::{generate_ecdsa_key_pair, generate_eddsa_key_pair};
 use crate::keystore::StagedKeys;
 
-pub(crate) const SUBJECT: &str = "did:webvh:QmSubject:actor.example.com";
-pub(crate) const ISSUER: &str = "did:webvh:QmIssuer:trust.example.com";
-pub(crate) const ISSUER_KEY_ID: &str = "did:webvh:QmIssuer:trust.example.com#assert-key-01";
+pub(crate) const SUBJECT: &str =
+    "did:webvh:QmSubjectxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
+pub(crate) const ISSUER: &str =
+    "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com";
+pub(crate) const ISSUER_KEY_ID: &str =
+    "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01";
 pub(crate) const NOW: u64 = 1_790_000_000;
 // The slot of the status list that `build_identity_statement_jwt` points to.
 pub(crate) const STATUS_INDEX: u64 = 7;
