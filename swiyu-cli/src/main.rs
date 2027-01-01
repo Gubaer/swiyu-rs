@@ -14,7 +14,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use swiyu_core::did::DID;
 
 use cmd::trust::TrustListKind;
-use cmd::trust::show_list::{self, ShowListArgs, ShowListOutcome};
+use cmd::trust::show_list::{self, ShowListArgs, ShowListOutcome, ShowListOutput};
 use cmd::trust::vqps::{self, VqpsError};
 
 // The key store and crypto core live in the library crate. Re-importing them
@@ -416,12 +416,36 @@ struct TrustListOptions {
     #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
     trust_registry_url: Option<String>,
     /// DID of the SWIYU trust statement issuer, which must have signed the list. Not needed with
-    /// --raw.
+    /// --json or --jwt.
     #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
     trust_issuer: Option<DID>,
-    /// Print the decoded header and payload of the list's JWT as JSON, without verifying them.
+    /// Print the decoded JWT of the list as JSON, without verifying it.
+    ///
+    /// The JSON object has the parts `header`, `payload` and `signature`. It is for reading the
+    /// content or processing it with `jq`. The signature cannot be verified from this output,
+    /// because it covers the encoded header and payload exactly as received; use --jwt to store,
+    /// pass on or verify the list.
+    #[arg(long, conflicts_with = "jwt")]
+    json: bool,
+    /// Print the signed JWT of the list as received, without verifying it.
+    ///
+    /// Use it to store, pass on or verify the list: save the output to a file and check it with
+    /// `trust verify --jwt-file <FILE>`. Takes no value: it selects the output, unlike
+    /// `trust verify --jwt <JWT>`, which takes a JWT as input.
     #[arg(long)]
-    raw: bool,
+    jwt: bool,
+}
+
+impl TrustListOptions {
+    fn output(&self) -> ShowListOutput {
+        if self.json {
+            ShowListOutput::Json
+        } else if self.jwt {
+            ShowListOutput::Jwt
+        } else {
+            ShowListOutput::Verified
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -874,13 +898,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
 }
 
 fn run_show_list(kind: TrustListKind, options: TrustListOptions) -> Result<(), Box<dyn Error>> {
+    let output = options.output();
     match show_list::cmd_show_list(ShowListArgs {
         kind,
         trust_registry_url: options.trust_registry_url,
         trust_issuer: options.trust_issuer,
-        raw: options.raw,
+        output,
     }) {
-        Ok(ShowListOutcome::Valid) => Ok(()),
+        Ok(ShowListOutcome::Valid | ShowListOutcome::Fetched) => Ok(()),
         Ok(ShowListOutcome::Invalid) => process::exit(1),
         Err(e) => {
             eprintln!("error: {}", terminal::escape(&e.to_string()));
@@ -1030,10 +1055,40 @@ mod tests {
             let command = format!("swiyu-cli trust {list}");
             assert!(parses(&command));
             assert!(parses(&format!(
-                "{command} --trust-registry-url https://trust-reg.example.com --raw"
+                "{command} --trust-registry-url https://trust-reg.example.com"
             )));
             assert!(!parses(&format!("{command} other")));
         }
         assert!(!parses("swiyu-cli trust lists"));
+    }
+
+    fn trust_list_output(arguments: &str) -> Result<ShowListOutput, ErrorKind> {
+        let cli = Cli::try_parse_from(arguments.split(' ')).map_err(|error| error.kind())?;
+        match cli.command {
+            Command::Trust {
+                command:
+                    TrustCommand::NonCompliance(options) | TrustCommand::ProtectedIssuance(options),
+            } => Ok(options.output()),
+            _ => panic!("not a trust list command: {arguments}"),
+        }
+    }
+
+    #[test]
+    fn output_flags_of_the_trust_lists() {
+        for list in ["non-compliance", "protected-issuance"] {
+            let command = format!("swiyu-cli trust {list}");
+            let output = |flags: &str| trust_list_output(&format!("{command}{flags}"));
+
+            assert_eq!(output(""), Ok(ShowListOutput::Verified));
+            assert_eq!(output(" --json"), Ok(ShowListOutput::Json));
+            assert_eq!(output(" --jwt"), Ok(ShowListOutput::Jwt));
+            assert_eq!(output(" --json --jwt"), Err(ErrorKind::ArgumentConflict));
+            assert_eq!(output(" --jwt --json"), Err(ErrorKind::ArgumentConflict));
+            assert_eq!(
+                output(" --jwt e30.e30.e30"),
+                Err(ErrorKind::UnknownArgument)
+            );
+            assert_eq!(output(" --raw"), Err(ErrorKind::UnknownArgument));
+        }
     }
 }

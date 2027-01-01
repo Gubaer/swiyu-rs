@@ -247,9 +247,15 @@ Show the two trust lists, verified. Each covers the whole ecosystem, not one DID
 swiyu-cli trust non-compliance
 swiyu-cli trust protected-issuance
 
-# The decoded header and payload of the JWT as JSON, not verified.
-swiyu-cli trust non-compliance --raw
+# The decoded header and payload of the JWT and its signature as JSON, not verified.
+swiyu-cli trust non-compliance --json | jq '.payload.non_compliant_actors'
+
+# The signed JWT as received, not verified; save it and verify it later.
+swiyu-cli trust non-compliance --jwt > list.jwt
+swiyu-cli trust verify --jwt-file list.jwt
 ```
+
+`--json` is for reading the content or processing it with `jq`. The signature cannot be verified from this output, because it covers the encoded header and payload exactly as received; use `--jwt` to store, pass on or verify the list. `--jwt` takes no value here: it selects the output, unlike `trust verify --jwt <JWT>`, which takes a JWT as input. The two flags exclude each other, and neither needs a trust issuer.
 
 Run the API part of the SWIYU trust onboarding, after selecting the DIDs in the
 SWIYU Service Portal. swiyu-cli fetches a challenge per DID, signs a proof of

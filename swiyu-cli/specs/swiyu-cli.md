@@ -1346,11 +1346,11 @@ Within a single invocation, the issuer DID document and each status-list JWT are
 swiyu-cli trust non-compliance
                      [--trust-registry-url <url>]
                      [--trust-issuer <did>]
-                     [--raw]
+                     [--json | --jwt]
 swiyu-cli trust protected-issuance
                      [--trust-registry-url <url>]
                      [--trust-issuer <did>]
-                     [--raw]
+                     [--json | --jwt]
 ```
 
 Each command fetches one trust list, verifies it and displays it. The two commands differ only in the list. Both lists cover the whole ecosystem, not one DID:
@@ -1363,8 +1363,11 @@ Each command fetches one trust list, verifies it and displays it. The two comman
 | Flag | Env var | Required | Description |
 |---|---|---|---|
 | `--trust-registry-url <url>` | `SWIYU_TRUST_REGISTRY_URL` | one of these | Base URL of the SWIYU trust registry. Same as `lookup`. |
-| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these, except with `--raw` | DID of the SWIYU trust statement issuer, which must have signed the list and its status list. Same as `verify`. |
-| `--raw` | — | no | Print the decoded JWT of the list **without verifying it**: a pretty-printed JSON object with `header` and `payload` (without the signature). |
+| `--trust-issuer <did>` | `SWIYU_TRUST_ISSUER_DID` | one of these, except with `--json` or `--jwt` | DID of the SWIYU trust statement issuer, which must have signed the list and its status list. Same as `verify`. |
+| `--json` | — | no | Print the decoded JWT of the list as JSON, **without verifying it**. See [below](#--json-and---jwt-output). |
+| `--jwt` | — | no | Print the signed JWT of the list as received, **without verifying it**. Takes no value: it selects the output, unlike `trust verify --jwt <JWT>`, which takes a JWT as input. See [below](#--json-and---jwt-output). |
+
+`--json` and `--jwt` exclude each other.
 
 #### Endpoints
 
@@ -1443,13 +1446,49 @@ Non-compliant actors (2) (from a list that is not valid)
 
 `trust verify --jwt` and `--jwt-file` show a trust list in the same way.
 
+#### `--json` and `--jwt` output
+
+Neither output is verified, and neither needs a trust issuer.
+
+`--json` prints a pretty-printed JSON object with the three parts of the JWT: `header` and `payload` decoded, `signature` as the unpadded base64url string from the JWT (values shortened here):
+
+```json
+{
+  "header": {
+    "alg": "ES256",
+    "kid": "did:webvh:QmdVPc…:4c131dc4-…#trust-statement-issuer-int-prod-assertion-01",
+    "profile_version": "swiss-profile-trust:1.0.0",
+    "typ": "swiyu-non-compliance-trust-list-statement+jwt"
+  },
+  "payload": {
+    "jti": "4ff4db70-9ad6-4a44-b562-db417a894f4b",
+    "non_compliant_actors": [],
+    …
+  },
+  "signature": "q83vEjRWeJC…"
+}
+```
+
+It is for reading the content or processing it with `jq`. The signature cannot be verified from this output, because it covers the encoded header and payload exactly as received; use `--jwt` to store, pass on or verify the list.
+
+`--jwt` prints the signed JWT as received, on one line, without any JSON around it. It is not decoded, so a malformed JWT is printed, too. The saved output can be verified later:
+
+```
+swiyu-cli trust non-compliance --jwt > list.jwt
+swiyu-cli trust verify --jwt-file list.jwt
+```
+
+In both outputs, control characters are printed as JSON escape sequences (e.g. `\u001b`), so that text from the registry cannot manipulate the terminal. A well-formed JWT has none and is printed unchanged.
+
+Up to version 0.8.0, `--raw` printed the decoded `header` and `payload`. It was replaced by `--json`, which adds `signature`.
+
 #### Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | The list is valid. With `--raw`: it was fetched and decoded. |
-| `1` | The list fails a check. |
-| `2` | Operational error: bad config, network failure, malformed list, can't resolve issuer DID, can't reach status list, etc. |
+| `0` | The list is valid. With `--json`: it was fetched and decoded. With `--jwt`: it was fetched. |
+| `1` | The list fails a check. Not with `--json` or `--jwt`, which check nothing. |
+| `2` | Operational error: bad config, network failure, malformed list (except with `--jwt`), can't resolve issuer DID, can't reach status list, both `--json` and `--jwt` given, etc. |
 
 ### `swiyu-cli trust onboard`
 
@@ -1672,10 +1711,10 @@ code. No stack traces or internal details are shown to the user.
 | `trust verify`: status-list bitstring decompression failed | 2 | `error: status list at '<url>' bitstring decompression failed: <reason>` |
 | `trust verify`: `idx` out of range in bitstring | 2 | `error: status list idx <n> exceeds bitstring length` |
 | `trust verify`: `--did` together with the JWT of a trust list | 2 | `error: a trust list is not about a DID; remove --did` |
-| `trust verify`, `trust non-compliance`, `trust protected-issuance`: a trust list is malformed | 2 | `error: the <list> is malformed: <reason>`, e.g. `non-compliance trust list` |
+| `trust verify`, `trust non-compliance`, `trust protected-issuance`: a trust list is malformed (not with `--jwt`) | 2 | `error: the <list> is malformed: <reason>`, e.g. `non-compliance trust list` |
 | `trust verify`: the non-compliance trust list fails a check | 2 | `error: the non-compliance trust list cannot be used: <check>: <reason>` |
 | `trust verify`: the protected issuance trust list cannot be fetched or fails a check | (no influence) | `warning: the protected issuance trust list is not used: <reason>` |
-| `trust non-compliance`, `trust protected-issuance`: URL or issuer unset, fetch failed, or the issuer DID or a status list cannot be used | 2 | as for `trust lookup` and `trust verify` |
+| `trust non-compliance`, `trust protected-issuance`: URL or issuer unset (the issuer is not needed with `--json` or `--jwt`), fetch failed, or the issuer DID or a status list cannot be used | 2 | as for `trust lookup` and `trust verify` |
 | `trust non-compliance`, `trust protected-issuance`: the list fails a check | 1 | (none — verdict line on stdout) |
 | `trust verify`: zero trusted identity trust statements, the DID is not active or is on the non-compliance list, or the given JWT is not valid | 1 | (none — verdict line on stdout) |
 | `trust vqps`: `--trust-registry-api-url` and `SWIYU_TRUST_REGISTRY_API_URL` both unset | 1 | `error: --trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required` |
