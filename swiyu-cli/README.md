@@ -240,7 +240,7 @@ swiyu-cli trust verify --jwt-file vqps.jwt --did did:webvh:QmdPxn...
 
 Of the statements, only the identity trust statements count for the verdict. The others are verified and reported too, but they say what an entity asks for or may do, not who it is. A summary shows which trust markers of the Trust Protocol the DID is equipped for.
 
-Show the two trust lists, verified. Each covers the whole ecosystem, not one DID, and has its own command: `trust non-compliance` shows the actors known to break the rules, `trust protected-issuance` the protected credential types, which only an authorized issuer may issue. To check a DID against the non-compliance list, or to see its authorizations, use `trust verify`. Exit codes are `0` (list valid), `1` (the list fails a check), `2` (operational error):
+Show the two trust lists, verified. Each covers the whole ecosystem, not one DID, and has its own command: `trust non-compliance` shows the actors known to break the rules, `trust protected-issuance` the protected credential types, which only an authorized issuer may issue. The entries are listed after the verdict on the list; if the list fails a check, their heading says that they come from a list that is not valid. To check a DID against the non-compliance list, or to see its authorizations, use `trust verify`. Exit codes are `0` (list valid), `1` (the list fails a check), `2` (operational error):
 
 ```sh
 # With SWIYU_TRUST_REGISTRY_URL and SWIYU_TRUST_ISSUER_DID set in .env.

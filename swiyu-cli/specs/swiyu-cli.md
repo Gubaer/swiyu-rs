@@ -1393,9 +1393,12 @@ Protected issuance trust list (swiss-profile-trust:1.0.0)
   signature:          [ok]   valid (kid: did:webvh:QmdVPc…:4c131dc4-…#trust-statement-issuer-int-prod-assertion-01)
   freshness:          [ok]   now within nbf..exp (2026-12-23T00:00:00Z..2027-06-22T23:00:00Z)
   status:             [ok]   valid (idx=1956, bits=2)
-  protected types:    https://trust-reg.trust-infra.swiyu-int.admin.ch/api/v1/vc-schema/betaid-sdjwt
-                      urn:vct:ch.admin.bcs.betaid
   verdict:            [ok]   valid
+
+Protected credential types (2)
+
+#1  https://trust-reg.trust-infra.swiyu-int.admin.ch/api/v1/vc-schema/betaid-sdjwt
+#2  urn:vct:ch.admin.bcs.betaid
 ```
 
 `trust non-compliance`:
@@ -1410,11 +1413,35 @@ Non-compliance trust list (swiss-profile-trust:1.0.0)
   signature:          [ok]   valid (kid: did:webvh:QmdVPc…:4c131dc4-…#trust-statement-issuer-int-prod-assertion-01)
   freshness:          [ok]   now within nbf..exp (2026-12-23T00:00:00Z..2027-06-22T23:00:00Z)
   status:             [ok]   valid (idx=1957, bits=2)
-  listed actors:      none
   verdict:            [ok]   valid
+
+Non-compliant actors (0)
+
+none
 ```
 
-A listed actor is shown as its DID, followed by the lines `flagged:`, `reason:` and one line per translated reason.
+The entries of the list have their own section after the verdict. Its heading gives their number; an empty list is shown as `none`. A non-compliant actor is shown as its full DID, followed by the lines `flagged:`, `reason:` and one line per translated reason (illustrative values, DIDs shortened here):
+
+```
+Non-compliant actors (2)
+
+#1  did:webvh:QmAbc…:5e5d…
+  flagged:            2026-02-25T07:07:35Z
+  reason:             The verifier is not who they claim to be
+  reason (de-CH):     Der Verifier ist nicht, wer er zu sein vorgibt
+
+#2  did:webvh:QmXyz…:91fa…
+  flagged:            2026-03-02T09:30:00Z
+  reason:             Phishing
+```
+
+The entries of a list that fails a check are still shown, but the heading says so, since they must not be relied on:
+
+```
+Non-compliant actors (2) (from a list that is not valid)
+```
+
+`trust verify --jwt` and `--jwt-file` show a trust list in the same way.
 
 #### Exit codes
 

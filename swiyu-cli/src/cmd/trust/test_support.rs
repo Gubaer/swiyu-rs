@@ -170,7 +170,12 @@ pub(crate) fn build_non_compliance_list_jwt(
     let entries: Vec<Value> = actors
         .iter()
         .map(|actor| {
-            json!({ "actor": actor, "flagged_at": "2026-12-01T08:00:00Z", "reason": "Phishing" })
+            json!({
+                "actor": actor,
+                "flagged_at": "2026-12-01T08:00:00Z",
+                "reason": "Phishing",
+                "reason#de-CH": "Phishing-Versuche",
+            })
         })
         .collect();
     build_statement_jwt(
