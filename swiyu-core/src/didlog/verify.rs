@@ -1030,36 +1030,6 @@ mod tests {
         );
     }
 
-    // `tests/webvh_test_suite.rs` checks all logs of the did:webvh test suite. The tests of single
-    // logs here also check the reason for a rejection.
-    const PRE_ROTATION_LOG: &str = include_str!(
-        "../../tests/fixtures/didwebvh-test-suite/vectors/pre-rotation-consume/ts/did.jsonl"
-    );
-    const PRE_ROTATION_LOG_WITHOUT_UPDATE_KEYS: &str = include_str!(
-        "../../tests/fixtures/didwebvh-test-suite/vectors/negative-pre-rotation-omit-updatekeys/ts/did.jsonl"
-    );
-
-    #[test]
-    fn verifies_a_pre_rotation_log_of_the_test_suite() {
-        let log = DIDLog::from_str(PRE_ROTATION_LOG).unwrap();
-        assert_eq!(log.entries().len(), 3);
-        let did = log.did().unwrap().unwrap();
-        log.verify(&did).expect("pre-rotation log should verify");
-    }
-
-    #[test]
-    fn pre_rotation_log_of_the_test_suite_without_update_keys_is_rejected() {
-        let log = DIDLog::from_str(PRE_ROTATION_LOG_WITHOUT_UPDATE_KEYS).unwrap();
-        let did = log.did().unwrap().unwrap();
-        assert!(matches!(
-            log.verify(&did),
-            Err(DIDLogVerifyError::MissingPreRotationParameter {
-                entry: 1,
-                parameter: "updateKeys"
-            })
-        ));
-    }
-
     struct UpdateKey {
         signing_key: SigningKey,
         multikey: String,
@@ -1197,33 +1167,6 @@ mod tests {
                 entry: 1,
                 parameter: "nextKeyHashes"
             })
-        ));
-    }
-
-    const LOG_WITHOUT_PORTABLE: &str = include_str!(
-        "../../tests/fixtures/didwebvh-test-suite/vectors/key-rotation/rust/did.jsonl"
-    );
-
-    #[test]
-    fn verifies_a_log_whose_genesis_entry_leaves_out_portable() {
-        let log = DIDLog::from_str(LOG_WITHOUT_PORTABLE).unwrap();
-        assert_eq!(log.entries()[0].parameters().portable(), None);
-        let did = log.did().unwrap().unwrap();
-        log.verify(&did)
-            .expect("the hash covers the entry as received");
-    }
-
-    const LOG_WITH_DECREASING_TIMES: &str = include_str!(
-        "../../tests/fixtures/didwebvh-test-suite/vectors/negative-versiontime-non-monotonic/ts/did.jsonl"
-    );
-
-    #[test]
-    fn log_of_the_test_suite_with_decreasing_times_is_rejected() {
-        let log = DIDLog::from_str(LOG_WITH_DECREASING_TIMES).unwrap();
-        let did = log.did().unwrap().unwrap();
-        assert!(matches!(
-            log.verify(&did),
-            Err(DIDLogVerifyError::VersionTimeNotIncreasing { entry: 1, .. })
         ));
     }
 

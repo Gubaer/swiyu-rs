@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.8.0] - Unreleased
+
+The first version for crates.io. The changes are relative to 0.7.0, which was only available from the Git repository.
+
+### Added
+
+- `VerifiedDIDLog`, the result of `DIDLog::verify`. Its method `did_doc` returns the current DID document, or an error for a deactivated DID.
+- `VerifiedDIDLog::create`, `rotate_keys` and `deactivate` create and update DID logs, with `Genesis`, `KeyRotation` and `DIDLogUpdateError`.
+- `VerifiedStatusList` verifies a status list JWT and looks up a status in it.
+- `TrustStatement::verify` and `TrustList::verify` check the signature, the validity period, the status and, for trust statements, the rules for the content. `StatementEnvelope::verify_signature` and `ValidityPeriod::check` do single checks.
+- The error types `DocumentError`, `IssuerSignatureError`, `StatusListJwtError`, `StatementVerifyError` and `ValidityError`.
+- `DIDError::InvalidScid`.
+- `diddoc::DocumentKey`.
+- At the crate root: `DID`, `DIDDoc`, `DIDLog`, `VerifiedDIDLog`, `StatusList`, `TrustStatement` and the crates `p256` and `ed25519_dalek`.
+- `Display` for `DIDLogEntry`, `Clone` for `DIDLog`, `From<&p256::ecdsa::VerifyingKey>` for `P256PublicKey`, `Debug` for `SigningKey` (without the key), and `Eq` for all public types that only had `PartialEq`.
+- Documentation with examples for the whole public API.
+
+### Changed
+
+- **Breaking:** `DIDLog::verify` consumes the log and returns a `VerifiedDIDLog`. `did_doc`, `is_deactivated`, `update_keys` and `next_key_hashes` moved there from `DIDLog`. `update_keys` returns `&[String]`.
+- **Breaking:** a DID with a malformed SCID is rejected, including the placeholder `{SCID}` and an empty SCID. `DID::with_scid` returns a `Result`.
+- **Breaking:** `DIDLogEntry::did_doc` is now `state`.
+- **Breaking:** `DIDDoc::new_with_key_ids` takes two `DocumentKey`s.
+- **Breaking:** renamed `PublicKeyJWK`, `ECKey`, `OKPKey`, `RSAKey`, `ECKeyError` and `DIDError::MissingSCID` to `PublicKeyJwk`, `EcKey`, `OkpKey`, `RsaKey`, `EcKeyError` and `DIDError::MissingScid`.
+- **Breaking:** `EcKey::from_p256_coordinates` takes `&[u8; 32]` for both coordinates.
+- **Breaking:** `truststatement::check_verification_query_content` is now `VerificationQueryPublicStatement::check_draft`.
+- **Breaking:** the public error enums and the structs that only the crate creates are `#[non_exhaustive]`.
+- **Breaking:** the modules `proof` and `multibase` are private. Their error types are `didlog::verify::ProofError` and `diddoc::MultibaseError`.
+
+### Removed
+
+- **Breaking:** the modules `didjwk`, `oid4vci` and `sd_jwt`.
+- **Breaking:** the module `didlog::entry_edits` and the constructors of `DIDLogEntry`. Use `VerifiedDIDLog::create`, `rotate_keys` and `deactivate`.
+- **Breaking:** `didlog::scid::derive_scid` and `derive_entry_hash`, `jws::decode_header`, `LogParameters::new` and `LogParameters::prerotation`.
+- **Breaking:** `DIDLog::new`, `DIDLog::into_entries` and `DIDDoc::new_genesis`.
+- **Breaking:** `StatusListJwtHeader` and `StatusListJwtPayload`. Use `VerifiedStatusList::from_jwt` to verify a status list JWT.
+- **Breaking:** the aliases `DIDResult`, `DIDDocResult` and `DIDLogResult`.
+- **Breaking:** `ed25519_verifying_key_to_multikey`. Use `PublicKeyMultibase::from_ed25519_bytes`.
+
+[0.8.0]: https://github.com/Gubaer/swiyu-rs/tree/master/swiyu-core

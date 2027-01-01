@@ -93,3 +93,8 @@ pub use truststatement::TrustStatement;
 
 pub use ed25519_dalek;
 pub use p256;
+
+// Runs the example of the README as a test.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExample;

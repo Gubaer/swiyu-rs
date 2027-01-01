@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use swiyu_core::did::DID;
-use swiyu_core::didlog::DIDLog;
+use swiyu_core::didlog::verify::DIDLogVerifyError;
+use swiyu_core::didlog::{DIDLog, VerifiedDIDLog};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -73,6 +74,46 @@ fn logs_are_accepted_or_rejected_as_expected() {
     }
     assert!(deviations.is_empty(), "{deviations:?}");
     assert_eq!(log_count, 94);
+}
+
+fn verify_vector(path: &str) -> Result<VerifiedDIDLog, DIDLogVerifyError> {
+    let text = fs::read_to_string(Path::new(VECTORS).join(path)).unwrap();
+    let log = DIDLog::from_str(&text).unwrap();
+    let did = log.did().unwrap().unwrap();
+    log.verify(&did)
+}
+
+#[test]
+fn pre_rotation_log_is_accepted() {
+    let log = verify_vector("pre-rotation-consume/ts/did.jsonl").unwrap();
+    assert_eq!(log.entries().len(), 3);
+}
+
+#[test]
+fn pre_rotation_log_without_update_keys_is_rejected_for_that_reason() {
+    assert!(matches!(
+        verify_vector("negative-pre-rotation-omit-updatekeys/ts/did.jsonl"),
+        Err(DIDLogVerifyError::MissingPreRotationParameter {
+            entry: 1,
+            parameter: "updateKeys",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn log_whose_genesis_entry_leaves_out_portable_is_accepted() {
+    // The hash covers the entry as received, without a default for `portable`.
+    let log = verify_vector("key-rotation/rust/did.jsonl").unwrap();
+    assert_eq!(log.entries()[0].parameters().portable(), None);
+}
+
+#[test]
+fn log_with_decreasing_times_is_rejected_for_that_reason() {
+    assert!(matches!(
+        verify_vector("negative-versiontime-non-monotonic/ts/did.jsonl"),
+        Err(DIDLogVerifyError::VersionTimeNotIncreasing { entry: 1, .. })
+    ));
 }
 
 // The value of a line such as `did: "did:webvh:…"` in a scenario script.

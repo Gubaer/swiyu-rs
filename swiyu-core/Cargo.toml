@@ -1,8 +1,20 @@
 [package]
 name = "swiyu-core"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
+rust-version = "1.89"
+description = "Building blocks for SWIYU, the trust infrastructure of the Swiss e-ID: did:webvh DIDs, trust statements and status lists"
+repository = "https://github.com/Gubaer/swiyu-rs"
+readme = "README.md"
 license = "MIT"
+keywords = ["swiyu", "did", "webvh", "e-id", "ssi"]
+categories = ["authentication", "cryptography"]
+# The did:webvh test suite is large and has its own license (Apache-2.0).
+exclude = [
+    "/specs",
+    "/tests/fixtures/didwebvh-test-suite",
+    "/tests/webvh_test_suite.rs",
+]
 
 [dependencies]
 base64 = { version = "0.23", features = ["alloc"] }
@@ -11,7 +23,7 @@ ed25519-dalek = "3"
 flate2 = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
-time = { version = "0.3", features = ["formatting", "parsing"] }
+time = { version = "0.3.46", features = ["formatting", "parsing"] }
 serde_json = "1"
 multihash-codetable = { version = "0.2", features = ["sha2"] }
 p256 = { version = "0.14", features = ["ecdsa"] }

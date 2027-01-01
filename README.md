@@ -9,9 +9,7 @@ infrastructure built on `did:webvh` decentralized identifiers.
   update, deactivate, and inspect DIDs against the SWIYU Identifier Registry.
   Manages a local key store with the generated DIDs and their key pairs.
 
-- **`swiyu-core`** — library with the underlying primitives: DID parsing,
-  DID-log entries, SCID + entryHash derivation, JsonWebKey types, and
-  Data Integrity Proof signing.
+- **[`swiyu-core`](./swiyu-core/README.md)** — library with the building blocks: DIDs and their logs, DID documents, trust statements, status lists and JSON Web Signatures.
 
 - **[`swiyu-registries`](./swiyu-registries/README.md)** — clients and types for
   the SWIYU Identifier and Trust registries.
