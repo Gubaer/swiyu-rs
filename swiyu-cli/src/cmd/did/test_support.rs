@@ -8,7 +8,7 @@ use swiyu_registries::identifier::IdentifierRegistryClient;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{CreateArgs, NextKeyArgs, cmd_create};
+use super::{CreateArgs, DeactivateArgs, LogUpdateArgs, NextKeyArgs, cmd_create, cmd_deactivate};
 use crate::cmd::block_on;
 use crate::keystore::KeyStore;
 use crate::oauth2::OAuth2Error;
@@ -41,6 +41,26 @@ pub(crate) fn create_did_with_next_keys(store: &KeyStore, log_path: &Path, next_
             authentication_key: None,
             assertion_key: None,
             next_keys,
+        },
+    )
+    .unwrap();
+}
+
+// Deactivates the DID in the log without contacting the registry.
+pub(crate) fn deactivate_did(store: &KeyStore, log_path: &Path) {
+    cmd_deactivate(
+        store,
+        DeactivateArgs {
+            log: LogUpdateArgs {
+                did: None,
+                input: Some(log_path.to_path_buf()),
+                out: None,
+                force: false,
+                no_publish: true,
+                partner_id: None,
+                registry_url: None,
+            },
+            authorized_key: None,
         },
     )
     .unwrap();

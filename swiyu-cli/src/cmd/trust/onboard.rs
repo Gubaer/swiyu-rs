@@ -183,7 +183,7 @@ fn print_submission_status(submission: &TrustOnboardingSubmission) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::did::test_support::create_did;
+    use crate::cmd::did::test_support::{create_did, deactivate_did};
     use crate::keystore::StagedKeys;
     use reqwest::Client;
     use serde_json::{Value, json};
@@ -461,6 +461,32 @@ mod tests {
             Err(OnboardError::Pop { did, .. }) => assert_eq!(*did, without_log),
             other => panic!("expected Pop, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn nothing_is_submitted_if_one_did_is_deactivated() {
+        let (directory, store) = empty_store();
+        let active = create_did_with_log(directory.path(), &store);
+        let deactivated = create_did_with_log(directory.path(), &store);
+        let entry = store.lookup(&DID::from_str(&deactivated).unwrap());
+        let hash = entry.unwrap().unwrap().hash().to_string();
+        deactivate_did(&store, &log_path_of(directory.path(), &hash));
+        let server = registry(
+            &[
+                challenge_json(&active, "NOT_SUPPLIED"),
+                challenge_json(&deactivated, "NOT_SUPPLIED"),
+            ],
+            None,
+        );
+
+        let error = run_onboard(directory.path(), &store, &server, false).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot create the proof of possession for {deactivated}: \
+                 DID '{deactivated}' is deactivated; its keys are no longer valid"
+            )
+        );
     }
 
     #[test]

@@ -76,12 +76,21 @@ mod tests {
     use super::*;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
+    use crate::cmd::did::test_support::deactivate_did;
     use crate::cmd::did::{LogUpdateArgs, NextKeyArgs};
-    use crate::keystore::KeyStoreEntry;
-    use ed25519_dalek::Signature as Ed25519Signature;
+    use crate::cmd::pop::verify::VerifyPopError;
+    use crate::keystore::{KeyStoreEntry, StagedKeys};
     use ed25519_dalek::Verifier as _;
-    use p256::ecdsa::Signature as EcdsaSignature;
+    use ed25519_dalek::{Signature as Ed25519Signature, SigningKey as Ed25519SigningKey};
+    use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
     use std::fs;
+    use std::str::FromStr;
+    use swiyu_core::didlog::{DIDLog, DocumentError};
+
+    // The log in `trusted_issuer_did.jsonl` plus an entry that deactivates the DID but keeps its
+    // document. `did deactivate` removes the keys, so it cannot create such a log.
+    const DEACTIVATED_LOG_WITH_KEYS: &str =
+        include_str!("../../../tests/fixtures/deactivated_did_with_keys.jsonl");
 
     fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -457,5 +466,79 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    fn create_from_log(
+        store: &KeyStore,
+        entry: &KeyStoreEntry,
+        log_path: &Path,
+        role: KeyRole,
+    ) -> Result<(), CreatePopError> {
+        cmd_create_pop(
+            store,
+            CreatePopArgs {
+                did: DIDTarget::Hash(entry.hash().to_string()),
+                input: Some(log_path.to_path_buf()),
+                role,
+                nonce: Some("x".into()),
+                ttl: NonZeroU64::new(60).unwrap(),
+                version: None,
+                out: Some(log_path.with_extension("jwt")),
+                force: true,
+            },
+        )
+    }
+
+    fn assert_refused_as_deactivated(
+        store: &KeyStore,
+        entry: &KeyStoreEntry,
+        log_path: &Path,
+        role: KeyRole,
+    ) {
+        let error = create_from_log(store, entry, log_path, role).unwrap_err();
+        assert!(matches!(
+            error,
+            CreatePopError::Jwt(PopJwtError::DidDoc(DocumentError::Deactivated(_)))
+        ));
+        assert_eq!(
+            error.to_string(),
+            VerifyPopError::DIDDeactivated(entry.did().clone()).to_string()
+        );
+    }
+
+    #[test]
+    fn deactivated_did_without_keys_in_its_document_is_refused() {
+        let (_dir, store, entry, log_path) = make_store();
+        deactivate_did(&store, &log_path);
+
+        for role in [KeyRole::Assertion, KeyRole::Authentication] {
+            assert_refused_as_deactivated(&store, &entry, &log_path, role);
+        }
+    }
+
+    #[test]
+    fn deactivated_did_with_keys_in_its_document_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&dir.path().join("keys")).unwrap();
+        // The private keys of the DID in the fixture.
+        let keys = StagedKeys::from_parts(
+            Ed25519SigningKey::from_bytes(&[7; 32]),
+            EcdsaSigningKey::from_slice(&[1; 32]).unwrap(),
+            EcdsaSigningKey::from_slice(&[2; 32]).unwrap(),
+        );
+        let log = DIDLog::from_str(DEACTIVATED_LOG_WITH_KEYS).unwrap();
+        let entry = store.commit(keys, &log.did().unwrap().unwrap()).unwrap();
+
+        let deactivated_log_path = dir.path().join("deactivated.jsonl");
+        fs::write(&deactivated_log_path, DEACTIVATED_LOG_WITH_KEYS).unwrap();
+        let active_log_path = dir.path().join("active.jsonl");
+        let genesis_line = DEACTIVATED_LOG_WITH_KEYS.lines().next().unwrap();
+        fs::write(&active_log_path, genesis_line).unwrap();
+
+        for role in [KeyRole::Assertion, KeyRole::Authentication] {
+            create_from_log(&store, &entry, &active_log_path, role)
+                .expect("the keys are accepted before the deactivation");
+            assert_refused_as_deactivated(&store, &entry, &deactivated_log_path, role);
+        }
     }
 }

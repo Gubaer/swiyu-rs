@@ -410,9 +410,9 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
+    use crate::cmd::did::NextKeyArgs;
     use crate::cmd::did::create::{CreateArgs, cmd_create};
-    use crate::cmd::did::deactivate::{DeactivateArgs, cmd_deactivate};
-    use crate::cmd::did::{LogUpdateArgs, NextKeyArgs};
+    use crate::cmd::did::test_support::deactivate_did;
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
     use crate::crypto::generate_eddsa_key_pair;
     use crate::keystore::{KeyStoreEntry, StagedKeys};
@@ -877,22 +877,7 @@ mod tests {
             KeyRole::Authentication,
         ];
         let jwts = roles.map(|role| produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600));
-        cmd_deactivate(
-            &store,
-            DeactivateArgs {
-                log: LogUpdateArgs {
-                    did: None,
-                    input: Some(log_path.clone()),
-                    out: None,
-                    force: false,
-                    no_publish: true,
-                    partner_id: None,
-                    registry_url: None,
-                },
-                authorized_key: None,
-            },
-        )
-        .unwrap();
+        deactivate_did(&store, &log_path);
 
         for jwt in &jwts {
             let mut with_log = args(jwt);

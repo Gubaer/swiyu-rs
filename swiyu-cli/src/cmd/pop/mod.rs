@@ -9,7 +9,8 @@ use std::path::Path;
 
 use serde_json::json;
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKeyMultibase};
+use swiyu_core::diddoc::PublicKeyMultibase;
+use swiyu_core::didlog::DocumentError;
 use swiyu_core::jws::{SigningKey, VerifyingKey};
 use swiyu_core::key_id::KeyId;
 
@@ -37,7 +38,7 @@ pub enum PopJwtError {
     #[error("the DID log's DID is invalid: {0}")]
     Did(#[from] DIDError),
     #[error(transparent)]
-    DidDoc(#[from] DIDDocError),
+    DidDoc(#[from] DocumentError),
     #[error(transparent)]
     Log(#[from] LogError),
     #[error(transparent)]
@@ -69,7 +70,8 @@ pub(crate) fn create_pop_jwt(
 // The `kid` of the authorized key is its `did:key`. The P-256 keys are named
 // by the DID document and change on rotation (`#assert-key-01`,
 // `#assert-key-02`, …), so their `kid` is looked up in the latest DID
-// document.
+// document. Only this lookup notices a deactivated DID: the authorized key
+// works offline.
 fn resolve_role(
     entry: &KeyStoreEntry,
     role: KeyRole,
@@ -99,7 +101,7 @@ fn resolve_role(
             log_did: Box::new(log.did().clone()),
         });
     }
-    let document = DIDDoc::try_from(log.latest_entry().state())?;
+    let document = log.did_doc()?;
     let key = VerifyingKey::EcdsaP256(*signing_key.verifying_key());
     let method = document
         .methods_for(relationship)

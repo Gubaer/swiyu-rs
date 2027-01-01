@@ -708,7 +708,7 @@ generated nonce: 7Q3vKx2NfL9aB1cD4eFgHi
 
 #### Failure semantics
 
-If the key store entry is missing, the DID log belongs to another DID, or the role's key is not referenced from the latest DID document (e.g. an older `--version` whose key was rotated out), the command aborts before any output is produced.
+If the key store entry is missing, the DID log belongs to another DID, the DID is deactivated, or the role's key is not referenced from the latest DID document (e.g. an older `--version` whose key was rotated out), the command aborts before any output is produced. With `--role authorized` no DID log is read, so a deactivated DID is not noticed.
 
 #### Out of scope for this version
 
@@ -1735,7 +1735,7 @@ code. No stack traces or internal details are shown to the user.
 | `--nonce` mismatch                     | 1         | `error: payload.nonce '<actual>' does not match expected '<expected>'` |
 | `kid` not in `authentication` or `assertionMethod` | 1 | `error: no verification method with id '<kid>' in authentication or assertionMethod of the DID document` |
 | DID derived from kid disagrees with `--did`/`--input` | 1 | `error: DID '<source>' does not match kid's DID '<kid-did>'` |
-| `pop verify` with `--did`/`--input`: the DID is deactivated | 1 | `error: DID '<did>' is deactivated; its keys are no longer valid` |
+| `pop create` with `--role authentication`/`assertion`, `pop verify` with `--did`/`--input`: the DID is deactivated | 1 | `error: DID '<did>' is deactivated; its keys are no longer valid` |
 | `did:key` multikey decoding failed     | 1         | `error: cannot decode did:key multikey: <reason>`              |
 
 # Logging

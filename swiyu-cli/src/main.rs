@@ -167,7 +167,8 @@ enum DidCommand {
 
 #[derive(Subcommand)]
 enum PopCommand {
-    /// Create a Proof of Possession (PoP) JWT signed with one of the DID's keys.
+    /// Create a Proof of Possession (PoP) JWT signed with one of the DID's keys. A deactivated DID
+    /// is refused, except with --role authorized, which does not read the DID log.
     Create {
         /// Full DID string or 12-character BLAKE3 hash.
         #[arg(long, required = true)]
