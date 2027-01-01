@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{self, Path, PathBuf};
 
-use ed25519_dalek::SigningKey as Ed25519SigningKey;
+use ed25519_dalek::{SigningKey as Ed25519SigningKey, VerifyingKey as Ed25519VerifyingKey};
 use tracing::debug;
 
 use swiyu_core::diddoc::PublicKeyMultibase;
@@ -65,17 +65,17 @@ impl NextKeyArgs {
         used_multikeys: &[String],
         log_out: Option<&Path>,
     ) -> Result<NextKeys, NextKeyError> {
-        let mut multikeys: Vec<String> = Vec::new();
+        let mut public_keys: Vec<Ed25519VerifyingKey> = Vec::new();
         for path in &self.public_keys {
             let key = read_public_key_eddsa(path).map_err(|source| NextKeyError::PublicKey {
                 path: path.clone(),
                 source,
             })?;
             let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
-            if used_multikeys.contains(&multikey) || multikeys.contains(&multikey) {
+            if used_multikeys.contains(&multikey) || public_keys.contains(&key) {
                 return Err(NextKeyError::NotNew { path: path.clone() });
             }
-            multikeys.push(multikey);
+            public_keys.push(key);
         }
 
         let mut generated: Vec<(Ed25519SigningKey, PathBuf)> = Vec::new();
@@ -94,16 +94,14 @@ impl NextKeyArgs {
             }
             debug!("generating the next Ed25519 key pair");
             let (key, public_key) = generate_eddsa_key_pair();
-            multikeys
-                .push(PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes()).to_string());
+            public_keys.push(public_key);
             generated.push((key, path.clone()));
         }
 
-        let hashes = multikeys
-            .iter()
-            .map(|multikey| derive_key_hash(multikey))
-            .collect();
-        Ok(NextKeys { generated, hashes })
+        Ok(NextKeys {
+            generated,
+            public_keys,
+        })
     }
 }
 
@@ -126,12 +124,21 @@ fn resolve_directory(path: &Path) -> io::Result<PathBuf> {
 
 pub(super) struct NextKeys {
     generated: Vec<(Ed25519SigningKey, PathBuf)>,
-    hashes: Vec<String>,
+    public_keys: Vec<Ed25519VerifyingKey>,
 }
 
 impl NextKeys {
-    pub(super) fn hashes(&self) -> &[String] {
-        &self.hashes
+    pub(super) fn public_keys(&self) -> &[Ed25519VerifyingKey] {
+        &self.public_keys
+    }
+
+    fn hashes(&self) -> Vec<String> {
+        let mut hashes = Vec::new();
+        for key in &self.public_keys {
+            let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
+            hashes.push(derive_key_hash(&multikey));
+        }
+        hashes
     }
 
     // Writes the generated private keys. Must come before the log is written: a published hash
@@ -148,10 +155,10 @@ impl NextKeys {
     }
 
     pub(super) fn print_summary(&self) {
-        if self.hashes.is_empty() {
+        if self.public_keys.is_empty() {
             return;
         }
-        for hash in &self.hashes {
+        for hash in self.hashes() {
             println!("Next key hash: {hash}");
         }
         for (_, path) in &self.generated {

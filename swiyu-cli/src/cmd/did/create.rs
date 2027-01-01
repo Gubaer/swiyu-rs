@@ -1,14 +1,11 @@
 use std::path::PathBuf;
 use std::slice;
-use std::str::FromStr;
 
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::PublicKeyMultibase;
-use swiyu_core::didlog::entry_edits::finish_genesis_entry;
-use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
+use swiyu_core::didlog::{DIDLogUpdateError, Genesis, VerifiedDIDLog};
 
 use swiyu_registries::common::{AccessToken, RegistryError};
 use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
@@ -16,7 +13,6 @@ use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegist
 use super::next_keys::NextKeyError;
 use super::{
     NextKeyArgs, RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials,
-    version_time,
 };
 use crate::cmd::block_on;
 use crate::cmd::file::{self, OutputError};
@@ -55,10 +51,8 @@ pub enum CreateError {
     IdenticalKeys,
     #[error(transparent)]
     NextKey(#[from] NextKeyError),
-    #[error("the new DID log is malformed, nothing was written: {0}")]
-    MalformedLog(#[from] DIDLogError),
-    #[error("the new DID log is not valid, nothing was written: {0}")]
-    InvalidLog(#[from] DIDLogVerifyError),
+    #[error("cannot create the DID log, nothing was written: {0}")]
+    Log(#[from] DIDLogUpdateError),
     #[error(transparent)]
     RegistryArgs(#[from] RegistryArgsError),
     #[error(
@@ -91,8 +85,6 @@ pub enum CreateError {
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
     Did(#[from] DIDError),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
     #[error(transparent)]
     Swiyu(#[from] SwiyuError),
     #[error(transparent)]
@@ -156,34 +148,26 @@ fn create(
     let did_placeholder = DID::from_log_url(&url)?;
     debug!("DID placeholder: {did_placeholder}");
 
-    // --- genesis log entry (with {SCID} placeholders, no proof slot yet) ---
-    let now = version_time(None);
-    let entry_template = DIDLogEntry::new_genesis(
-        &authorized_multikey,
-        next_keys.hashes(),
-        &did_placeholder,
-        &staged.authentication_key_coords(),
-        &staged.assertion_key_coords(),
-        &now,
-    );
-
-    // --- SCID, entryHash and proof, signed by the new authorized key ---
-    let (entry_value, scid) = finish_genesis_entry(entry_template, staged.authorized_signing());
-    debug!("derived SCID: {}", scid);
-
-    let real_did = did_placeholder.clone().with_scid(scid)?;
+    // --- DID log, signed by the new authorized key ---
+    let genesis = Genesis {
+        did: did_placeholder,
+        authentication_key: staged.authentication_key_coords(),
+        assertion_key: staged.assertion_key_coords(),
+        next_update_keys: next_keys.public_keys().to_vec(),
+    };
+    let log = VerifiedDIDLog::create(genesis, staged.authorized_signing())?;
+    let real_did = log.did();
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 
     // --- write the next key, then the DID log that commits to it ---
-    let line = serde_json::to_string(&entry_value)? + "\n";
-    DIDLog::from_str(&line)?.verify(&real_did)?;
+    let line = log.to_string();
     next_keys.save()?;
     file::write_output(&line, Some(&args.out), args.force)?;
     debug!("wrote DID log to {}", args.out.display());
 
     // --- commit keys to key store ---
-    let entry = store.commit(staged, &real_did)?;
+    let entry = store.commit(staged, real_did)?;
     debug!("committed keys to key store (hash: {})", entry.hash());
 
     // --- publish to the registry entry, unless --no-publish ---
@@ -308,6 +292,7 @@ fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::str::FromStr;
 
     use super::*;
     use crate::cmd::did::test_support::{
@@ -316,6 +301,7 @@ mod tests {
     use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
     use crate::crypto::{generate_ecdsa_key_pair, write_private_key_ecdsa};
     use serde_json::{Value, json};
+    use swiyu_core::didlog::DIDLog;
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -611,10 +597,10 @@ mod tests {
     fn created_did(store: &KeyStore, log_path: PathBuf) -> DID {
         let log = PersistedDIDLog::load(DIDLogSource::File(log_path))
             .unwrap()
-            .log;
-        let did = log.did().unwrap().unwrap();
-        assert!(store.lookup(&did).unwrap().is_some());
-        did
+            .log
+            .unwrap();
+        assert!(store.lookup(log.did()).unwrap().is_some());
+        log.did().clone()
     }
 
     #[test]

@@ -22,31 +22,53 @@
 //!   authorization to be issued.
 //! - [`NonComplianceTrustList`]: the known bad actors.
 //!
-//! # Checking a statement
+//! # Trusting a statement
 //!
-//! Parsing checks the form only. Before you rely on a statement, also check that
-//!
-//! - you trust its [issuer][StatementEnvelope::issuer],
-//! - its signature verifies, see the [example][crate#examples] of the crate,
-//! - it is within its [validity period][ValidityPeriod],
-//! - it has not been revoked, see [`TrustStatement::status`] and [`statuslist`][crate::statuslist],
-//! - its content follows the rules of the protocol, for the types that have a method
-//!   `check_content`.
-//!
-//! # Examples
+//! Parsing checks the form only. Call [`TrustStatement::verify`] or [`TrustList::verify`] before
+//! you rely on the content.
 //!
 //! ```
 //! # use std::error::Error;
+//! #
+//! use swiyu_core::didlog::VerifiedDIDLog;
+//! use swiyu_core::statuslist::VerifiedStatusList;
+//! use swiyu_core::truststatement::TrustStatement;
+//! use swiyu_core::{DID, DIDLog};
+//!
+//! # fn fetch(_url: &str) -> Result<String, Box<dyn Error>> {
+//! #     Err("no network".into())
+//! # }
+//! // `trusted_issuer` comes from your configuration, not from the statement.
+//! fn read_statement(
+//!     jwt: &str,
+//!     trusted_issuer: &DID,
+//!     now: u64,
+//! ) -> Result<TrustStatement, Box<dyn Error>> {
+//!     // `fetch` stands for your HTTP client.
+//!     let log: DIDLog = fetch(&trusted_issuer.log_url())?.parse()?;
+//!     let issuer: VerifiedDIDLog = log.verify(trusted_issuer)?;
+//!
+//!     let statement: TrustStatement = jwt.parse()?;
+//!     let status_list = match statement.status() {
+//!         Some(pointer) => {
+//!             let url = pointer.uri();
+//!             Some(VerifiedStatusList::from_jwt(&fetch(url)?, url, &issuer, now)?)
+//!         }
+//!         None => None,
+//!     };
+//!     statement.verify(&issuer, status_list.as_ref(), now)?;
+//!     Ok(statement)
+//! }
 //! #
 //! # fn main() -> Result<(), Box<dyn Error>> {
 //! # let jwt = include_str!(concat!(
 //! #     env!("CARGO_MANIFEST_DIR"),
 //! #     "/tests/fixtures/identity_trust_statement.jwt"
 //! # ));
-//! use swiyu_core::TrustStatement;
-//!
+//! # let issuer = jwt.parse::<TrustStatement>()?.envelope().issuer().clone();
+//! # assert!(read_statement(jwt, &issuer, 1_800_000_000).is_err());
+//! #
 //! let statement: TrustStatement = jwt.parse()?;
-//! println!("issued by {} about {}", statement.envelope().issuer(), statement.subject());
 //! if let TrustStatement::Identity(identity) = &statement {
 //!     assert_eq!(identity.entity_name.default, "Beta Credential Service");
 //! }
@@ -61,6 +83,7 @@ mod non_compliance_list;
 mod protected_issuance_list;
 mod verification_authorization;
 mod verification_query;
+mod verify;
 
 pub use identity::{IDENTITY_TRUST_STATEMENT_TYP, IdentityTrustStatement, RegistryId};
 pub use issuance_authorization::{
@@ -79,6 +102,7 @@ pub use verification_query::{
     PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
     VerificationQueryPublicStatement, VerificationRequest,
 };
+pub use verify::StatementVerifyError;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -351,9 +375,8 @@ impl FromStr for TrustList {
 /// What every statement of the Trust Protocol has: the header, the id, the
 /// validity period, and the parts needed to verify the signature.
 ///
-/// Parsing checks the form only. The signature, the issuer and the validity
-/// period are the caller's to check; `signing_input` and `signature` carry
-/// what the signature check needs.
+/// Parsing checks the form only. See [`TrustStatement::verify`] and
+/// [`TrustList::verify`] for how to verify the whole statement.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct StatementEnvelope {
@@ -420,6 +443,34 @@ pub struct ValidityPeriod {
     pub nbf: Option<u64>,
     /// Expiry.
     pub exp: u64,
+}
+
+/// The reason why a statement or a status list is not valid at a given time.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ValidityError {
+    /// It becomes valid at the Unix time given as value.
+    #[error("not valid before Unix time {0}")]
+    NotYetValid(u64),
+    /// It expired at the Unix time given as value.
+    #[error("expired at Unix time {0}")]
+    Expired(u64),
+}
+
+pub(crate) fn check_validity(
+    not_before: Option<u64>,
+    expires: u64,
+    now: u64,
+) -> Result<(), ValidityError> {
+    if let Some(not_before) = not_before
+        && now < not_before
+    {
+        return Err(ValidityError::NotYetValid(not_before));
+    }
+    if now >= expires {
+        return Err(ValidityError::Expired(expires));
+    }
+    Ok(())
 }
 
 /// A text with a default value and translations keyed by BCP 47 language tag.

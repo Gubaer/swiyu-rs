@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 
-use swiyu_core::diddoc::PublicKeyMultibase;
-use swiyu_core::didlog::DIDLogEntry;
-
-use super::{LogUpdate, LogUpdateArgs, LogUpdateError, version_time};
+use super::{LogUpdate, LogUpdateArgs, LogUpdateError};
 use crate::crypto::{CryptoError, read_private_key_eddsa};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
@@ -42,14 +39,6 @@ fn deactivate(
         (Some(path), true) => {
             let key = read_private_key_eddsa(path).map_err(DeactivateError::AuthorizedKey)?;
             update.check_prepared_key(&key)?;
-            let last = update.last_entry();
-            let entry = DIDLogEntry::new_pre_rotation_end(
-                last.version_id(),
-                last.state().clone(),
-                &PublicKeyMultibase::from_ed25519_bytes(key.verifying_key().as_bytes()).to_string(),
-                &version_time(Some(last.version_time())),
-            );
-            update.append(entry, &key)?;
             key
         }
         (None, true) => return Err(LogUpdateError::PreparedKeyMissing.into()),
@@ -60,18 +49,12 @@ fn deactivate(
         }
     };
 
-    let last = update.last_entry();
-    let deactivation_entry = DIDLogEntry::new_deactivation(
-        last.version_id(),
-        last.state().clone(),
-        &version_time(Some(last.version_time())),
-    );
-    update.append(deactivation_entry, &signing_key)?;
+    update.deactivate(&signing_key)?;
     update.save()?;
     let published_url = update.publish(connect)?;
 
     println!("Deactivated DID: {}", update.did());
-    println!("New versionId: {}", update.last_entry().version_id());
+    println!("New versionId: {}", update.latest_entry().version_id());
     if let Some(path) = update.written_to() {
         println!("Saved DID log: {}", path.display());
     }

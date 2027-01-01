@@ -1,20 +1,13 @@
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use clap::ValueEnum;
 use tracing::debug;
 
-use swiyu_core::diddoc::{
-    DIDDoc, DIDDocError, DocumentKey, PublicKeyMultibase, VerificationRelationship,
-};
-use swiyu_core::didlog::DIDLogEntry;
-use swiyu_core::key_id::{KeyIdError, VerificationMethodId};
+use swiyu_core::diddoc::PublicKeyMultibase;
+use swiyu_core::didlog::KeyRotation;
 
 use super::next_keys::NextKeyError;
-use super::{
-    LogUpdate, LogUpdateArgs, LogUpdateError, NextKeyArgs, new_ecdsa_key, new_eddsa_key,
-    version_time,
-};
+use super::{LogUpdate, LogUpdateArgs, LogUpdateError, NextKeyArgs, new_ecdsa_key, new_eddsa_key};
 use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
@@ -58,12 +51,6 @@ pub enum RotateError {
     NextKey(#[from] NextKeyError),
     #[error("--role {role} and --{role}-key are mutually exclusive")]
     ConflictingRotation { role: KeyRole },
-    #[error("the previous DID document is malformed: {0}")]
-    PreviousDocument(#[source] DIDDocError),
-    #[error("the previous DID document has no {0} key")]
-    PreviousKeyMissing(&'static str),
-    #[error("invalid verification method id in the previous DID document: {0}")]
-    PreviousKeyId(#[source] KeyIdError),
     #[error("--{role}-key: {source}")]
     KeyImport {
         role: KeyRole,
@@ -123,41 +110,21 @@ fn rotate(
     used_multikeys.push(new_authorized_multikey.clone());
     let next_keys = args.next_keys.prepare(&used_multikeys, update.out())?;
 
-    // --- new DID document, with the rotated roles' key ids counted up ---
-    let last = update.last_entry();
-    let previous_document =
-        DIDDoc::try_from(last.state()).map_err(RotateError::PreviousDocument)?;
-    let key_ids = rotated_key_ids(&previous_document, &plan)?;
-    let new_did_doc = DIDDoc::new_with_key_ids(
-        update.did(),
-        DocumentKey {
-            key_id: key_ids.authentication,
-            public_key: staged.authentication_key_coords(),
-        },
-        DocumentKey {
-            key_id: key_ids.assertion,
-            public_key: staged.assertion_key_coords(),
-        },
-    );
-
     // --- entry ---
-    let new_update_key =
-        (authorized_rotated || pre_rotation_active).then_some(new_authorized_multikey.as_str());
-    let next_key_hashes =
-        (pre_rotation_active || !args.next_keys.is_empty()).then_some(next_keys.hashes());
-    let rotation_entry = DIDLogEntry::new_rotation(
-        last.version_id(),
-        new_did_doc,
-        new_update_key,
-        next_key_hashes,
-        &version_time(Some(last.version_time())),
-    );
+    let rotation = KeyRotation {
+        authentication_key: (plan.authentication != Action::Keep)
+            .then(|| staged.authentication_key_coords()),
+        assertion_key: (plan.assertion != Action::Keep).then(|| staged.assertion_key_coords()),
+        update_key: authorized_rotated.then(|| staged.authorized_signing().verifying_key()),
+        next_update_keys: (pre_rotation_active || !args.next_keys.is_empty())
+            .then(|| next_keys.public_keys().to_vec()),
+    };
     let signing_key = if pre_rotation_active {
         staged.authorized_signing()
     } else {
         &prev_authorized
     };
-    update.append(rotation_entry, signing_key)?;
+    update.rotate_keys(rotation, signing_key)?;
     next_keys.save()?;
     update.save()?;
 
@@ -169,7 +136,7 @@ fn rotate(
     let published_url = update.publish(connect)?;
 
     println!("Updated DID: {}", update.did());
-    println!("New versionId: {}", update.last_entry().version_id());
+    println!("New versionId: {}", update.latest_entry().version_id());
     if let Some(path) = update.written_to() {
         println!("Saved DID log: {}", path.display());
     }
@@ -184,66 +151,6 @@ fn rotate(
     }
 
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// did:webvh key ids
-
-#[derive(Debug, PartialEq)]
-struct KeyIds {
-    authentication: String,
-    assertion: String,
-}
-
-// A rotated role gets its previous key id with the number counted up
-// (`assert-key-01` → `assert-key-02`), so a `kid` never names two different
-// keys over the DID's history; a role that is kept keeps its id.
-fn rotated_key_ids(previous_document: &DIDDoc, plan: &Plan) -> Result<KeyIds, RotateError> {
-    let previous_authentication =
-        first_key_id(previous_document, VerificationRelationship::Authentication)?;
-    let previous_assertion =
-        first_key_id(previous_document, VerificationRelationship::AssertionMethod)?;
-
-    let authentication = match plan.authentication {
-        Action::Keep => previous_authentication,
-        Action::Generate | Action::Import(_) => next_key_id(&previous_authentication),
-    };
-    let assertion = match plan.assertion {
-        Action::Keep => previous_assertion,
-        Action::Generate | Action::Import(_) => next_key_id(&previous_assertion),
-    };
-    Ok(KeyIds {
-        authentication,
-        assertion,
-    })
-}
-
-// The fragment of the first verification method in `relationship`.
-fn first_key_id(
-    document: &DIDDoc,
-    relationship: VerificationRelationship,
-) -> Result<String, RotateError> {
-    let methods = document.methods_for(relationship);
-    let Some(method) = methods.first() else {
-        return Err(RotateError::PreviousKeyMissing(relationship.name()));
-    };
-    let id = VerificationMethodId::from_str(method.id()).map_err(RotateError::PreviousKeyId)?;
-    Ok(id.fragment)
-}
-
-// Counts up the number at the end of a key id, keeping its zero padding:
-// `assert-key-01` → `assert-key-02`, `key-9` → `key-10`. An id without a
-// trailing number gets `-02`, since it was the first key of its role.
-fn next_key_id(key_id: &str) -> String {
-    if let Some((stem, number)) = key_id.rsplit_once('-')
-        && !number.is_empty()
-        && number.chars().all(|character| character.is_ascii_digit())
-        && let Ok(value) = number.parse::<u64>()
-    {
-        let width = number.len();
-        return format!("{stem}-{:0width$}", value + 1);
-    }
-    format!("{key_id}-02")
 }
 
 // ---------------------------------------------------------------------------
@@ -455,20 +362,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn next_key_id_counts_up_and_keeps_padding() {
-        assert_eq!(next_key_id("assert-key-01"), "assert-key-02");
-        assert_eq!(next_key_id("auth-key-09"), "auth-key-10");
-        assert_eq!(next_key_id("key-9"), "key-10");
-        assert_eq!(next_key_id("assert-key-099"), "assert-key-100");
-    }
-
-    #[test]
-    fn next_key_id_appends_a_number_when_there_is_none() {
-        assert_eq!(next_key_id("my-assert-key"), "my-assert-key-02");
-        assert_eq!(next_key_id("signing"), "signing-02");
-    }
-
     fn rotate_local(store: &KeyStore, log_path: &Path, roles: Vec<RotateRole>) {
         let mut args = args_with_rotate(roles);
         args.log.input = Some(log_path.to_path_buf());
@@ -614,9 +507,9 @@ mod tests {
         // Loading the log verifies it.
         let log = PersistedDIDLog::load(DIDLogSource::File(log_path))
             .unwrap()
-            .log;
-        let did = log.did().unwrap().unwrap();
-        let entry = store.lookup(&did).unwrap().unwrap();
+            .log
+            .unwrap();
+        let entry = store.lookup(log.did()).unwrap().unwrap();
         assert_eq!(entry.latest_version().unwrap(), 2);
         let stored_authorized = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
         assert_eq!(stored_authorized, authorized);

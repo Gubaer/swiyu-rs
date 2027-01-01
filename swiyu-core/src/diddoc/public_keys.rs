@@ -702,11 +702,7 @@ impl TryFrom<&PublicKeyMultibase> for Ed25519VerifyingKey {
 ///
 /// // Use a random key in practice.
 /// let signing_key = SigningKey::from_slice(&[7; 32])?;
-/// let point = signing_key.verifying_key().to_sec1_point(false);
-/// let public_key = P256PublicKey {
-///     x: (*point.x().ok_or("the point has no x")?).into(),
-///     y: (*point.y().ok_or("the point has no y")?).into(),
-/// };
+/// let public_key = P256PublicKey::from(signing_key.verifying_key());
 /// #
 /// #     Ok(())
 /// # }
@@ -717,6 +713,17 @@ pub struct P256PublicKey {
     pub x: [u8; 32],
     /// The y coordinate, big-endian.
     pub y: [u8; 32],
+}
+
+impl From<&EcdsaVerifyingKey> for P256PublicKey {
+    fn from(key: &EcdsaVerifyingKey) -> Self {
+        let point = key.to_sec1_point(false);
+        // A valid key is never the point at infinity, the only one without coordinates.
+        Self {
+            x: (*point.x().expect("an uncompressed point has x")).into(),
+            y: (*point.y().expect("an uncompressed point has y")).into(),
+        }
+    }
 }
 
 /// The public key material of a verification method.

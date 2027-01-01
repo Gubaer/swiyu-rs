@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::json;
 use swiyu_core::did::{DID, DIDError};
-use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase};
+use swiyu_core::diddoc::{DIDDoc, DIDDocError, PublicKeyMultibase};
 use swiyu_core::jws::{SigningKey, VerifyingKey};
 use swiyu_core::key_id::KeyId;
 
@@ -92,14 +92,14 @@ fn resolve_role(
         Some(path) => PersistedDIDLog::load(DIDLogSource::File(path.to_path_buf()))?,
         None => PersistedDIDLog::load(DIDLogSource::Did(did.clone()))?,
     };
-    let log_did = loaded.log.did()?.ok_or(PopJwtError::EmptyLog)?;
-    if &log_did != did {
+    let log = loaded.log.ok_or(PopJwtError::EmptyLog)?;
+    if log.did() != did {
         return Err(PopJwtError::DidMismatch {
             did: Box::new(did.clone()),
-            log_did: Box::new(log_did),
+            log_did: Box::new(log.did().clone()),
         });
     }
-    let document = loaded.log.did_doc()?.ok_or(PopJwtError::EmptyLog)?;
+    let document = DIDDoc::try_from(log.latest_entry().state())?;
     let key = VerifyingKey::EcdsaP256(*signing_key.verifying_key());
     let method = document
         .methods_for(relationship)

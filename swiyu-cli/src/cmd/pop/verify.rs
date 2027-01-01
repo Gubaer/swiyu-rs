@@ -9,7 +9,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase, VerificationRelationship};
-use swiyu_core::didlog::DIDLog;
+use swiyu_core::didlog::{DocumentError, VerifiedDIDLog};
 use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -100,7 +100,7 @@ pub enum VerifyPopError {
     #[error(transparent)]
     Did(#[from] DIDError),
     #[error(transparent)]
-    DidDoc(#[from] DIDDocError),
+    DidDoc(#[from] DocumentError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
@@ -276,27 +276,27 @@ fn resolve_context(
             let key = VerifyingKey::try_from(
                 &PublicKeyMultibase::from_str(multikey).map_err(VerifyPopError::Multikey)?,
             )?;
-            let (log, log_did) = load_active_log(store, args)?;
+            let log = load_active_log(store, args)?;
             let update_keys = log.update_keys();
             if !update_keys.iter().any(|k| k == multikey) {
                 return Err(VerifyPopError::MultikeyNotInUpdateKeys {
-                    source_did: log_did,
+                    source_did: log.did().clone(),
                 });
             }
             Ok(Context {
                 key,
-                expected_issuer: log_did,
+                expected_issuer: log.did().clone(),
             })
         }
         KeyId::Method(VerificationMethodId { did: kid_did, .. }) if has_did_log => {
-            let (log, log_did) = load_active_log(store, args)?;
-            if log_did != *kid_did {
+            let log = load_active_log(store, args)?;
+            if log.did() != kid_did {
                 return Err(VerifyPopError::DidMismatch {
                     kid_did: Box::new(kid_did.clone()),
-                    source_did: Box::new(log_did),
+                    source_did: Box::new(log.did().clone()),
                 });
             }
-            let document = log.did_doc()?.ok_or(VerifyPopError::EmptyLog)?;
+            let document = log.did_doc()?;
             let method = document
                 .method_for(VerificationRelationship::AssertionMethod, kid)
                 .or_else(|| document.method_for(VerificationRelationship::Authentication, kid))
@@ -320,19 +320,20 @@ fn resolve_context(
     }
 }
 
-// Loads the log given by `--did` or `--input`, with the DID it belongs to. The document of a
-// deactivated DID may still list keys, so such a log is rejected before any key is looked up.
+// Loads the log given by `--did` or `--input`. The document of a deactivated DID may still list
+// keys, so such a log is rejected before any key is looked up.
 fn load_active_log(
     store: &KeyStore,
     args: &VerifyPopArgs,
-) -> Result<(DIDLog, DID), VerifyPopError> {
+) -> Result<VerifiedDIDLog, VerifyPopError> {
     let source = DIDLogSource::from_args(store, args.did.clone(), args.input.clone())?;
-    let log = PersistedDIDLog::load(source)?.log;
-    let did = log.did()?.ok_or(VerifyPopError::EmptyLog)?;
+    let log = PersistedDIDLog::load(source)?
+        .log
+        .ok_or(VerifyPopError::EmptyLog)?;
     if log.is_deactivated() {
-        return Err(VerifyPopError::DIDDeactivated(did));
+        return Err(VerifyPopError::DIDDeactivated(log.did().clone()));
     }
-    Ok((log, did))
+    Ok(log)
 }
 
 // Without a DID document the role is taken from the key id, as swiyu-cli and

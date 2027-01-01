@@ -1,9 +1,10 @@
 //! DID documents: the public keys of a DID and what each of them may be used for.
 //!
-//! A [`DIDDoc`] is part of every entry of a DID log; [`DIDLog::did_doc`][crate::DIDLog::did_doc]
-//! returns the current one. It declares its keys as [`VerificationMethod`]s and refers to them from
-//! a [`VerificationRelationship`]. To check a signature, look the key up with
-//! [`DIDDoc::method_for`], which finds it only if the document allows it for that purpose.
+//! A [`DIDDoc`] is part of every entry of a DID log;
+//! [`VerifiedDIDLog::did_doc`][crate::VerifiedDIDLog::did_doc] returns the current one. It declares
+//! its keys as [`VerificationMethod`]s and refers to them from a [`VerificationRelationship`]. To
+//! check a signature, look the key up with [`DIDDoc::method_for`], which finds it only if the
+//! document allows it for that purpose.
 //!
 //! ```
 //! # use std::error::Error;
@@ -255,10 +256,7 @@ impl DIDDoc {
         }
     }
 
-    /// Constructs the genesis DID document of a `did:webvh` DID in the
-    /// Swiss profile: the document of [`Self::new_with_key_ids`] with the
-    /// verification methods `#auth-key-01` and `#assert-key-01`.
-    pub fn new_genesis(
+    pub(crate) fn new_genesis(
         did: &DID,
         authentication: &P256PublicKey,
         assertion: &P256PublicKey,

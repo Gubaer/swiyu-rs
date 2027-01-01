@@ -14,10 +14,8 @@ use std::path::PathBuf;
 
 use clap::ValueEnum;
 use swiyu_core::did::DID;
-use swiyu_core::diddoc::DIDDocError;
-use swiyu_core::jws::CompactJwsError;
-use swiyu_core::key_id::KeyIdError;
-use swiyu_core::statuslist::StatusListError;
+use swiyu_core::didlog::{DocumentError, IssuerSignatureError};
+use swiyu_core::statuslist::{StatusListError, StatusListJwtError};
 use swiyu_core::truststatement::{TrustStatement, TrustStatementError};
 use swiyu_registries::common::RegistryError;
 use swiyu_registries::trust::SubjectStatementType;
@@ -25,7 +23,6 @@ use swiyu_registries::trust::SubjectStatementType;
 use crate::cmd::didlog::LogError;
 use crate::cmd::http::FetchError;
 use crate::keystore::KeyStoreError;
-use checks::IssuerKeyError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TrustError {
@@ -82,26 +79,19 @@ pub enum TrustError {
     IssuerLogEmpty(Box<DID>),
     #[error("the DID of issuer '{0}' is deactivated; its keys are no longer valid")]
     IssuerDeactivated(Box<DID>),
-    #[error("status list at '{url}' is malformed: {reason}")]
-    StatusListMalformed { url: String, reason: String },
+    #[error("status list at '{url}' is malformed: registry returned 404")]
+    StatusListMissing { url: String },
     #[error("status list at '{url}' is malformed: {source}")]
-    StatusListJws {
+    StatusListMalformed {
         url: String,
         #[source]
-        source: CompactJwsError,
-    },
-    #[error("status list at '{url}' is malformed: kid '{kid}' is invalid: {source}")]
-    StatusListKid {
-        url: String,
-        kid: String,
-        #[source]
-        source: KeyIdError,
+        source: StatusListJwtError,
     },
     #[error("status list at '{url}': issuer key resolution: {source}")]
     StatusListIssuerKey {
         url: String,
         #[source]
-        source: IssuerKeyError,
+        source: IssuerSignatureError,
     },
     #[error("status list at '{url}' cannot be used: {reason}")]
     StatusListNotUsable { url: String, reason: String },
@@ -116,7 +106,7 @@ pub enum TrustError {
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
-    DidDoc(#[from] DIDDocError),
+    IssuerDocument(DocumentError),
 }
 
 // The statement types `trust lookup` and `trust verify` cover, in the order they are shown. As a

@@ -3,12 +3,13 @@
 use std::str::FromStr;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 use swiyu_core::did::DID;
-use swiyu_core::diddoc::DIDDoc;
+use swiyu_core::didlog::DIDLog;
 use swiyu_core::statuslist::{StatusList, StatusValue};
 use swiyu_core::truststatement::IdentityTrustStatement;
 use wiremock::matchers::method;
@@ -16,15 +17,15 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::checks::VerifyContext;
 use crate::cmd::block_on;
-use crate::crypto::{generate_ecdsa_key_pair, generate_eddsa_key_pair};
-use crate::keystore::StagedKeys;
 
 pub(crate) const SUBJECT: &str =
     "did:webvh:QmSubjectxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
 pub(crate) const ISSUER: &str =
-    "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com";
+    "did:webvh:QmUDAWNjsG9ZPLYqcqScPJR3q6jcFXcw7pAEi9yFefRKB4:trust.example.com";
+// The DID log of `ISSUER`, with the keys that `issuer_update_key` and `trusted_issuer` return.
+const ISSUER_LOG: &str = include_str!("../../../tests/fixtures/trusted_issuer_did.jsonl");
 pub(crate) const ISSUER_KEY_ID: &str =
-    "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01";
+    "did:webvh:QmUDAWNjsG9ZPLYqcqScPJR3q6jcFXcw7pAEi9yFefRKB4:trust.example.com#assert-key-01";
 pub(crate) const NOW: u64 = 1_790_000_000;
 // The slot of the status list that `build_identity_statement_jwt` points to.
 pub(crate) const STATUS_INDEX: u64 = 7;
@@ -227,36 +228,21 @@ pub(crate) fn statement(payload_overrides: Value) -> IdentityTrustStatement {
         .unwrap()
 }
 
-// A DID log entry with only the fields the DID status and issuer checks read; proofs are not
-// verified.
-pub(crate) fn log_line(version_id: &str, parameters: Value) -> String {
-    json!({
-        "versionId": version_id,
-        "versionTime": "2026-12-17T11:01:51Z",
-        "parameters": parameters,
-        "state": { "id": SUBJECT },
-        "proof": []
-    })
-    .to_string()
+// Signs the entries of the DID log of `ISSUER`.
+pub(crate) fn issuer_update_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_bytes(&[7; 32])
 }
 
-// A trusted issuer: its signing key, and a context that already holds its DID document, so that
-// no DID log is fetched.
+// A trusted issuer: its signing key, and a context that already holds its DID log, so that it is
+// not fetched.
 pub(crate) fn trusted_issuer() -> (SigningKey, VerifyContext) {
-    let signing_key = generate_ecdsa_key_pair().0;
-    let staged = StagedKeys::from_parts(
-        generate_eddsa_key_pair().0,
-        generate_ecdsa_key_pair().0,
-        signing_key.clone(),
-    );
-    let document = DIDDoc::new_genesis(
-        &did(ISSUER),
-        &staged.authentication_key_coords(),
-        &staged.assertion_key_coords(),
-    );
+    let log = DIDLog::from_str(ISSUER_LOG)
+        .unwrap()
+        .verify(&did(ISSUER))
+        .unwrap();
     let mut context = VerifyContext::new(Client::new());
-    context.issuer_docs.insert(did(ISSUER), document);
-    (signing_key, context)
+    context.issuer_logs.insert(did(ISSUER), log);
+    (SigningKey::from_slice(&[2; 32]).unwrap(), context)
 }
 
 pub(crate) fn sign(signing_input: &str, key: &SigningKey) -> Vec<u8> {

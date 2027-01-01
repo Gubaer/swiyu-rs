@@ -35,7 +35,7 @@ use crate::diddoc::DIDDocError;
 use crate::diddoc::public_keys::PublicKeyMultibase;
 use crate::didlog::entry_edits::{replace_in_strings, set_version_id, strip_proof_slot};
 use crate::didlog::scid::{derive_entry_hash, derive_key_hash, derive_scid};
-use crate::didlog::{DIDLog, DIDLogEntry, LogParameters};
+use crate::didlog::{DIDLog, DIDLogEntry, LogParameters, VerifiedDIDLog};
 use crate::key_id::KeyId;
 use crate::multibase::decode_base58btc;
 use crate::proof::{self, Cryptosuite, ProofPurpose, eddsa_jcs_2022_hash};
@@ -227,8 +227,8 @@ pub enum DIDLogVerifyError {
 }
 
 impl DIDLog {
-    /// Verifies a did:webvh 1.0 log against the chain integrity rules of the
-    /// spec.
+    /// Verifies that this is the did:webvh 1.0 log of `did`, against the chain
+    /// integrity rules of the spec.
     ///
     /// The genesis entry must announce the method `did:webvh:1.0`, and no later
     /// entry may change it.
@@ -267,7 +267,12 @@ impl DIDLog {
     /// [`SignatureInvalid`]: DIDLogVerifyError::SignatureInvalid
     /// [`ProofKeyNotAuthorized`]: DIDLogVerifyError::ProofKeyNotAuthorized
     /// [`UpdateKeyNotCommitted`]: DIDLogVerifyError::UpdateKeyNotCommitted
-    pub fn verify(&self, did: &DID) -> Result<(), DIDLogVerifyError> {
+    pub fn verify(self, did: &DID) -> Result<VerifiedDIDLog, DIDLogVerifyError> {
+        self.check(did)?;
+        Ok(VerifiedDIDLog::new(did.clone(), self))
+    }
+
+    fn check(&self, did: &DID) -> Result<(), DIDLogVerifyError> {
         use DIDLogVerifyError::*;
 
         let entries = self.entries();
@@ -842,7 +847,7 @@ mod tests {
     }
 
     fn verify_genesis(entry: &Value, did: &DID) -> Result<(), DIDLogVerifyError> {
-        DIDLog::from_str(&entry.to_string()).unwrap().verify(did)
+        DIDLog::from_str(&entry.to_string()).unwrap().check(did)
     }
 
     // Verifies an otherwise valid genesis entry whose proof field `name` is set to `value`. The
@@ -1125,7 +1130,7 @@ mod tests {
             lines.push(entry.to_string());
         }
         let log = DIDLog::from_str(&lines.join("\n")).unwrap();
-        log.verify(&placeholder_did().with_scid(scid).unwrap())
+        log.check(&placeholder_did().with_scid(scid).unwrap())
     }
 
     #[test]

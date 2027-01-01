@@ -1,8 +1,8 @@
 //! The hashes in a DID log.
 //!
 //! [`derive_key_hash`] is needed for key pre-rotation, where an entry commits to the keys the next
-//! entry may announce. All other hashes are computed by the functions in
-//! [`entry_edits`][super::entry_edits] and checked by [`DIDLog::verify`][super::DIDLog::verify].
+//! entry may announce. All other hashes are computed by [`VerifiedDIDLog`][super::VerifiedDIDLog]
+//! and checked by [`DIDLog::verify`][super::DIDLog::verify].
 
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::Value;
@@ -47,12 +47,12 @@ pub(super) fn derive_entry_hash(entry: &Value) -> String {
 /// use swiyu_core::didlog::scid::derive_key_hash;
 /// use swiyu_core::ed25519_dalek::SigningKey;
 ///
-/// // Use a random key in practice, and keep it until the next entry.
+/// // The key given as `next_update_keys` when the last entry was created.
 /// let next_update_key = SigningKey::from_bytes(&[7; 32]);
 /// let public_key = next_update_key.verifying_key();
 /// let multikey = PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes());
 ///
-/// // Pass it as `next_key_hashes` to `DIDLogEntry::new_genesis` or `DIDLogEntry::new_rotation`.
+/// // `VerifiedDIDLog::next_key_hashes` contains this hash.
 /// let next_key_hash = derive_key_hash(&multikey.to_string());
 /// assert!(next_key_hash.starts_with("Qm"));
 /// #

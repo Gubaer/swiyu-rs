@@ -20,7 +20,9 @@
 //! publishes results.
 //!
 //! **Parsing is not verification.** Parsing a log, a statement or a status list checks its form
-//! only. Before you trust the content, verify it as shown below.
+//! only. Before you trust the content, verify it: with [`DIDLog::verify`],
+//! [`VerifiedStatusList::from_jwt`][statuslist::VerifiedStatusList::from_jwt] and
+//! [`TrustStatement::verify`].
 //!
 //! # Supported DIDs
 //!
@@ -46,60 +48,20 @@
 //! #     identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:\
 //! #     2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
 //! let did: DID = did.parse()?;
-//! let log: DIDLog = text.parse()?;
-//! log.verify(&did)?;
-//!
-//! if log.is_deactivated() {
-//!     return Err("the keys of this DID must no longer be trusted".into());
-//! }
-//! let document = log.did_doc()?.ok_or("the log is empty")?;
+//! let log = text.parse::<DIDLog>()?.verify(&did)?;
+//! // An error if the DID is deactivated, because its keys must no longer be trusted.
+//! let document = log.did_doc()?;
 //! assert_eq!(document.id(), did.to_string());
 //! #
 //! #     Ok(())
 //! # }
 //! ```
 //!
-//! Verify the signature of a trust statement with the key in the DID document of its issuer:
+//! More examples:
 //!
-//! ```
-//! # use std::error::Error;
-//! #
-//! # fn main() -> Result<(), Box<dyn Error>> {
-//! # let jwt = include_str!(concat!(
-//! #     env!("CARGO_MANIFEST_DIR"),
-//! #     "/tests/fixtures/identity_trust_statement.jwt"
-//! # ));
-//! # let issuer_log = include_str!(concat!(
-//! #     env!("CARGO_MANIFEST_DIR"),
-//! #     "/tests/fixtures/trust_statement_issuer_did.jsonl"
-//! # ));
-//! use swiyu_core::diddoc::VerificationRelationship;
-//! use swiyu_core::jws::VerifyingKey;
-//! use swiyu_core::{DIDLog, TrustStatement};
-//!
-//! let statement: TrustStatement = jwt.parse()?;
-//! let envelope = statement.envelope();
-//!
-//! // The caller decides which issuers to trust, and fetches the log of `envelope.issuer()`.
-//! let issuer_log: DIDLog = issuer_log.parse()?;
-//! issuer_log.verify(envelope.issuer())?;
-//! let document = issuer_log.did_doc()?.ok_or("the log is empty")?;
-//! let method = document
-//!     .method_for(
-//!         VerificationRelationship::AssertionMethod,
-//!         &envelope.kid.to_string(),
-//!     )
-//!     .ok_or("the issuer does not list the key")?;
-//!
-//! let key = VerifyingKey::try_from(method)?;
-//! key.verify(envelope.signing_input.as_bytes(), &envelope.signature)?;
-//! #
-//! #     Ok(())
-//! # }
-//! ```
-//!
-//! A complete check also covers the validity period and the revocation status, see
-//! [`truststatement`].
+//! - [Create a DID and replace its keys][didlog#examples]
+//! - [Verify a trust statement][truststatement#trusting-a-statement]
+//! - [Look up the status of a credential][statuslist#examples]
 //!
 //! # Cryptographic keys
 //!
@@ -118,11 +80,13 @@ pub mod key_role;
 mod multibase;
 mod proof;
 pub mod statuslist;
+#[cfg(test)]
+mod test_support;
 pub mod truststatement;
 
 pub use did::DID;
 pub use diddoc::DIDDoc;
-pub use didlog::DIDLog;
+pub use didlog::{DIDLog, VerifiedDIDLog};
 pub use key_role::KeyRole;
 pub use statuslist::StatusList;
 pub use truststatement::TrustStatement;

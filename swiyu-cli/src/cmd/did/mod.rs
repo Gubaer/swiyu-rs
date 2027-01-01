@@ -13,20 +13,16 @@ pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 pub use spaces::cmd_spaces;
 
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use p256::ecdsa::SigningKey as EcdsaSigningKey;
-use time::format_description::well_known::Rfc3339;
-use time::{Duration, OffsetDateTime, UtcOffset};
 use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::PublicKeyMultibase;
-use swiyu_core::didlog::entry_edits::finish_update_entry;
 use swiyu_core::didlog::scid::derive_key_hash;
 use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError};
+use swiyu_core::didlog::{DIDLogEntry, DIDLogUpdateError, KeyRotation, VerifiedDIDLog};
 
 use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -144,10 +140,10 @@ pub enum LogUpdateError {
         "--authorized-key: the key does not match the hashes the DID log published for its next key ({})", hashes.join(", ")
     )]
     PreparedKeyNotCommitted { hashes: Vec<String> },
-    #[error("the new log entry is malformed, nothing was written: {0}")]
-    MalformedEntry(#[from] DIDLogError),
     #[error("the DID log would not be valid with the new entry, nothing was written: {0}")]
-    InvalidEntry(#[from] DIDLogVerifyError),
+    InvalidEntry(#[source] DIDLogVerifyError),
+    #[error(transparent)]
+    Entry(DIDLogUpdateError),
     #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
     AlreadyDeactivated,
     #[error("the DID log's DID is invalid: {0}")]
@@ -178,6 +174,15 @@ pub enum LogUpdateError {
     },
 }
 
+impl From<DIDLogUpdateError> for LogUpdateError {
+    fn from(error: DIDLogUpdateError) -> Self {
+        match error {
+            DIDLogUpdateError::InvalidLog(source) => Self::InvalidEntry(source),
+            error => Self::Entry(error),
+        }
+    }
+}
+
 struct PublishTarget {
     partner_id: String,
     registry_url: String,
@@ -201,11 +206,10 @@ impl PublishTarget {
 // and the registry it is published to.
 pub(super) struct LogUpdate {
     lines: Vec<String>,
-    log: DIDLog,
+    log: VerifiedDIDLog,
     source_path: Option<PathBuf>,
     // Where `save` wrote the log.
     written_to: Option<PathBuf>,
-    did: DID,
     key_store_entry: KeyStoreEntry,
     publish_target: Option<PublishTarget>,
     out: Option<PathBuf>,
@@ -239,8 +243,9 @@ impl LogUpdate {
         }
 
         let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
-        let did = loaded.log.did()?.ok_or(LogUpdateError::EmptyLog)?;
-        if loaded.log.is_deactivated() {
+        let log = loaded.log.ok_or(LogUpdateError::EmptyLog)?;
+        let did = log.did();
+        if log.is_deactivated() {
             return Err(LogUpdateError::AlreadyDeactivated);
         }
         let publish_target = match registry_credentials {
@@ -258,16 +263,15 @@ impl LogUpdate {
             None => None,
         };
         let key_store_entry = store
-            .lookup(&did)?
+            .lookup(did)?
             .ok_or_else(|| LogUpdateError::KeyStoreMiss(did.clone()))?;
         debug!("key store entry hash {}", key_store_entry.hash());
 
         Ok(Self {
             lines: loaded.raw_lines,
-            log: loaded.log,
+            log,
             source_path: loaded.source_path,
             written_to: None,
-            did,
             key_store_entry,
             publish_target,
             out: args.out,
@@ -276,7 +280,7 @@ impl LogUpdate {
     }
 
     pub(super) fn did(&self) -> &DID {
-        &self.did
+        self.log.did()
     }
 
     pub(super) fn key_store_entry(&self) -> &KeyStoreEntry {
@@ -292,9 +296,8 @@ impl LogUpdate {
         self.written_to.as_deref()
     }
 
-    pub(super) fn last_entry(&self) -> &DIDLogEntry {
-        // prepare() rejects an empty log, so there is a last entry.
-        self.log.entries().last().expect("the log is not empty")
+    pub(super) fn latest_entry(&self) -> &DIDLogEntry {
+        self.log.latest_entry()
     }
 
     pub(super) fn is_pre_rotation_active(&self) -> bool {
@@ -323,20 +326,33 @@ impl LogUpdate {
         Ok(())
     }
 
-    // Signs `entry` as the next entry of the log, in memory only. The extended log must verify, so
-    // that a mistake cannot make the DID unusable.
-    pub(super) fn append(
+    // Appends an entry that replaces keys, in memory only.
+    pub(super) fn rotate_keys(
         &mut self,
-        entry: DIDLogEntry,
+        rotation: KeyRotation,
         signing_key: &Ed25519SigningKey,
     ) -> Result<(), LogUpdateError> {
-        let sequence_number = self.lines.len() as u32 + 1;
-        let (entry_value, version_id) = finish_update_entry(entry, sequence_number, signing_key);
-        debug!("new versionId: {}", version_id);
-        self.lines.push(entry_value.to_string());
-        self.log = DIDLog::from_str(&self.text())?;
-        self.log.verify(&self.did)?;
+        self.log.rotate_keys(rotation, signing_key)?;
+        self.add_new_lines();
         Ok(())
+    }
+
+    // Appends the entry that deactivates the DID, in memory only. With key pre-rotation there is a
+    // further entry before it.
+    pub(super) fn deactivate(
+        &mut self,
+        signing_key: &Ed25519SigningKey,
+    ) -> Result<(), LogUpdateError> {
+        self.log.deactivate(signing_key)?;
+        self.add_new_lines();
+        Ok(())
+    }
+
+    fn add_new_lines(&mut self) {
+        for entry in &self.log.entries()[self.lines.len()..] {
+            debug!("new versionId: {}", entry.version_id());
+            self.lines.push(entry.to_string());
+        }
     }
 
     fn text(&self) -> String {
@@ -388,31 +404,8 @@ impl LogUpdate {
                 },
             });
         }
-        Ok(Some(self.did.log_url()))
+        Ok(Some(self.did().log_url()))
     }
-}
-
-// versionTime for a new log entry. Backdated by 5 s so a small client/server
-// clock skew doesn't push it past the registry's "now" (the SWIYU registry
-// rejects entries whose versionTime is not strictly in the past), but never
-// earlier than one second after the previous entry's versionTime.
-fn version_time(previous: Option<&str>) -> String {
-    let now = OffsetDateTime::now_utc() - Duration::seconds(5);
-    let previous = previous
-        .and_then(|text| OffsetDateTime::parse(text, &Rfc3339).ok())
-        .map(|time| time.to_offset(UtcOffset::UTC));
-    let candidate = match previous {
-        Some(previous) => {
-            let bumped = previous.saturating_add(Duration::seconds(1));
-            if bumped > now { bumped } else { now }
-        }
-        None => now,
-    };
-    candidate
-        .truncate_to_second()
-        .format(&Rfc3339)
-        // Formatting fails only for years outside 0 to 9999 and for offsets with seconds.
-        .expect("candidate is a UTC time between now and the year 9999")
 }
 
 #[cfg(test)]
@@ -421,29 +414,6 @@ mod tests {
     use super::*;
     use std::fs;
     use std::str::FromStr;
-
-    #[test]
-    fn version_time_without_previous_is_in_the_past_in_whole_seconds() {
-        let text = version_time(None);
-        let time = OffsetDateTime::parse(&text, &Rfc3339).unwrap();
-        assert!(time < OffsetDateTime::now_utc());
-        assert!(text.ends_with('Z'));
-        assert!(!text.contains('.'), "no fractional seconds: {text}");
-    }
-
-    #[test]
-    fn version_time_is_after_the_previous_entry() {
-        // Comfortably in the future, so the clamp must take effect.
-        let previous = "2099-01-01T00:00:00Z";
-        let text = version_time(Some(previous));
-        assert_eq!(text, "2099-01-01T00:00:01Z");
-    }
-
-    #[test]
-    fn version_time_after_the_last_supported_time_does_not_panic() {
-        let last = "9999-12-31T23:59:59Z";
-        assert_eq!(version_time(Some(last)), last);
-    }
 
     fn store_and_log_path() -> (tempfile::TempDir, KeyStore, PathBuf) {
         let directory = tempfile::tempdir().unwrap();

@@ -1,60 +1,5 @@
-//! Completes and signs new log entries.
-//!
-//! Build an entry with one of the constructors of [`DIDLogEntry`], then pass it to
-//! [`finish_genesis_entry`] or [`finish_update_entry`]. They compute the hashes and the proof, and
-//! return the entry as JSON: one line of the log.
-//!
-//! # Examples
-//!
-//! Create a DID, then deactivate it:
-//!
-//! ```
-//! # use std::error::Error;
-//! #
-//! # fn main() -> Result<(), Box<dyn Error>> {
-//! use swiyu_core::diddoc::PublicKeyMultibase;
-//! use swiyu_core::diddoc::public_keys::P256PublicKey;
-//! use swiyu_core::didlog::DIDLogEntry;
-//! use swiyu_core::didlog::entry_edits::{finish_genesis_entry, finish_update_entry};
-//! use swiyu_core::ed25519_dalek::SigningKey;
-//! use swiyu_core::{DID, DIDLog};
-//!
-//! // Use random keys in practice.
-//! let update_key = SigningKey::from_bytes(&[7; 32]);
-//! # let authentication_key = P256PublicKey { x: [1; 32], y: [2; 32] };
-//! # let assertion_key = P256PublicKey { x: [3; 32], y: [4; 32] };
-//!
-//! // The DID gets its SCID when the first entry is complete.
-//! let did = DID::from_log_url("https://example.com/dids/issuer/did.jsonl")?;
-//! let multikey = PublicKeyMultibase::from_ed25519_bytes(update_key.verifying_key().as_bytes());
-//! let entry = DIDLogEntry::new_genesis(
-//!     &multikey.to_string(),
-//!     &[],
-//!     &did,
-//!     &authentication_key,
-//!     &assertion_key,
-//!     "2026-01-01T09:00:00Z",
-//! );
-//! let (genesis, scid) = finish_genesis_entry(entry, &update_key);
-//! let did = did.with_scid(scid)?;
-//! let log: DIDLog = genesis.to_string().parse()?;
-//! log.verify(&did)?;
-//!
-//! let last = log.entries().last().ok_or("the log is empty")?;
-//! let entry = DIDLogEntry::new_deactivation(
-//!     last.version_id(),
-//!     last.state().clone(),
-//!     "2026-01-02T09:00:00Z",
-//! );
-//! let (deactivation, _version_id) = finish_update_entry(entry, 2, &update_key);
-//! let log: DIDLog = format!("{genesis}\n{deactivation}\n").parse()?;
-//! log.verify(&did)?;
-//! assert!(log.is_deactivated());
-//! #
-//! #     Ok(())
-//! # }
-//! ```
-
+// Completes and signs new log entries.
+//
 // The functions edit a `serde_json::Value` and not the typed `DIDLogEntry`, because the SCID, the
 // entry hash and the proof are computed over different forms of the same JSON.
 
@@ -109,14 +54,12 @@ fn sign_entry(entry: &mut Value, signing_key: &SigningKey, created: &str) {
 }
 
 /// Completes a genesis entry built by [`DIDLogEntry::new_genesis`] (with
-/// `{SCID}` placeholders): derives the SCID, substitutes it everywhere,
-/// computes the entry hash with the bare SCID as `versionId`, sets the final
-/// `versionId` `"1-<entryHash>"`, and signs the entry with `signing_key`, the
-/// key announced in `parameters.updateKeys`.
-///
-/// Returns the signed entry and the SCID. The proof's `created` is the
-/// entry's `versionTime`.
-pub fn finish_genesis_entry(entry: DIDLogEntry, signing_key: &SigningKey) -> (Value, String) {
+/// `{SCID}` placeholders) and signs it with the key it announces in
+/// `parameters.updateKeys`. Returns the signed entry and the SCID.
+pub(super) fn finish_genesis_entry(
+    entry: DIDLogEntry,
+    signing_key: &SigningKey,
+) -> (Value, String) {
     let created = entry.version_time().to_string();
 
     let mut value = Value::from(entry);
@@ -152,15 +95,10 @@ pub(super) fn replace_in_strings(value: &mut Value, from: &str, to: &str) {
     }
 }
 
-/// Completes an update entry built by [`DIDLogEntry::new_rotation`] or
-/// [`DIDLogEntry::new_deactivation`] (whose `versionId` is still the
-/// previous entry's): computes the entry hash, sets the final
-/// `versionId` `"<sequence_number>-<entryHash>"`, and signs the entry with
-/// `signing_key`, which must be the update key active before this entry.
-///
-/// Returns the signed entry and its new `versionId`. The proof's `created`
-/// is the entry's `versionTime`.
-pub fn finish_update_entry(
+/// Completes an update entry built by one of the other constructors of
+/// [`DIDLogEntry`], whose `versionId` is still the previous entry's, and signs
+/// it. Returns the signed entry and its new `versionId`.
+pub(super) fn finish_update_entry(
     entry: DIDLogEntry,
     sequence_number: u32,
     signing_key: &SigningKey,

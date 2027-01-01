@@ -123,13 +123,13 @@ impl StagedKeys {
 
     /// `authentication` public key in P-256 (x, y) form.
     pub fn authentication_key_coords(&self) -> P256PublicKey {
-        p256_coords(&self.authentication_verifying)
+        P256PublicKey::from(&self.authentication_verifying)
     }
 
     /// `assertion` public key in P-256 (x, y) form (signs verifiable
     /// credentials).
     pub fn assertion_key_coords(&self) -> P256PublicKey {
-        p256_coords(&self.assertion_verifying)
+        P256PublicKey::from(&self.assertion_verifying)
     }
 }
 
@@ -562,13 +562,6 @@ fn did_to_hash(did: &str) -> String {
     let hash = blake3::hash(did.as_bytes());
     let hex = hash.to_hex();
     hex[..HASH_LEN].to_string()
-}
-
-fn p256_coords(key: &EcdsaVerifyingKey) -> P256PublicKey {
-    let point = key.to_sec1_point(false);
-    let x: [u8; 32] = (*point.x().expect("uncompressed point has x")).into();
-    let y: [u8; 32] = (*point.y().expect("uncompressed point has y")).into();
-    P256PublicKey { x, y }
 }
 
 #[cfg(test)]

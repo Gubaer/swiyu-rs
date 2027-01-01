@@ -4,9 +4,13 @@
 //! complete DID document of its version and the [parameters][LogParameters] it changes, and is
 //! signed with an update key. A hash chains it to the entry before it.
 //!
-//! - **Read** a log: parse it as [`DIDLog`] and call [`DIDLog::verify`] before you trust it.
-//! - **Create or extend** a log: build an entry with one of the constructors of [`DIDLogEntry`],
-//!   then complete and sign it with the functions in [`entry_edits`].
+//! - [`DIDLog`] is a log that was only parsed. Anyone could have written it.
+//! - [`VerifiedDIDLog`] is a log that was verified for a DID. It gives you the current DID
+//!   document, and it can be changed.
+//!
+//! # Examples
+//!
+//! Verify a log and read the current DID document:
 //!
 //! ```
 //! # use std::error::Error;
@@ -22,27 +26,78 @@
 //! #     identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:\
 //! #     2b8e9049-1505-49a7-bcc1-a2bc73a987b8";
 //! let did: DID = did.parse()?;
-//! let log: DIDLog = text.parse()?;
-//! log.verify(&did)?;
-//! assert!(!log.is_deactivated());
+//! let log = text.parse::<DIDLog>()?.verify(&did)?;
 //! for entry in log.entries() {
 //!     println!("{} {}", entry.version_id(), entry.version_time());
 //! }
+//! // An error if the DID is deactivated.
+//! let document = log.did_doc()?;
+//! assert_eq!(document.id(), did.to_string());
+//! #
+//! #     Ok(())
+//! # }
+//! ```
+//!
+//! Create a DID, replace its assertion key, then deactivate it:
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! # fn main() -> Result<(), Box<dyn Error>> {
+//! use swiyu_core::DID;
+//! use swiyu_core::diddoc::public_keys::P256PublicKey;
+//! use swiyu_core::didlog::{Genesis, KeyRotation, VerifiedDIDLog};
+//! use swiyu_core::ed25519_dalek::SigningKey as Ed25519SigningKey;
+//! use swiyu_core::p256::ecdsa::SigningKey as EcdsaSigningKey;
+//!
+//! // Use random keys in practice, and save the private keys.
+//! let update_key = Ed25519SigningKey::from_bytes(&[7; 32]);
+//! let authentication_key = EcdsaSigningKey::from_slice(&[1; 32])?;
+//! let assertion_key = EcdsaSigningKey::from_slice(&[2; 32])?;
+//!
+//! let genesis = Genesis {
+//!     did: DID::from_log_url("https://example.com/dids/issuer/did.jsonl")?,
+//!     authentication_key: P256PublicKey::from(authentication_key.verifying_key()),
+//!     assertion_key: P256PublicKey::from(assertion_key.verifying_key()),
+//!     next_update_keys: vec![],
+//! };
+//! let mut log = VerifiedDIDLog::create(genesis, &update_key)?;
+//! println!("created {}", log.did());
+//! // Publish this text at `log.did().log_url()`.
+//! let text = log.to_string();
+//! # assert_eq!(text.lines().count(), 1);
+//!
+//! let new_assertion_key = EcdsaSigningKey::from_slice(&[3; 32])?;
+//! let rotation = KeyRotation {
+//!     assertion_key: Some(P256PublicKey::from(new_assertion_key.verifying_key())),
+//!     ..KeyRotation::default()
+//! };
+//! log.rotate_keys(rotation, &update_key)?;
+//! assert_eq!(log.entries().len(), 2);
+//!
+//! log.deactivate(&update_key)?;
+//! assert!(log.did_doc().is_err());
 //! #
 //! #     Ok(())
 //! # }
 //! ```
 
-pub mod entry_edits;
+mod entry_edits;
 pub mod scid;
+mod update;
+mod verified;
 pub mod verify;
 
+pub use update::{DIDLogUpdateError, Genesis, KeyRotation};
+pub use verified::{DocumentError, IssuerSignatureError, VerifiedDIDLog};
+
 use serde_json::{Map, Value, json};
+use std::fmt;
 use std::str::FromStr;
 
 use crate::did::{DID, DIDError, METHOD_VERSION, SCID_PLACEHOLDER};
+use crate::diddoc::DIDDoc;
 use crate::diddoc::public_keys::P256PublicKey;
-use crate::diddoc::{DIDDoc, DIDDocError};
 
 /// The reason why a text is not a DID log, or a JSON value not a log entry.
 ///
@@ -102,8 +157,8 @@ const PARAMETER_FIELDS: [&str; 10] = [
 /// The `parameters` of a log entry. They control how the DID is verified and who may change it.
 ///
 /// An entry states only the parameters it sets, and the others are `None`. What this means differs:
-/// update keys and next key hashes stay as they were, see [`DIDLog::update_keys`] and
-/// [`DIDLog::next_key_hashes`].
+/// update keys and next key hashes stay as they were, see [`VerifiedDIDLog::update_keys`] and
+/// [`VerifiedDIDLog::next_key_hashes`].
 #[derive(Debug, Clone)]
 pub struct LogParameters {
     // The DID method version string (`did:webvh:1.0`). Present only in the first log entry.
@@ -190,8 +245,8 @@ impl LogParameters {
 
 /// A single entry in the DID log.
 ///
-/// The constructors return an entry that is neither complete nor signed. See [`entry_edits`] for
-/// how to finish it, with an example.
+/// Entries are created by [`VerifiedDIDLog`]. To write one as a line of the log, convert it to a
+/// string.
 #[derive(Debug, Clone)]
 #[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub struct DIDLogEntry {
@@ -222,18 +277,10 @@ impl DIDLogEntry {
         }
     }
 
-    /// Creates the first entry of a log, to be finished with [`entry_edits::finish_genesis_entry`].
-    ///
-    /// - `authorized_multikey` is the multikey string of the update key. Its private key signs this
-    ///   entry and, without key pre-rotation, the next one.
-    /// - `next_key_hashes` are the hashes ([`scid::derive_key_hash`]) of the keys the next entry
-    ///   may announce. If there are any, the DID uses key pre-rotation.
-    /// - `did_placeholder` is the DID without SCID, e.g. from [`DID::from_log_url`].
-    /// - `authentication` and `assertion` are the keys in the DID document.
-    /// - `now` is the time of creation in RFC 3339 format, in UTC.
-    ///
-    /// See [`entry_edits`] for an example.
-    pub fn new_genesis(
+    // The constructors return an entry that is neither complete nor signed, to be finished with the
+    // functions in `entry_edits`. The `version_id` of an update entry is still the predecessor's.
+
+    fn new_genesis(
         authorized_multikey: &str,
         next_key_hashes: &[String],
         did_placeholder: &DID,
@@ -263,24 +310,9 @@ impl DIDLogEntry {
         )
     }
 
-    /// Constructs a key-rotation DID-log entry with `version_id` set to the
-    /// predecessor's value, to be finished with
-    /// [`entry_edits::finish_update_entry`].
-    ///
-    /// `new_did_doc` is the complete new DID document: an update entry's
-    /// `state` always carries the full document. `new_update_key` is the
-    /// multikey of a new authorized key and goes into `parameters.updateKeys`.
-    /// `None` keeps the current update key and leaves `parameters` empty,
-    /// since update entries carry only changed parameters.
-    ///
-    /// The entry is signed with the update key active *before* it, so a new
-    /// update key only signs the next entry.
-    ///
-    /// `next_key_hashes` goes into `parameters.nextKeyHashes`: `Some` hashes
-    /// commit to the next update key, `Some(&[])` ends key pre-rotation. While
-    /// the previous entry commits to its next keys, `new_update_key` and
-    /// `next_key_hashes` are both required and `new_update_key` signs the entry.
-    pub fn new_rotation(
+    // `new_update_key` is `None` if the update key stays the same. `Some(&[])` as
+    // `next_key_hashes` ends key pre-rotation.
+    fn new_rotation(
         prev_version_id: &str,
         new_did_doc: DIDDoc,
         new_update_key: Option<&str>,
@@ -299,14 +331,10 @@ impl DIDLogEntry {
         )
     }
 
-    /// Constructs a DID-log entry that ends key pre-rotation and changes nothing
-    /// else, with `version_id` set to the predecessor's value, to be finished
-    /// with [`entry_edits::finish_update_entry`].
-    ///
-    /// A deactivation needs it as its predecessor: an entry after a commitment
-    /// has to announce a committed key, but a deactivation announces none.
-    /// `committed_update_key` is the multikey of that key, which signs the entry.
-    pub fn new_pre_rotation_end(
+    // Ends key pre-rotation and changes nothing else. A deactivation needs it as its predecessor:
+    // an entry after a commitment has to announce a committed key, but a deactivation announces
+    // none.
+    fn new_pre_rotation_end(
         prev_version_id: &str,
         previous_did_doc: Value,
         committed_update_key: &str,
@@ -324,16 +352,9 @@ impl DIDLogEntry {
         )
     }
 
-    /// Constructs a deactivation DID-log entry with `version_id` set to the
-    /// predecessor's value, to be finished with
-    /// [`entry_edits::finish_update_entry`].
-    ///
-    /// `parameters` is `{"deactivated": true, "updateKeys": []}`, so no
-    /// further entry can be signed. `previous_did_doc` is the DID document of
-    /// the latest entry; it is reduced to `id` and, if present,
-    /// `profile_version`, as the DID Toolbox does: a deactivated DID no longer
-    /// lists any keys.
-    pub fn new_deactivation(
+    // The empty `updateKeys` make sure that no further entry can be signed. The document is reduced
+    // as the DID Toolbox does: a deactivated DID no longer lists any keys.
+    fn new_deactivation(
         prev_version_id: &str,
         previous_did_doc: Value,
         new_version_time: &str,
@@ -460,6 +481,13 @@ impl From<DIDLogEntry> for Value {
     }
 }
 
+/// Writes the entry as JSON on a single line, as it appears in a DID log.
+impl fmt::Display for DIDLogEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", Value::from(self.clone()))
+    }
+}
+
 /// # Errors
 ///
 /// Returns a [`DIDLogError`] if the value is not an object, or a field is missing, unknown or has
@@ -520,20 +548,18 @@ fn deactivated_did_doc(previous_did_doc: &Value) -> Value {
     Value::Object(reduced)
 }
 
-/// A DID log: the entries of a DID from the first to the newest.
+/// A DID log that was parsed but not verified: the entries from the first to the newest.
 ///
-/// Parsing checks the form only. Call [`verify`][Self::verify] before you trust the content, and
-/// [`is_deactivated`][Self::is_deactivated] before you use a key. See the [module][self] for an
-/// example.
-#[derive(Debug)]
+/// Call [`verify`][Self::verify] to get a [`VerifiedDIDLog`] you can rely on. See the
+/// [module][self] for an example.
+#[derive(Debug, Clone)]
 #[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
 pub struct DIDLog {
     entries: Vec<DIDLogEntry>,
 }
 
 impl DIDLog {
-    /// Creates a log from its entries, in order. They are not checked.
-    pub fn new(entries: Vec<DIDLogEntry>) -> Self {
+    fn new(entries: Vec<DIDLogEntry>) -> Self {
         Self { entries }
     }
 
@@ -542,8 +568,12 @@ impl DIDLog {
         &self.entries
     }
 
-    /// Returns the DID: the `id` of the newest entry's DID document, or
-    /// `None` for an empty log or a document without a string `id`.
+    /// Returns the DID the log claims to belong to: the `id` of the newest
+    /// entry's DID document, or `None` for an empty log or a document without a
+    /// string `id`.
+    ///
+    /// Use it only for a log whose origin you trust, e.g. a local file. To
+    /// verify a log for the DID it names itself does not tell who wrote it.
     ///
     /// # Errors
     ///
@@ -556,59 +586,6 @@ impl DIDLog {
             Some(id) => Ok(Some(DID::from_str(id)?)),
             None => Ok(None),
         }
-    }
-
-    /// Returns the current DID document: the newest entry's state, or `None`
-    /// for an empty log.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`DIDDocError`] if the state is not a valid DID document.
-    pub fn did_doc(&self) -> Result<Option<DIDDoc>, DIDDocError> {
-        match self.entries.last() {
-            Some(last) => Ok(Some(DIDDoc::try_from(last.state())?)),
-            None => Ok(None),
-        }
-    }
-
-    /// Whether the newest entry deactivates the DID. `false` for an empty log.
-    ///
-    /// The DID document of a deactivated DID may still list keys. They must no
-    /// longer be trusted.
-    pub fn is_deactivated(&self) -> bool {
-        self.entries
-            .last()
-            .is_some_and(DIDLogEntry::is_deactivation)
-    }
-
-    /// Returns the update keys in force after the newest entry. An entry
-    /// without `updateKeys` keeps the previous entry's keys, so this is the
-    /// value of the newest entry that sets them; empty if none does.
-    pub fn update_keys(&self) -> &[String] {
-        for entry in self.entries.iter().rev() {
-            if let Some(keys) = entry.parameters().update_keys() {
-                return keys;
-            }
-        }
-        &[]
-    }
-
-    /// The key hashes the next entry's update keys must match: the
-    /// `parameters.nextKeyHashes` of the latest entry that sets them. Not empty
-    /// means that key pre-rotation is active.
-    pub fn next_key_hashes(&self) -> &[String] {
-        for entry in self.entries.iter().rev() {
-            if let Some(hashes) = entry.parameters().next_key_hashes() {
-                return hashes;
-            }
-        }
-        &[]
-    }
-
-    /// Consumes the log and returns its owned entries. See
-    /// [`entries`][Self::entries] to borrow them instead.
-    pub fn into_entries(self) -> Vec<DIDLogEntry> {
-        self.entries
     }
 }
 
@@ -752,53 +729,6 @@ mod tests {
         });
         let log = DIDLog::from_str(&line.to_string()).unwrap();
         assert_eq!(log.did(), Err(DIDError::MissingPrefix));
-    }
-
-    #[test]
-    fn did_doc_is_the_newest_document() {
-        let text = [log_line(1, json!({})), log_line(2, json!({}))].join("\n");
-        let log = DIDLog::from_str(&text).unwrap();
-        let document = log.did_doc().unwrap().unwrap();
-        assert_eq!(
-            document.id(),
-            "did:webvh:Qmxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:v2"
-        );
-    }
-
-    #[test]
-    fn did_doc_of_an_empty_log_is_none() {
-        assert_eq!(DIDLog::new(Vec::new()).did_doc(), Ok(None));
-    }
-
-    #[test]
-    fn update_keys_carry_forward_from_the_last_entry_that_sets_them() {
-        let text = [
-            log_line(1, json!({"updateKeys": ["z1"]})),
-            log_line(2, json!({"updateKeys": ["z2"]})),
-            log_line(3, json!({})),
-        ]
-        .join("\n");
-        let log = DIDLog::from_str(&text).unwrap();
-        assert_eq!(log.update_keys(), ["z2"]);
-    }
-
-    #[test]
-    fn update_keys_of_an_empty_log_are_empty() {
-        assert!(DIDLog::new(Vec::new()).update_keys().is_empty());
-    }
-
-    #[test]
-    fn next_key_hashes_carry_forward_until_an_entry_replaces_them() {
-        let mut lines = vec![
-            log_line(1, json!({"nextKeyHashes": ["QmHash"]})),
-            log_line(2, json!({})),
-        ];
-        let log = DIDLog::from_str(&lines.join("\n")).unwrap();
-        assert_eq!(log.next_key_hashes(), ["QmHash"]);
-
-        lines.push(log_line(3, json!({"nextKeyHashes": []})));
-        let log = DIDLog::from_str(&lines.join("\n")).unwrap();
-        assert!(log.next_key_hashes().is_empty());
     }
 
     fn fixture_p256() -> P256PublicKey {
@@ -1136,14 +1066,5 @@ mod tests {
         let text = "[\"1-x\", \"2024-01-01T00:00:00Z\"]\n";
         let err = DIDLog::from_str(text).unwrap_err();
         assert!(matches!(err, DIDLogError::Entry { line: 1, .. }), "{err:?}");
-    }
-
-    #[test]
-    fn into_entries_returns_owned_vec() {
-        let line = serde_json::to_string(&entry_json()).unwrap();
-        let text = format!("{line}\n{line}\n");
-        let log = DIDLog::from_str(&text).unwrap();
-        let entries = log.into_entries();
-        assert_eq!(entries.len(), 2);
     }
 }

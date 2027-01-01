@@ -8,7 +8,7 @@ use tracing::debug;
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::verify::DIDLogVerifyError;
-use swiyu_core::didlog::{DIDLog, DIDLogError};
+use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError, VerifiedDIDLog};
 
 use crate::cmd::file::{self, OutputError};
 use crate::cmd::http::{self, FetchError, FetchOutcome};
@@ -76,7 +76,7 @@ pub struct EntryArgs {
 
 pub fn cmd_list(store: &KeyStore, args: ListArgs) -> Result<(), LogError> {
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
-    print_list(store, &loaded.log)
+    print_list(store, &loaded)
 }
 
 pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
@@ -101,7 +101,7 @@ pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
         return Err(LogError::ForceWithoutOut);
     }
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
-    let idx = args.at.position_in(&loaded.log)?;
+    let idx = args.at.position_in(loaded.entries().len())?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     let body = loaded.render_entry(idx, format);
     file::write_output(&body, args.out.as_deref(), args.force)?;
@@ -118,7 +118,8 @@ pub(crate) struct PersistedDIDLog {
     // other tools (e.g. the DID Toolbox). Appending a new entry and the `--raw`
     // output must keep the existing lines unchanged.
     pub(crate) raw_lines: Vec<String>,
-    pub(crate) log: DIDLog,
+    // `None` for an empty file.
+    pub(crate) log: Option<VerifiedDIDLog>,
     // `None` when fetched over HTTPS.
     pub(crate) source_path: Option<PathBuf>,
 }
@@ -167,7 +168,7 @@ impl PersistedDIDLog {
             }
         };
         // Skip blank lines exactly like `DIDLog::from_str`, so that
-        // `raw_lines[i]` is the source of `log.entries()[i]`.
+        // `raw_lines[i]` is the source of `entries()[i]`.
         let raw_lines = text
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -175,7 +176,7 @@ impl PersistedDIDLog {
             .collect();
         let log = DIDLog::from_str(&text)?;
         debug!("loaded {} log entries", log.entries().len());
-        verify_loaded_log(&log, target_did.as_ref())?;
+        let log = verify_loaded_log(log, target_did.as_ref())?;
         Ok(Self {
             raw_lines,
             log,
@@ -192,20 +193,23 @@ impl PersistedDIDLog {
 // load), the log is verified against the DID it announces in its own latest
 // state — this catches accidental tampering but does not provide cryptographic
 // provenance against an adversary who can rewrite the local file.
-fn verify_loaded_log(log: &DIDLog, target_did: Option<&DID>) -> Result<(), LogError> {
+fn verify_loaded_log(
+    log: DIDLog,
+    target_did: Option<&DID>,
+) -> Result<Option<VerifiedDIDLog>, LogError> {
     let expected_did = match target_did {
         Some(d) => d.clone(),
         None => match log.did()? {
             Some(d) => d,
             // Nothing to verify. The commands that need an entry report the empty log.
-            None if log.entries().is_empty() => return Ok(()),
+            None if log.entries().is_empty() => return Ok(None),
             None => return Err(LogError::DidMissing),
         },
     };
 
-    log.verify(&expected_did)?;
+    let log = log.verify(&expected_did)?;
     debug!("DID log signature chain verified");
-    Ok(())
+    Ok(Some(log))
 }
 
 fn fetch_log(url: &str) -> Result<String, LogError> {
@@ -251,9 +255,8 @@ impl FromStr for Selector {
 }
 
 impl Selector {
-    // The 0-based position of the selected entry in `log`.
-    fn position_in(self, log: &DIDLog) -> Result<usize, LogError> {
-        let total = log.entries().len();
+    // The 0-based position of the selected entry in a log with `total` entries.
+    fn position_in(self, total: usize) -> Result<usize, LogError> {
         match self {
             Self::Latest => {
                 if total == 0 {
@@ -294,8 +297,8 @@ impl Format {
     }
 }
 
-fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
-    let entries = log.entries();
+fn print_list(store: &KeyStore, persisted: &PersistedDIDLog) -> Result<(), LogError> {
+    let entries = persisted.entries();
     let version_id_width = entries
         .iter()
         .map(|e| e.version_id().len())
@@ -309,10 +312,9 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
         .unwrap_or(0)
         .max("VERSION-TIME".len());
 
-    // A listing shows whatever it can; an invalid DID is shown as unknown.
-    let did = log.did().ok().flatten();
+    // An empty log has no DID.
+    let did = persisted.log.as_ref().map(VerifiedDIDLog::did);
     let keystore_hash = did
-        .as_ref()
         .and_then(|did| store.lookup(did).ok().flatten())
         .map(|entry| entry.hash().to_string());
 
@@ -358,9 +360,16 @@ fn print_list(store: &KeyStore, log: &DIDLog) -> Result<(), LogError> {
 }
 
 impl PersistedDIDLog {
+    pub(crate) fn entries(&self) -> &[DIDLogEntry] {
+        match &self.log {
+            Some(log) => log.entries(),
+            None => &[],
+        }
+    }
+
     fn render(&self, format: Format) -> String {
         let mut s = String::new();
-        for index in 0..self.log.entries().len() {
+        for index in 0..self.entries().len() {
             if index > 0 && format == Format::Pretty {
                 // Blank line between pretty entries.
                 s.push('\n');
@@ -374,7 +383,7 @@ impl PersistedDIDLog {
         match format {
             Format::Raw => format!("{}\n", self.raw_lines[index]),
             Format::Pretty => {
-                let entry = &self.log.entries()[index];
+                let entry = &self.entries()[index];
                 // A parsed entry converts to a JSON object of strings, arrays
                 // and objects, which serde_json always serialises. So expect()
                 // is fine.
@@ -433,7 +442,7 @@ mod tests {
         let persisted = PersistedDIDLog::load(DIDLogSource::File(path)).unwrap();
 
         assert_eq!(persisted.raw_lines, vec![entry.to_string()]);
-        assert_eq!(persisted.log.entries().len(), 1);
+        assert_eq!(persisted.entries().len(), 1);
     }
 
     // Two entries: genesis and one rotation.
@@ -512,9 +521,8 @@ mod tests {
 
     #[test]
     fn latest_entry_of_an_empty_log_is_out_of_range() {
-        let log = DIDLog::from_str("").unwrap();
         assert!(matches!(
-            Selector::Latest.position_in(&log),
+            Selector::Latest.position_in(0),
             Err(LogError::IndexOutOfRange { total: 0, .. })
         ));
     }
@@ -526,7 +534,7 @@ mod tests {
 
         let text = persisted.render(Format::Pretty);
 
-        for (index, entry) in persisted.log.entries().iter().enumerate() {
+        for (index, entry) in persisted.entries().iter().enumerate() {
             let heading = format!("# entry {} — {}\n", index + 1, entry.version_id());
             assert!(text.contains(&heading), "{text}");
         }

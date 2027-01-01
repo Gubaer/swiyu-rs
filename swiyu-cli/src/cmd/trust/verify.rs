@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::ValueEnum;
 use swiyu_core::did::DID;
-use swiyu_core::didlog::DIDLog;
+use swiyu_core::didlog::VerifiedDIDLog;
 use swiyu_core::truststatement::{
     NonComplianceTrustList, PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS,
     StatementContentError, TrustList, TrustStatement, TrustStatementError,
@@ -340,7 +340,10 @@ fn check_did_status(
     subject_log: Result<PersistedDIDLog, LogError>,
 ) -> Result<Check, VerifyError> {
     match subject_log {
-        Ok(persisted) => Ok(did_status(&persisted.log)),
+        Ok(persisted) => Ok(match &persisted.log {
+            Some(log) => did_status(log),
+            None => Check::Fail("the DID log is empty".into()),
+        }),
         Err(error @ (LogError::LogParse(_) | LogError::Verification(_))) => {
             Ok(Check::Fail(error.to_string()))
         }
@@ -351,15 +354,16 @@ fn check_did_status(
     }
 }
 
-fn did_status(log: &DIDLog) -> Check {
-    match log.entries().last() {
-        None => Check::Fail("the DID log is empty".into()),
-        Some(latest) if latest.is_deactivation() => Check::Fail(format!(
+fn did_status(log: &VerifiedDIDLog) -> Check {
+    let latest = log.latest_entry();
+    if log.is_deactivated() {
+        Check::Fail(format!(
             "deactivated (versionId {}, {})",
             latest.version_id(),
             latest.version_time()
-        )),
-        Some(latest) => Check::Ok(format!("active (latest versionId {})", latest.version_id())),
+        ))
+    } else {
+        Check::Ok(format!("active (latest versionId {})", latest.version_id()))
     }
 }
 
@@ -697,11 +701,9 @@ mod tests {
     use super::super::test_support::{
         ISSUER, NOW, SUBJECT, build_identity_statement_jwt, build_issuance_authorization_jwt,
         build_non_compliance_list_jwt, build_verification_authorization_jwt,
-        build_verification_query_jwt, did, log_line, serve, serve_status_list, signed_statement,
-        statement, trusted_issuer,
+        build_verification_query_jwt, did, issuer_update_key, serve, serve_status_list,
+        signed_statement, statement, trusted_issuer,
     };
-    use std::str::FromStr;
-
     use super::*;
     use crate::cmd::http::FetchError;
     use crate::crypto::generate_ecdsa_key_pair;
@@ -717,33 +719,30 @@ mod tests {
     // unit tests; we don't duplicate that surface here.
 
     #[test]
-    fn did_status_is_ok_while_the_latest_entry_does_not_deactivate() {
-        let log = DIDLog::from_str(&log_line("1-QmGenesis", json!({}))).unwrap();
-
+    fn did_status_fails_once_the_did_is_deactivated() {
+        let (_key, context) = trusted_issuer();
+        let mut log = context.issuer_logs[&did(ISSUER)].clone();
         let check = did_status(&log);
-
         assert!(check.passed(), "{check:?}");
-        assert_eq!(check.message(), "active (latest versionId 1-QmGenesis)");
-    }
-
-    #[test]
-    fn did_status_fails_for_a_deactivated_did() {
-        let text = format!(
-            "{}\n{}\n",
-            log_line("1-QmGenesis", json!({})),
-            log_line(
-                "2-QmDeactivation",
-                json!({ "deactivated": true, "updateKeys": [] })
-            )
-        );
-        let log = DIDLog::from_str(&text).unwrap();
-
-        let check = did_status(&log);
-
-        assert!(!check.passed());
         assert_eq!(
             check.message(),
-            "deactivated (versionId 2-QmDeactivation, 2026-12-17T11:01:51Z)"
+            format!(
+                "active (latest versionId {})",
+                log.latest_entry().version_id()
+            )
+        );
+
+        log.deactivate(&issuer_update_key()).unwrap();
+        let check = did_status(&log);
+        assert!(!check.passed());
+        let latest = log.latest_entry();
+        assert_eq!(
+            check.message(),
+            format!(
+                "deactivated (versionId {}, {})",
+                latest.version_id(),
+                latest.version_time()
+            )
         );
     }
 
@@ -774,9 +773,13 @@ mod tests {
 
     #[test]
     fn did_status_fails_for_an_empty_log() {
-        let log = DIDLog::from_str("").unwrap();
-
-        assert!(!did_status(&log).passed());
+        let empty = PersistedDIDLog {
+            raw_lines: vec![],
+            log: None,
+            source_path: None,
+        };
+        let check = check_did_status(&did(SUBJECT), Ok(empty)).unwrap();
+        assert!(!check.passed());
     }
 
     #[test]
@@ -814,7 +817,7 @@ mod tests {
             Some(Check::Skip(_))
         ));
         assert!(report.envelope_checks.freshness.passed());
-        assert!(context.issuer_docs.is_empty());
+        assert!(context.issuer_logs.is_empty());
         assert!(context.status_lists.is_empty());
     }
 
@@ -885,7 +888,7 @@ mod tests {
         let statement = TrustStatement::Identity(signed_statement(&server.uri(), &key));
         assert!(matches!(
             verify(&statement, &mut context),
-            Err(VerifyError::StatusListMalformed { .. })
+            Err(VerifyError::StatusListMissing { .. })
         ));
     }
 

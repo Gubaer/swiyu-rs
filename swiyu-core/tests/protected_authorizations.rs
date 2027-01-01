@@ -13,7 +13,6 @@
 use std::str::FromStr;
 
 use swiyu_core::didlog::DIDLog;
-use swiyu_core::jws::VerifyingKey;
 use swiyu_core::truststatement::TrustStatement;
 
 const VERIFICATION: &str = include_str!("fixtures/protected_verification_authorization.jwt");
@@ -60,16 +59,12 @@ fn real_statement_signatures_verify_with_the_issuer_key() {
     for fixture in [VERIFICATION, ISSUANCE] {
         let statement = statement(fixture);
         let envelope = statement.envelope();
-        log.verify(envelope.issuer())
+        let issuer = log
+            .clone()
+            .verify(envelope.issuer())
             .expect("the issuer's DID log verifies");
-        let document = log.did_doc().unwrap().unwrap();
-        let method = document
-            .verification_method_by_id(&envelope.kid.to_string())
-            .expect("the issuer's DID document lists the statement's kid");
-
-        VerifyingKey::try_from(method)
-            .unwrap()
-            .verify(envelope.signing_input.as_bytes(), &envelope.signature)
+        envelope
+            .verify_signature(&issuer)
             .expect("the issuer signed the statement");
         assert!(statement.status().is_some());
     }

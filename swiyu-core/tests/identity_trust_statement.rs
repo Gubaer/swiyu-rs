@@ -7,17 +7,16 @@
 //! - `trust_statement_issuer_did.jsonl`: the DID log of the trust statement
 //!   issuer named in the Swiss Profile Trust, which signed the statement.
 //!
-//! Nothing is fetched. The test verifies the issuer's DID log, takes the key
-//! the statement's `kid` names, and checks the signature over the parsed
-//! `signing_input`. That proves the parser hands the verifier the exact bytes
-//! the issuer signed. Validity period and revocation are not checked: the
-//! fixture expires, and its status list is not part of the fixtures.
+//! Nothing is fetched. The test verifies the issuer's DID log and checks the
+//! signature over the parsed `signing_input`. That proves the parser hands the
+//! verifier the exact bytes the issuer signed. Validity period and revocation
+//! are not checked: the fixture expires, and its status list is not part of the
+//! fixtures.
 
 use std::str::FromStr;
 
-use swiyu_core::didlog::DIDLog;
-use swiyu_core::jws::VerifyingKey;
-use swiyu_core::key_id::VerificationMethodId;
+use swiyu_core::DID;
+use swiyu_core::didlog::{DIDLog, IssuerSignatureError, VerifiedDIDLog};
 use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId, ValidityPeriod};
 
 const STATEMENT: &str = include_str!("fixtures/identity_trust_statement.jwt");
@@ -30,14 +29,11 @@ fn statement() -> IdentityTrustStatement {
         .expect("the fixture is a valid identity trust statement")
 }
 
-fn issuer_key(kid: &VerificationMethodId) -> VerifyingKey {
-    let log = DIDLog::from_str(ISSUER_LOG).unwrap();
-    log.verify(&kid.did).expect("the issuer's DID log verifies");
-    let document = log.did_doc().unwrap().unwrap();
-    let method = document
-        .verification_method_by_id(&kid.to_string())
-        .expect("the issuer's DID document lists the statement's kid");
-    VerifyingKey::try_from(method).unwrap()
+fn issuer_log() -> VerifiedDIDLog {
+    DIDLog::from_str(ISSUER_LOG)
+        .unwrap()
+        .verify(&DID::from_str(ISSUER).unwrap())
+        .expect("the issuer's DID log verifies")
 }
 
 #[test]
@@ -89,24 +85,18 @@ fn real_statement_is_parsed() {
 
 #[test]
 fn real_statement_signature_verifies_with_the_issuer_key() {
-    let statement = statement();
-    let key = issuer_key(&statement.envelope.kid);
-
-    key.verify(
-        statement.envelope.signing_input.as_bytes(),
-        &statement.envelope.signature,
-    )
-    .expect("the issuer signed the statement");
+    statement()
+        .envelope
+        .verify_signature(&issuer_log())
+        .expect("the issuer signed the statement");
 }
 
 #[test]
 fn altered_signing_input_does_not_verify() {
-    let statement = statement();
-    let key = issuer_key(&statement.envelope.kid);
-    let altered = format!("{}A", statement.envelope.signing_input);
-
-    assert!(
-        key.verify(altered.as_bytes(), &statement.envelope.signature)
-            .is_err()
-    );
+    let mut envelope = statement().envelope;
+    envelope.signing_input.push('A');
+    assert!(matches!(
+        envelope.verify_signature(&issuer_log()),
+        Err(IssuerSignatureError::SignatureMismatch)
+    ));
 }

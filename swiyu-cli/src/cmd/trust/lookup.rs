@@ -401,7 +401,7 @@ mod tests {
         let text = describe(&jwt, SUBJECT);
 
         assert!(text.starts_with("#1  identity trust statement (swiss-profile-trust:1.0.0)\n"));
-        assert!(text.contains("  issuer:            did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com\n"));
+        assert!(text.contains("  issuer:            did:webvh:QmUDAWNjsG9ZPLYqcqScPJR3q6jcFXcw7pAEi9yFefRKB4:trust.example.com\n"));
         assert!(text.contains(&format!("  subject:           {SUBJECT}\n")));
         assert!(text.contains("  entity name:       Example AG\n"));
         assert!(text.contains("                     fr-CH: Exemple SA\n"));

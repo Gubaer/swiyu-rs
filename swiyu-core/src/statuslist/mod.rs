@@ -5,14 +5,36 @@
 //!
 //! - A credential or statement contains a [`StatusListPointer`]: the URL of a list and the index of
 //!   its slot in it.
-//! - The list is published as a signed JWT. [`StatusListJwtHeader`] and [`StatusListJwtPayload`]
-//!   are its two parts.
+//! - The list is published as a signed JWT, which contains it in the claim `status_list`.
 //! - [`StatusList`] is the list itself. [`StatusList::value_at`] reads a slot as [`StatusValue`].
 //!
-//! The caller fetches the JWT and verifies its signature, its issuer and its expiry before using
-//! the list.
+//! The list in a fetched JWT can only be relied on after the signature, the issuer, the URL and the
+//! expiry were checked. [`VerifiedStatusList::from_jwt`] does that.
 //!
 //! # Examples
+//!
+//! Look up a status as a verifier:
+//!
+//! ```
+//! # use std::error::Error;
+//! #
+//! use swiyu_core::didlog::VerifiedDIDLog;
+//! use swiyu_core::statuslist::{StatusListPointer, StatusValue, VerifiedStatusList};
+//!
+//! /// `jwt` was fetched from `pointer.uri()`, and `issuer` is the log of the DID that issued the
+//! /// credential. `now` is the current time in Unix seconds.
+//! fn is_revoked(
+//!     pointer: &StatusListPointer,
+//!     jwt: &str,
+//!     issuer: &VerifiedDIDLog,
+//!     now: u64,
+//! ) -> Result<bool, Box<dyn Error>> {
+//!     let list = VerifiedStatusList::from_jwt(jwt, pointer.uri(), issuer, now)?;
+//!     Ok(list.status_of(pointer, now)? == StatusValue::Revoked)
+//! }
+//! ```
+//!
+//! Write and read a list:
 //!
 //! ```
 //! # use std::error::Error;
@@ -49,6 +71,10 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use serde_json::{Value, json};
+
+mod verified;
+
+pub use verified::{StatusListJwtError, VerifiedStatusList};
 
 // SWIYU-profile parameters: the values producer (issuer) and consumer
 // (verifier) must agree on. Centralised here so the agreement is structural
@@ -512,213 +538,6 @@ impl From<&StatusList> for Value {
     }
 }
 
-/// The JOSE header of a status-list JWT.
-///
-/// Convert it from and to JSON with [`TryFrom<&Value>`][TryFrom] and [`From`]. The values are not
-/// checked: compare `typ` with [`STATUSLIST_JWT_TYP`], and `kid` with the expected issuer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatusListJwtHeader {
-    alg: String,
-    typ: String,
-    kid: String,
-}
-
-impl StatusListJwtHeader {
-    /// Creates a header. `typ` is usually [`STATUSLIST_JWT_TYP`].
-    pub fn new(alg: String, typ: String, kid: String) -> Self {
-        Self { alg, typ, kid }
-    }
-
-    /// The signature algorithm, e.g. `ES256`.
-    pub fn alg(&self) -> &str {
-        &self.alg
-    }
-
-    /// The type of the token.
-    pub fn typ(&self) -> &str {
-        &self.typ
-    }
-
-    /// The id of the key that signed the token.
-    pub fn kid(&self) -> &str {
-        &self.kid
-    }
-}
-
-impl TryFrom<&Value> for StatusListJwtHeader {
-    type Error = StatusListError;
-
-    fn try_from(v: &Value) -> Result<Self, Self::Error> {
-        let obj = v
-            .as_object()
-            .ok_or(StatusListError::InvalidFieldType("header"))?;
-        let alg = obj
-            .get("alg")
-            .ok_or(StatusListError::MissingField("alg"))?
-            .as_str()
-            .ok_or(StatusListError::InvalidFieldType("alg"))?
-            .to_string();
-        let typ = obj
-            .get("typ")
-            .ok_or(StatusListError::MissingField("typ"))?
-            .as_str()
-            .ok_or(StatusListError::InvalidFieldType("typ"))?
-            .to_string();
-        let kid = obj
-            .get("kid")
-            .ok_or(StatusListError::MissingField("kid"))?
-            .as_str()
-            .ok_or(StatusListError::InvalidFieldType("kid"))?
-            .to_string();
-        Ok(Self { alg, typ, kid })
-    }
-}
-
-impl From<&StatusListJwtHeader> for Value {
-    fn from(header: &StatusListJwtHeader) -> Self {
-        json!({
-            "alg": header.alg,
-            "typ": header.typ,
-            "kid": header.kid,
-        })
-    }
-}
-
-/// The payload of a status-list JWT.
-///
-/// Convert it from and to JSON with [`TryFrom<&Value>`][TryFrom] and [`From`]. Whether the list has
-/// expired is for the caller to check.
-///
-/// ```
-/// # use std::error::Error;
-/// #
-/// # fn main() -> Result<(), Box<dyn Error>> {
-/// use serde_json::Value;
-/// use swiyu_core::statuslist::{StatusList, StatusListJwtPayload};
-///
-/// let payload = StatusListJwtPayload::new(
-///     "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com".into(),
-///     "https://status.example.com/list.jwt".into(),
-///     1_767_225_600,
-///     None,
-///     StatusList::new(2, 1024)?,
-/// );
-/// let claims = Value::from(&payload);
-/// let received = StatusListJwtPayload::try_from(&claims)?;
-/// assert_eq!(received.list().len(), 1024);
-/// #
-/// #     Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone)]
-pub struct StatusListJwtPayload {
-    iss: String,
-    sub: String,
-    iat: u64,
-    exp: Option<u64>,
-    list: StatusList,
-}
-
-impl StatusListJwtPayload {
-    /// Creates a payload from its claims, see the getters of the same names.
-    pub fn new(iss: String, sub: String, iat: u64, exp: Option<u64>, list: StatusList) -> Self {
-        Self {
-            iss,
-            sub,
-            iat,
-            exp,
-            list,
-        }
-    }
-
-    /// The DID of the issuer.
-    pub fn iss(&self) -> &str {
-        &self.iss
-    }
-
-    /// The URL the JWT is published at.
-    pub fn sub(&self) -> &str {
-        &self.sub
-    }
-
-    /// When the JWT was issued, in Unix seconds.
-    pub fn iat(&self) -> u64 {
-        self.iat
-    }
-
-    /// When the JWT expires, in Unix seconds.
-    pub fn exp(&self) -> Option<u64> {
-        self.exp
-    }
-
-    /// The status list.
-    pub fn list(&self) -> &StatusList {
-        &self.list
-    }
-
-    /// Consumes the payload and returns the status list.
-    pub fn into_list(self) -> StatusList {
-        self.list
-    }
-}
-
-impl TryFrom<&Value> for StatusListJwtPayload {
-    type Error = StatusListError;
-
-    fn try_from(v: &Value) -> Result<Self, Self::Error> {
-        let obj = v
-            .as_object()
-            .ok_or(StatusListError::InvalidFieldType("payload"))?;
-        let iss = obj
-            .get("iss")
-            .ok_or(StatusListError::MissingField("iss"))?
-            .as_str()
-            .ok_or(StatusListError::InvalidFieldType("iss"))?
-            .to_string();
-        let sub = obj
-            .get("sub")
-            .ok_or(StatusListError::MissingField("sub"))?
-            .as_str()
-            .ok_or(StatusListError::InvalidFieldType("sub"))?
-            .to_string();
-        let iat = obj
-            .get("iat")
-            .ok_or(StatusListError::MissingField("iat"))?
-            .as_u64()
-            .ok_or(StatusListError::InvalidFieldType("iat"))?;
-        let exp = match obj.get("exp") {
-            None => None,
-            Some(Value::Null) => None,
-            Some(v) => Some(v.as_u64().ok_or(StatusListError::InvalidFieldType("exp"))?),
-        };
-        let inner = obj
-            .get("status_list")
-            .ok_or(StatusListError::MissingField("status_list"))?;
-        let list = StatusList::try_from(inner)?;
-        Ok(Self {
-            iss,
-            sub,
-            iat,
-            exp,
-            list,
-        })
-    }
-}
-
-impl From<&StatusListJwtPayload> for Value {
-    fn from(payload: &StatusListJwtPayload) -> Self {
-        let mut obj = serde_json::Map::new();
-        obj.insert("iss".into(), Value::String(payload.iss.clone()));
-        obj.insert("sub".into(), Value::String(payload.sub.clone()));
-        obj.insert("iat".into(), Value::Number(payload.iat.into()));
-        if let Some(exp) = payload.exp {
-            obj.insert("exp".into(), Value::Number(exp.into()));
-        }
-        obj.insert("status_list".into(), Value::from(&payload.list));
-        Value::Object(obj)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,148 +966,6 @@ mod tests {
         for raw in 0u8..=255 {
             assert_eq!(u8::from(StatusValue::from(raw)), raw);
         }
-    }
-
-    #[test]
-    fn header_round_trip() {
-        let original = StatusListJwtHeader::new(
-            "ES256".to_string(),
-            STATUSLIST_JWT_TYP.to_string(),
-            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#assert-key-01"
-                .to_string(),
-        );
-        let value = Value::from(&original);
-        let parsed = StatusListJwtHeader::try_from(&value).unwrap();
-        assert_eq!(parsed, original);
-        assert_eq!(parsed.alg(), "ES256");
-        assert_eq!(parsed.typ(), STATUSLIST_JWT_TYP);
-        assert_eq!(
-            parsed.kid(),
-            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com#assert-key-01"
-        );
-    }
-
-    #[test]
-    fn header_missing_alg() {
-        let v = json!({ "typ": "statuslist+jwt", "kid": "did#k" });
-        assert!(matches!(
-            StatusListJwtHeader::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("alg")
-        ));
-    }
-
-    #[test]
-    fn header_rejects_non_object() {
-        assert!(matches!(
-            StatusListJwtHeader::try_from(&json!("nope")).unwrap_err(),
-            StatusListError::InvalidFieldType("header")
-        ));
-    }
-
-    #[test]
-    fn payload_round_trip() {
-        let mut list = StatusList::new(2, 32).unwrap();
-        list.set_at(3, StatusValue::Suspended).unwrap();
-        list.set_at(5, StatusValue::Revoked).unwrap();
-
-        let original = StatusListJwtPayload::new(
-            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com".to_string(),
-            "https://status-reg.example.com/lists/abc.jwt".to_string(),
-            1_700_000_000,
-            Some(1_800_000_000),
-            list,
-        );
-        let value = Value::from(&original);
-        let parsed = StatusListJwtPayload::try_from(&value).unwrap();
-        assert_eq!(
-            parsed.iss(),
-            "did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
-        );
-        assert_eq!(parsed.sub(), "https://status-reg.example.com/lists/abc.jwt");
-        assert_eq!(parsed.iat(), 1_700_000_000);
-        assert_eq!(parsed.exp(), Some(1_800_000_000));
-        assert_eq!(parsed.list().bits(), 2);
-        assert_eq!(parsed.list().value_at(3).unwrap(), StatusValue::Suspended);
-        assert_eq!(parsed.list().value_at(5).unwrap(), StatusValue::Revoked);
-        assert_eq!(parsed.list().value_at(0).unwrap(), StatusValue::Valid);
-    }
-
-    #[test]
-    fn payload_omits_exp_when_none() {
-        let payload = StatusListJwtPayload::new(
-            "iss".to_string(),
-            "sub".to_string(),
-            1,
-            None,
-            StatusList::new(2, 8).unwrap(),
-        );
-        let value = Value::from(&payload);
-        assert!(value.as_object().unwrap().get("exp").is_none());
-        let parsed = StatusListJwtPayload::try_from(&value).unwrap();
-        assert_eq!(parsed.exp(), None);
-    }
-
-    #[test]
-    fn payload_accepts_null_exp() {
-        let v = json!({
-            "iss": "iss",
-            "sub": "sub",
-            "iat": 1,
-            "exp": null,
-            "status_list": Value::from(&StatusList::new(2, 8).unwrap()),
-        });
-        let parsed = StatusListJwtPayload::try_from(&v).unwrap();
-        assert_eq!(parsed.exp(), None);
-    }
-
-    #[test]
-    fn payload_missing_iss() {
-        let v = json!({
-            "sub": "sub",
-            "iat": 1,
-            "status_list": Value::from(&StatusList::new(2, 8).unwrap()),
-        });
-        assert!(matches!(
-            StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("iss")
-        ));
-    }
-
-    #[test]
-    fn payload_missing_status_list() {
-        let v = json!({ "iss": "iss", "sub": "sub", "iat": 1 });
-        assert!(matches!(
-            StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("status_list")
-        ));
-    }
-
-    #[test]
-    fn payload_iat_wrong_type() {
-        let v = json!({
-            "iss": "iss",
-            "sub": "sub",
-            "iat": "not-a-number",
-            "status_list": Value::from(&StatusList::new(2, 8).unwrap()),
-        });
-        assert!(matches!(
-            StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::InvalidFieldType("iat")
-        ));
-    }
-
-    #[test]
-    fn payload_propagates_inner_status_list_errors() {
-        let v = json!({
-            "iss": "iss",
-            "sub": "sub",
-            "iat": 1,
-            "status_list": { "bits": 2 },
-        });
-        assert!(matches!(
-            StatusListJwtPayload::try_from(&v).unwrap_err(),
-            StatusListError::MissingField("lst")
-        ));
     }
 
     #[test]
