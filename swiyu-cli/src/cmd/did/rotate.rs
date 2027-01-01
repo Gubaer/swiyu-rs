@@ -482,6 +482,37 @@ mod tests {
     }
 
     #[test]
+    fn one_key_for_authentication_and_assertion_is_rejected_and_nothing_is_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let log_path = directory.path().join("did.jsonl");
+        create_did(&store, &log_path);
+        let text_before = fs::read_to_string(&log_path).unwrap();
+        let key_path = directory.path().join("key.pem");
+        write_private_key_ecdsa(&generate_ecdsa_key_pair().0, &key_path).unwrap();
+
+        let mut args = args_with_rotate(vec![]);
+        args.log.input = Some(log_path.clone());
+        args.authentication_key = Some(key_path.clone());
+        args.assertion_key = Some(key_path);
+        let error = cmd_rotate(&store, args).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "the authentication key and the assertion key must be different keys"
+        );
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), text_before);
+        let did = PersistedDIDLog::load(DIDLogSource::File(log_path))
+            .unwrap()
+            .log
+            .unwrap()
+            .did()
+            .clone();
+        let entry = store.lookup(&did).unwrap().unwrap();
+        assert_eq!(entry.latest_version().unwrap(), 1);
+    }
+
+    #[test]
     fn imported_keys_are_stored_and_the_rotated_log_verifies() {
         let directory = tempfile::tempdir().unwrap();
         let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();

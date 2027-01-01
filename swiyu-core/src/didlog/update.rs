@@ -58,7 +58,7 @@ pub enum DIDLogUpdateError {
     /// The DID of a new log, given as value, already has an SCID.
     #[error("DID '{0}' already has an SCID; a new DID gets it from its first log entry")]
     DidWithScid(String),
-    /// The authentication key and the assertion key of a new DID are the same key.
+    /// The authentication key and the assertion key are the same key.
     #[error("the authentication key and the assertion key must be different keys")]
     IdenticalKeys,
     /// The SCID of the new log is not valid.
@@ -148,8 +148,9 @@ impl VerifiedDIDLog {
     /// # Errors
     ///
     /// Returns a [`DIDLogUpdateError`] if the DID is deactivated, if `signing_key` may not sign the
-    /// entry, if the rotation does not fit key pre-rotation, or if a key of the previous DID
-    /// document cannot be read. The log is not changed then.
+    /// entry, if the rotation does not fit key pre-rotation, if a new key makes the authentication
+    /// key and the assertion key the same, or if a key of the previous DID document cannot be read.
+    /// The log is not changed then.
     pub fn rotate_keys(
         &mut self,
         rotation: KeyRotation,
@@ -179,6 +180,10 @@ impl VerifiedDIDLog {
             Some(_) | None => None,
         };
 
+        // A DID that already has one key for both can still change its update key.
+        let sets_document_key =
+            rotation.authentication_key.is_some() || rotation.assertion_key.is_some();
+
         let latest = self.latest_entry();
         let previous_document =
             DIDDoc::try_from(latest.state()).map_err(DIDLogUpdateError::PreviousDocument)?;
@@ -192,6 +197,9 @@ impl VerifiedDIDLog {
             VerificationRelationship::AssertionMethod,
             rotation.assertion_key,
         )?;
+        if sets_document_key && authentication.public_key == assertion.public_key {
+            return Err(DIDLogUpdateError::IdenticalKeys);
+        }
 
         let entry = DIDLogEntry::new_rotation(
             latest.version_id(),
@@ -433,6 +441,53 @@ mod tests {
             Value::from(log.latest_entry().parameters().clone()),
             json!({})
         );
+    }
+
+    #[test]
+    fn rotation_to_one_key_for_both_relationships_is_rejected() {
+        let mut log = issuer();
+        let kept_authentication_key = KeyRotation {
+            assertion_key: Some(p256_public_key(1)),
+            ..KeyRotation::default()
+        };
+        let two_new_keys = KeyRotation {
+            authentication_key: Some(p256_public_key(3)),
+            assertion_key: Some(p256_public_key(3)),
+            ..KeyRotation::default()
+        };
+        for rotation in [kept_authentication_key, two_new_keys] {
+            assert!(matches!(
+                log.rotate_keys(rotation, &ed25519_key(7)),
+                Err(DIDLogUpdateError::IdenticalKeys)
+            ));
+        }
+        assert_eq!(log.entries().len(), 1, "the log is not changed");
+    }
+
+    #[test]
+    fn did_with_one_key_for_both_relationships_can_change_its_update_key() {
+        let signing_key = ed25519_key(7);
+        let genesis = genesis();
+        // `create` rejects such a DID, but other tools may have created it.
+        let entry = DIDLogEntry::new_genesis(
+            &multikey(&signing_key.verifying_key()),
+            &[],
+            &genesis.did,
+            &p256_public_key(1),
+            &p256_public_key(1),
+            &version_time(None),
+        );
+        let (entry, scid) = finish_genesis_entry(entry, &signing_key);
+        let did = genesis.did.with_scid(scid).unwrap();
+        let log = DIDLog::new(vec![finished_entry(&entry)]);
+        let mut log = log.verify(&did).unwrap();
+
+        let rotation = KeyRotation {
+            update_key: Some(ed25519_key(9).verifying_key()),
+            ..KeyRotation::default()
+        };
+        log.rotate_keys(rotation, &signing_key).unwrap();
+        assert_eq!(log.entries().len(), 2);
     }
 
     #[test]

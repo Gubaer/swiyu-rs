@@ -9,7 +9,7 @@ The first version for crates.io. The changes are relative to 0.7.0, which was on
 ### Added
 
 - `VerifiedDIDLog`, the result of `DIDLog::verify`. Its method `did_doc` returns the current DID document, or an error for a deactivated DID.
-- `VerifiedDIDLog::create`, `rotate_keys` and `deactivate` create and update DID logs, with `Genesis`, `KeyRotation` and `DIDLogUpdateError`.
+- `VerifiedDIDLog::create`, `rotate_keys` and `deactivate` create and update DID logs, with `Genesis`, `KeyRotation` and `DIDLogUpdateError`. They reject a new key that would serve both for authentication and as assertion key.
 - `VerifiedStatusList` verifies a status list JWT and looks up a status in it.
 - `TrustStatement::verify` and `TrustList::verify` check the signature, the validity period, the status and, for trust statements, the rules for the content. `StatementEnvelope::verify_signature` and `ValidityPeriod::check` do single checks.
 - The error types `DocumentError`, `IssuerSignatureError`, `StatusListJwtError`, `StatementVerifyError` and `ValidityError`.
