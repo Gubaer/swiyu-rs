@@ -41,8 +41,7 @@ fn append_proof(entry: &mut Value, proof: Value) {
 // without proof.
 fn sign_entry(entry: &mut Value, signing_key: &SigningKey, created: &str) {
     strip_proof_slot(entry);
-    let multikey =
-        PublicKeyMultibase::from_ed25519_bytes(signing_key.verifying_key().as_bytes()).to_string();
+    let multikey = PublicKeyMultibase::from(&signing_key.verifying_key()).to_string();
     let config = ProofConfig {
         cryptosuite: Cryptosuite::EddsaJcs2022,
         verification_method: KeyId::DidKey(multikey).to_string(),

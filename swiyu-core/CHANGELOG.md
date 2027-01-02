@@ -7,11 +7,13 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 ### Added
 
 - `CompactJwsError::UnsupportedCriticalExtension`.
+- `PublicKeyMultibase` implements `From<&ed25519_dalek::VerifyingKey>`.
 
 ### Changed
 
 - Parsing a `CompactJws`, a trust statement, a trust list or a status list rejects a header with `crit`, as RFC 7515 demands for extensions that are not supported.
 - Parsing a `PublicKeyMultibase` rejects a text of more than 11189 characters. A key of up to 8192 bytes never needs more.
+- A `publicKeyMultibase` that is not a string is a `DIDDocError::InvalidFieldType` instead of a `DIDDocError::MissingField`.
 
 ## [0.9.0] - 2027-01-02
 

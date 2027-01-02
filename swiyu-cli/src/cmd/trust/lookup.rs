@@ -1,12 +1,8 @@
 use std::collections::BTreeMap;
-use std::fmt::Display;
 
 use clap::ValueEnum;
 use swiyu_core::did::DID;
-use swiyu_core::truststatement::{
-    CredentialQuery, IdentityTrustStatement, LocalizedText, TrustStatement,
-    VerificationQueryPublicStatement,
-};
+use swiyu_core::truststatement::TrustStatement;
 use swiyu_registries::TrustRegistryClient;
 use swiyu_registries::trust::StatementFilter;
 
@@ -15,6 +11,7 @@ use crate::keystore::{DIDTarget, KeyStore};
 use crate::terminal;
 use crate::unix_time;
 
+use super::describe::{describe_content, field};
 use super::{StatementType, TrustError, parse_statement, parse_statements};
 
 // Re-export the shared error type as `LookupError` for clarity at call sites.
@@ -175,25 +172,7 @@ fn describe_statement(
         lines.push(field("nbf (not before):", unix_time::iso8601(not_before)));
     }
     lines.push(field("exp (expires):", unix_time::iso8601(validity.exp)));
-    match statement {
-        TrustStatement::Identity(statement) => lines.extend(describe_identity(statement)),
-        TrustStatement::VerificationQuery(statement) => {
-            lines.extend(describe_verification_query(statement));
-        }
-        TrustStatement::VerificationAuthorization(statement) => {
-            lines.push(field(
-                "authorized fields:",
-                statement.authorized_fields().join(", "),
-            ));
-        }
-        TrustStatement::IssuanceAuthorization(statement) => {
-            lines.push(field("may issue:", statement.vct()));
-            lines.extend(describe_text("credential name:", statement.vct_name()));
-            if let Some(reason) = statement.reason() {
-                lines.extend(describe_text("reason:", reason));
-            }
-        }
-    }
+    lines.extend(describe_content(statement));
     if let Some(status) = statement.status() {
         lines.push(field("status:", format!("idx={}", status.idx())));
         lines.push(field("", status.uri()));
@@ -201,77 +180,10 @@ fn describe_statement(
     lines
 }
 
-fn describe_identity(statement: &IdentityTrustStatement) -> Vec<String> {
-    let mut lines = describe_text("entity name:", statement.entity_name());
-    let state_actor = if statement.is_state_actor() {
-        "yes"
-    } else {
-        "no"
-    };
-    lines.push(field("state actor:", state_actor));
-    for (index, registry_id) in statement.registry_ids().iter().enumerate() {
-        let label = if index == 0 { "registry ids:" } else { "" };
-        lines.push(field(
-            label,
-            format!("{} {}", registry_id.type_, registry_id.value),
-        ));
-    }
-    lines
-}
-
-fn describe_verification_query(statement: &VerificationQueryPublicStatement) -> Vec<String> {
-    let mut lines = describe_text("purpose:", statement.purpose_name());
-    lines.extend(describe_text(
-        "description:",
-        statement.purpose_description(),
-    ));
-    lines.push(field("scope:", &statement.request().scope));
-    for credential in &statement.request().query.credentials {
-        lines.extend(describe_credential_query(credential));
-    }
-    lines
-}
-
-fn describe_credential_query(credential: &CredentialQuery) -> Vec<String> {
-    let claims: Vec<String> = credential
-        .claims
-        .iter()
-        .map(|claim| claim.path.to_string())
-        .collect();
-    let claims = if claims.is_empty() {
-        "(none named)".to_string()
-    } else {
-        claims.join(", ")
-    };
-    vec![
-        field(
-            "credential:",
-            format!("{} ({})", credential.id, credential.format),
-        ),
-        field(
-            "",
-            format!("types: {}", credential.meta.vct_values.join(", ")),
-        ),
-        field("", format!("claims: {claims}")),
-    ]
-}
-
-fn describe_text(label: &str, text: &LocalizedText) -> Vec<String> {
-    let mut lines = vec![field(label, &text.default)];
-    for (language_tag, translation) in &text.localized {
-        lines.push(field("", format!("{language_tag}: {translation}")));
-    }
-    lines
-}
-
-fn field(label: &str, value: impl Display) -> String {
-    format!("  {label:<18} {value}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        SUBJECT, build_identity_statement_jwt, build_issuance_authorization_jwt,
+        OTHER_SUBJECT, SUBJECT, build_identity_statement_jwt, build_issuance_authorization_jwt,
         build_verification_authorization_jwt, build_verification_query_jwt, did,
     };
     use super::*;
@@ -406,13 +318,13 @@ mod tests {
         let text = describe(&jwt, SUBJECT);
 
         assert!(text.starts_with("#1  identity trust statement (swiss-profile-trust:1.0.0)\n"));
-        assert!(text.contains("  issuer:            did:webvh:QmUDAWNjsG9ZPLYqcqScPJR3q6jcFXcw7pAEi9yFefRKB4:trust.example.com\n"));
-        assert!(text.contains(&format!("  subject:           {SUBJECT}\n")));
-        assert!(text.contains("  entity name:       Example AG\n"));
-        assert!(text.contains("                     fr-CH: Exemple SA\n"));
-        assert!(text.contains("  state actor:       yes\n"));
-        assert!(text.contains("  registry ids:      UID CHE-123.456.789\n"));
-        assert!(text.contains("  status:            idx=7\n"));
+        assert!(text.contains("  issuer:             did:webvh:QmUDAWNjsG9ZPLYqcqScPJR3q6jcFXcw7pAEi9yFefRKB4:trust.example.com\n"));
+        assert!(text.contains(&format!("  subject:            {SUBJECT}\n")));
+        assert!(text.contains("  entity name:        Example AG\n"));
+        assert!(text.contains("                      fr-CH: Exemple SA\n"));
+        assert!(text.contains("  state actor:        yes\n"));
+        assert!(text.contains("  registry ids:       UID CHE-123.456.789\n"));
+        assert!(text.contains("  status:             idx=7\n"));
     }
 
     #[test]
@@ -420,13 +332,13 @@ mod tests {
         let text = describe(&verification_query_jwt("age", json!({})), SUBJECT);
 
         let expected = "\
-  purpose:           Age check
-                     de-CH: Alterskontrolle
-  description:       We check that you are over 18.
-  scope:             age
-  credential:        eid (dc+sd-jwt)
-                     types: urn:vct:example, example-sdjwt
-                     claims: age_over_18, address.town";
+  purpose:            Age check
+                      de-CH: Alterskontrolle
+  description:        We check that you are over 18.
+  scope:              age
+  credential:         eid (dc+sd-jwt)
+                      types: urn:vct:example, example-sdjwt
+                      claims: age_over_18, address.town";
         assert!(text.ends_with(expected), "{text}");
     }
 
@@ -438,18 +350,18 @@ mod tests {
         let verification = build_verification_authorization_jwt(&["ahv", "other"], url, &key);
         let text = describe(&verification, SUBJECT);
         assert!(
-            text.contains("\n  authorized fields: ahv, other\n"),
+            text.contains("\n  authorized fields:  ahv, other\n"),
             "{text}"
         );
-        assert!(text.contains("\n  status:            idx=7\n"), "{text}");
+        assert!(text.contains("\n  status:             idx=7\n"), "{text}");
 
         let issuance = build_issuance_authorization_jwt("urn:vct:example", url, &key);
         let expected = "\
-  may issue:         urn:vct:example
-  credential name:   Example ID
-                     de-CH: Beispiel-ID
-  reason:            Official issuer
-  status:            idx=7";
+  may issue:          urn:vct:example
+  credential name:    Example ID
+                      de-CH: Beispiel-ID
+  reason:             Official issuer
+  status:             idx=7";
         let text = describe(&issuance, SUBJECT);
         assert!(text.contains(expected), "{text}");
     }
@@ -457,10 +369,7 @@ mod tests {
     #[test]
     fn description_flags_a_statement_about_another_did() {
         let jwt = build_identity_statement_jwt(SUBJECT, json!({}));
-        let text = describe(
-            &jwt,
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com",
-        );
+        let text = describe(&jwt, OTHER_SUBJECT);
         assert!(text.contains("(not the requested DID)"));
     }
 

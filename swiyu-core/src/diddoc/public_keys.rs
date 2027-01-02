@@ -73,6 +73,45 @@ pub enum EcKeyError {
     InvalidPublicKey(#[source] EcdsaError),
 }
 
+// The JWK members that every key type has and none requires.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OptionalMembers {
+    use_: Option<KeyUse>,
+    key_ops: Option<Vec<String>>,
+    alg: Option<String>,
+    kid: Option<String>,
+}
+
+impl OptionalMembers {
+    fn insert_into(self, map: &mut Map<String, Value>) {
+        if let Some(key_use) = self.use_ {
+            map.insert("use".into(), json!(key_use.to_string()));
+        }
+        if let Some(key_ops) = self.key_ops {
+            map.insert("key_ops".into(), json!(key_ops));
+        }
+        if let Some(alg) = self.alg {
+            map.insert("alg".into(), json!(alg));
+        }
+        if let Some(kid) = self.kid {
+            map.insert("kid".into(), json!(kid));
+        }
+    }
+}
+
+impl TryFrom<&Map<String, Value>> for OptionalMembers {
+    type Error = DIDDocError;
+
+    fn try_from(obj: &Map<String, Value>) -> Result<Self, DIDDocError> {
+        Ok(Self {
+            use_: parse_key_use(obj)?,
+            key_ops: super::optional_string_array(obj, "key_ops")?,
+            alg: super::optional_string(obj, "alg")?,
+            kid: super::optional_string(obj, "kid")?,
+        })
+    }
+}
+
 /// Elliptic Curve public key (`kty = "EC"`). Curves: "P-256", "P-384", "P-521".
 ///
 /// ```
@@ -95,10 +134,7 @@ pub struct EcKey {
     crv: String,
     x: String,
     y: String,
-    use_: Option<KeyUse>,
-    key_ops: Option<Vec<String>>,
-    alg: Option<String>,
-    kid: Option<String>,
+    optional: OptionalMembers,
 }
 
 impl EcKey {
@@ -109,14 +145,11 @@ impl EcKey {
             crv,
             x,
             y,
-            use_: None,
-            key_ops: None,
-            alg: None,
-            kid: None,
+            optional: OptionalMembers::default(),
         }
     }
 
-    /// The name of the curve, e.g. `P-256` or `Ed25519`.
+    /// The name of the curve, e.g. `P-256`.
     pub fn crv(&self) -> &str {
         &self.crv
     }
@@ -133,30 +166,30 @@ impl EcKey {
 
     /// Returns the intended use of the key. Corresponds to the `use` field in RFC 7517 §4.2.
     pub fn use_(&self) -> Option<KeyUse> {
-        self.use_
+        self.optional.use_
     }
 
     /// Returns the permitted key operations (e.g. `"sign"`, `"verify"`, `"encrypt"`).
     /// Corresponds to the `key_ops` field in RFC 7517 §4.3.
     pub fn key_ops(&self) -> Option<&[String]> {
-        self.key_ops.as_deref()
+        self.optional.key_ops.as_deref()
     }
 
     /// Returns the intended algorithm for use with the key (e.g. `"EdDSA"`, `"ES256"`, `"RS256"`).
     /// Corresponds to the `alg` field in RFC 7517 §4.4.
     pub fn alg(&self) -> Option<&str> {
-        self.alg.as_deref()
+        self.optional.alg.as_deref()
     }
 
     /// Returns the key ID, which identifies a specific key within a key set.
     /// Corresponds to the `kid` field in RFC 7517 §4.5.
     pub fn kid(&self) -> Option<&str> {
-        self.kid.as_deref()
+        self.optional.kid.as_deref()
     }
 
     /// Sets the key ID.
     pub fn with_kid(mut self, kid: String) -> Self {
-        self.kid = Some(kid);
+        self.optional.kid = Some(kid);
         self
     }
 }
@@ -185,10 +218,7 @@ impl TryFrom<&Map<String, Value>> for EcKey {
             crv: super::required_string(obj, "crv")?,
             x: super::required_string(obj, "x")?,
             y: super::required_string(obj, "y")?,
-            use_: parse_key_use(obj)?,
-            key_ops: super::optional_string_array(obj, "key_ops")?,
-            alg: super::optional_string(obj, "alg")?,
-            kid: super::optional_string(obj, "kid")?,
+            optional: OptionalMembers::try_from(obj)?,
         })
     }
 }
@@ -200,7 +230,7 @@ impl From<EcKey> for Value {
         map.insert("crv".into(), Value::String(key.crv));
         map.insert("x".into(), Value::String(key.x));
         map.insert("y".into(), Value::String(key.y));
-        insert_jwk_optional_fields(&mut map, &key.use_, &key.key_ops, &key.alg, &key.kid);
+        key.optional.insert_into(&mut map);
         Value::Object(map)
     }
 }
@@ -237,10 +267,7 @@ impl TryFrom<&EcKey> for EcdsaVerifyingKey {
 pub struct OkpKey {
     crv: String,
     x: String,
-    use_: Option<KeyUse>,
-    key_ops: Option<Vec<String>>,
-    alg: Option<String>,
-    kid: Option<String>,
+    optional: OptionalMembers,
 }
 
 impl OkpKey {
@@ -250,10 +277,7 @@ impl OkpKey {
         Self {
             crv,
             x,
-            use_: None,
-            key_ops: None,
-            alg: None,
-            kid: None,
+            optional: OptionalMembers::default(),
         }
     }
 
@@ -269,7 +293,7 @@ impl OkpKey {
         Self::new(CURVE_ED25519.into(), URL_SAFE_NO_PAD.encode(key_bytes))
     }
 
-    /// The name of the curve, e.g. `P-256` or `Ed25519`.
+    /// The name of the curve, e.g. `Ed25519`.
     pub fn crv(&self) -> &str {
         &self.crv
     }
@@ -281,25 +305,25 @@ impl OkpKey {
 
     /// Returns the intended use of the key. Corresponds to the `use` field in RFC 7517 §4.2.
     pub fn use_(&self) -> Option<KeyUse> {
-        self.use_
+        self.optional.use_
     }
 
     /// Returns the permitted key operations (e.g. `"sign"`, `"verify"`, `"encrypt"`).
     /// Corresponds to the `key_ops` field in RFC 7517 §4.3.
     pub fn key_ops(&self) -> Option<&[String]> {
-        self.key_ops.as_deref()
+        self.optional.key_ops.as_deref()
     }
 
     /// Returns the intended algorithm for use with the key (e.g. `"EdDSA"`, `"ES256"`, `"RS256"`).
     /// Corresponds to the `alg` field in RFC 7517 §4.4.
     pub fn alg(&self) -> Option<&str> {
-        self.alg.as_deref()
+        self.optional.alg.as_deref()
     }
 
     /// Returns the key ID, which identifies a specific key within a key set.
     /// Corresponds to the `kid` field in RFC 7517 §4.5.
     pub fn kid(&self) -> Option<&str> {
-        self.kid.as_deref()
+        self.optional.kid.as_deref()
     }
 }
 
@@ -310,10 +334,7 @@ impl TryFrom<&Map<String, Value>> for OkpKey {
         Ok(Self {
             crv: super::required_string(obj, "crv")?,
             x: super::required_string(obj, "x")?,
-            use_: parse_key_use(obj)?,
-            key_ops: super::optional_string_array(obj, "key_ops")?,
-            alg: super::optional_string(obj, "alg")?,
-            kid: super::optional_string(obj, "kid")?,
+            optional: OptionalMembers::try_from(obj)?,
         })
     }
 }
@@ -324,7 +345,7 @@ impl From<OkpKey> for Value {
         map.insert("kty".into(), json!("OKP"));
         map.insert("crv".into(), Value::String(key.crv));
         map.insert("x".into(), Value::String(key.x));
-        insert_jwk_optional_fields(&mut map, &key.use_, &key.key_ops, &key.alg, &key.kid);
+        key.optional.insert_into(&mut map);
         Value::Object(map)
     }
 }
@@ -334,10 +355,7 @@ impl From<OkpKey> for Value {
 pub struct RsaKey {
     n: String,
     e: String,
-    use_: Option<KeyUse>,
-    key_ops: Option<Vec<String>>,
-    alg: Option<String>,
-    kid: Option<String>,
+    optional: OptionalMembers,
 }
 
 impl RsaKey {
@@ -346,10 +364,7 @@ impl RsaKey {
         Self {
             n,
             e,
-            use_: None,
-            key_ops: None,
-            alg: None,
-            kid: None,
+            optional: OptionalMembers::default(),
         }
     }
 
@@ -365,25 +380,25 @@ impl RsaKey {
 
     /// Returns the intended use of the key. Corresponds to the `use` field in RFC 7517 §4.2.
     pub fn use_(&self) -> Option<KeyUse> {
-        self.use_
+        self.optional.use_
     }
 
     /// Returns the permitted key operations (e.g. `"sign"`, `"verify"`, `"encrypt"`).
     /// Corresponds to the `key_ops` field in RFC 7517 §4.3.
     pub fn key_ops(&self) -> Option<&[String]> {
-        self.key_ops.as_deref()
+        self.optional.key_ops.as_deref()
     }
 
     /// Returns the intended algorithm for use with the key (e.g. `"EdDSA"`, `"ES256"`, `"RS256"`).
     /// Corresponds to the `alg` field in RFC 7517 §4.4.
     pub fn alg(&self) -> Option<&str> {
-        self.alg.as_deref()
+        self.optional.alg.as_deref()
     }
 
     /// Returns the key ID, which identifies a specific key within a key set.
     /// Corresponds to the `kid` field in RFC 7517 §4.5.
     pub fn kid(&self) -> Option<&str> {
-        self.kid.as_deref()
+        self.optional.kid.as_deref()
     }
 }
 
@@ -394,10 +409,7 @@ impl TryFrom<&Map<String, Value>> for RsaKey {
         Ok(Self {
             n: super::required_string(obj, "n")?,
             e: super::required_string(obj, "e")?,
-            use_: parse_key_use(obj)?,
-            key_ops: super::optional_string_array(obj, "key_ops")?,
-            alg: super::optional_string(obj, "alg")?,
-            kid: super::optional_string(obj, "kid")?,
+            optional: OptionalMembers::try_from(obj)?,
         })
     }
 }
@@ -408,7 +420,7 @@ impl From<RsaKey> for Value {
         map.insert("kty".into(), json!("RSA"));
         map.insert("n".into(), Value::String(key.n));
         map.insert("e".into(), Value::String(key.e));
-        insert_jwk_optional_fields(&mut map, &key.use_, &key.key_ops, &key.alg, &key.kid);
+        key.optional.insert_into(&mut map);
         Value::Object(map)
     }
 }
@@ -674,6 +686,14 @@ impl fmt::Display for PublicKeyMultibase {
     }
 }
 
+/// Encodes an Ed25519 public key like
+/// [`from_ed25519_bytes`][PublicKeyMultibase::from_ed25519_bytes].
+impl From<&Ed25519VerifyingKey> for PublicKeyMultibase {
+    fn from(key: &Ed25519VerifyingKey) -> Self {
+        Self::from_ed25519_bytes(key.as_bytes())
+    }
+}
+
 /// Decodes an Ed25519 multikey: the Ed25519 multicodec identifier (`0xed 0x01`)
 /// followed by the 32-byte raw public key.
 impl TryFrom<&PublicKeyMultibase> for Ed25519VerifyingKey {
@@ -718,27 +738,6 @@ fn parse_key_use(obj: &Map<String, Value>) -> Result<Option<KeyUse>, DIDDocError
     }
 }
 
-fn insert_jwk_optional_fields(
-    map: &mut Map<String, Value>,
-    use_: &Option<KeyUse>,
-    key_ops: &Option<Vec<String>>,
-    alg: &Option<String>,
-    kid: &Option<String>,
-) {
-    if let Some(v) = use_ {
-        map.insert("use".into(), json!(v.to_string()));
-    }
-    if let Some(v) = key_ops {
-        map.insert("key_ops".into(), json!(v));
-    }
-    if let Some(v) = alg {
-        map.insert("alg".into(), json!(v));
-    }
-    if let Some(v) = kid {
-        map.insert("kid".into(), json!(v));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::DIDDocError;
@@ -763,7 +762,7 @@ mod tests {
     #[test]
     fn ed25519_multikey_decodes_to_the_encoded_key() {
         let key = Ed25519SigningKey::from_bytes(&[7u8; 32]).verifying_key();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
+        let multikey = PublicKeyMultibase::from(&key).to_string();
 
         let multibase = PublicKeyMultibase::from_str(&multikey).unwrap();
         let expected_bytes = [&MULTICODEC_ED25519[..], key.as_bytes()].concat();

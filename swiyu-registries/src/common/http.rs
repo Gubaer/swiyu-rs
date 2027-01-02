@@ -34,6 +34,14 @@ fn client_builder(user_agent: &str) -> reqwest::ClientBuilder {
         .user_agent(user_agent)
 }
 
+// Sends the request and returns the response if its status is 2xx.
+pub(crate) async fn send_request(
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, RegistryError> {
+    let response = request.send().await.map_err(RegistryError::Transport)?;
+    ensure_success(response).await
+}
+
 // Records the HTTP status as the `status` field of the current span and turns a
 // non-2xx response into `RegistryError::HttpStatus` carrying the start of the response body.
 pub(crate) async fn ensure_success(

@@ -22,13 +22,10 @@ pub struct StatusArgs {
 }
 
 pub fn cmd_status(args: StatusArgs) -> Result<(), VqpsError> {
-    let api_url = args
-        .trust_registry_api_url
-        .ok_or(VqpsError::ApiUrlMissing)?;
     if let Some(path) = &args.out {
         file::check_output(path, args.force)?;
     }
-    let (client, token) = swiyu::connect_trust_registry(&api_url)?;
+    let (client, token) = swiyu::connect_trust_registry(args.trust_registry_api_url.as_deref())?;
     show_submission(
         &client,
         &token,
@@ -70,8 +67,7 @@ fn show_submission(
 }
 
 pub fn cmd_submissions(trust_registry_api_url: Option<String>) -> Result<(), VqpsError> {
-    let api_url = trust_registry_api_url.ok_or(VqpsError::ApiUrlMissing)?;
-    let (client, token) = swiyu::connect_trust_registry(&api_url)?;
+    let (client, token) = swiyu::connect_trust_registry(trust_registry_api_url.as_deref())?;
     let submissions = block_on(client.fetch_vqps_submissions(&token))?;
     if submissions.is_empty() {
         println!("no vqPS submissions found");

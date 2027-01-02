@@ -389,18 +389,18 @@ Trust registry statements for did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1
 Identity trust statements (1)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
-  issuer:            did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
-  signing key:       did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01
-  subject:           did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
-  id (jti):          a0ff1ee0-d3c3-4288-a670-a6c414e8fde3
-  iat (issued at):   2026-12-17T10:59:05Z
-  nbf (not before):  2026-12-17T10:59:05Z
-  exp (expires):     2027-06-17T09:59:05Z
-  entity name:       kacon gmbh
-  state actor:       no
-  registry ids:      UID CHE-325.059.057
-  status:            idx=1902
-                     https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/0f936480-1083-4dd0-a888-1bc08026234f.jwt
+  issuer:             did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37
+  signing key:        did:webvh:QmdVPcfEJgvQAJKEjaTWAhskT1kc59KZQiXNenqHBB7iH5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:4c131dc4-ced1-454b-bbd4-9401c7512e37#trust-statement-issuer-int-prod-assertion-01
+  subject:            did:webvh:QmSc5uBmYwLaq4WyFReUoLv9GFGGGwVZciPMXbP1CKiQ1d:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:17d4baef-47ac-4193-913d-f8a36ec901e3
+  id (jti):           a0ff1ee0-d3c3-4288-a670-a6c414e8fde3
+  iat (issued at):    2026-12-17T10:59:05Z
+  nbf (not before):   2026-12-17T10:59:05Z
+  exp (expires):      2027-06-17T09:59:05Z
+  entity name:        kacon gmbh
+  state actor:        no
+  registry ids:       UID CHE-325.059.057
+  status:             idx=1902
+                      https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/0f936480-1083-4dd0-a888-1bc08026234f.jwt
 ```
 
 This DID is bound to the business partner kacon gmbh (Swiss UID CHE-325.059.057), which is not a state actor. The statement is an identity trust statement of Trust Protocol 2.0: a JWT signed by the SWIYU trust statement issuer, valid for six months, with a pointer into a status list through which SWIYU can revoke it.
@@ -433,6 +433,7 @@ Identity trust statements (1)
   status:             [ok]   valid (idx=1902, bits=2)
   entity name:        kacon gmbh
   state actor:        no
+  registry ids:       UID CHE-325.059.057
   verdict:            [ok]    trusted
 
 Trust markers this DID is equipped for (a wallet decides per interaction):
@@ -514,7 +515,13 @@ Expected issuer:      did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:i
   freshness:          [ok]   now within nbf..exp (2026-12-23T00:00:00Z..2027-06-22T23:00:00Z)
   content:            [ok]   purpose 21/40, description 74/1000 characters; credential types named
   purpose:            Test: age check
+                      de-CH: Test: Alterskontrolle
+  description:        Technical test in the SWIYU Sandbox. Checks whether the holder is over 18.
+                      de-CH: Technischer Test in der SWIYU-Sandbox. Prüft, ob die Person über 18 ist.
   scope:              test.age_over_18.v1
+  credential:         betaid (dc+sd-jwt)
+                      types: urn:vct:ch.admin.bcs.betaid
+                      claims: age_over_18
   verdict:            [ok]    valid
 
 Verdict: the statement is valid.
@@ -658,6 +665,7 @@ Identity trust statements (1)
   status:             [ok]   valid (idx=1902, bits=2)
   entity name:        kacon gmbh
   state actor:        no
+  registry ids:       UID CHE-325.059.057
   verdict:            [ok]    trusted
 
 Trust markers this DID is equipped for (a wallet decides per interaction):

@@ -3,9 +3,7 @@ use tracing::field;
 
 use swiyu_core::did::DID;
 
-use crate::common::{
-    ListPage, RegistryError, ensure_success, fetch_all_pages, read_json, read_text,
-};
+use crate::common::{ListPage, RegistryError, fetch_all_pages, read_json, read_text, send_request};
 use crate::trust::TrustRegistryClient;
 
 const PROTECTED_ISSUANCE_TRUST_LIST_PATH: &str = "/api/v2/protected-issuance-trust-list";
@@ -137,13 +135,9 @@ impl TrustRegistryClient {
     async fn fetch_trust_list(&self, path: &str) -> Result<String, RegistryError> {
         let span = tracing::debug_span!("fetch_trust_list", path, status = field::Empty);
         async move {
-            let response = self
-                .http
-                .get(format!("{}{path}", self.base_url))
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            let jwt = read_text(ensure_success(response).await?).await?;
+            let request = self.http.get(format!("{}{path}", self.base_url));
+            let response = send_request(request).await?;
+            let jwt = read_text(response).await?;
             Ok(jwt.trim().to_string())
         }
         .instrument(span)
@@ -163,15 +157,12 @@ impl TrustRegistryClient {
         if filter == StatementFilter::IncludeInactive {
             query.push(("filterActive", "false"));
         }
-        let response = self
+        let request = self
             .http
             .get(&endpoint)
             .query(&query)
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .map_err(RegistryError::Transport)?;
-        let response = ensure_success(response).await?;
+            .header("Accept", "application/json");
+        let response = send_request(request).await?;
 
         read_json(response, "trust statement list").await
     }

@@ -47,7 +47,7 @@ pub(super) fn derive_entry_hash(entry: &Value) -> String {
 /// // The key given as `next_update_keys` when the last entry was created.
 /// let next_update_key = SigningKey::from_bytes(&[7; 32]);
 /// let public_key = next_update_key.verifying_key();
-/// let multikey = PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes());
+/// let multikey = PublicKeyMultibase::from(&public_key);
 ///
 /// // `VerifiedDIDLog::next_key_hashes` contains this hash.
 /// let next_key_hash = derive_key_hash(&multikey.to_string());

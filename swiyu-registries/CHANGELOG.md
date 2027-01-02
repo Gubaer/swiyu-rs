@@ -2,6 +2,16 @@
 
 All notable changes to `swiyu-registries` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `IdentifierRegistryClient::allocate_identifier_entry` sends `Accept: application/json`, like the other methods that read JSON.
+
+### Fixed
+
+- The documentation of `IdentifierRegistryClient::allocate_identifier_entry` names the error `RegistryError::ResponseTooLarge`.
+
 ## [0.7.0] - 2027-01-02
 
 The changes are relative to 0.6.0, which was only available from the Git repository.

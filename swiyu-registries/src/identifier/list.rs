@@ -5,7 +5,7 @@ use tracing::Instrument;
 use tracing::field;
 
 use crate::common::{
-    AccessToken, ListPage, RegistryError, check_id, ensure_success, fetch_all_pages, read_json,
+    AccessToken, ListPage, RegistryError, check_id, fetch_all_pages, read_json, send_request,
 };
 use crate::identifier::IdentifierRegistryClient;
 
@@ -100,16 +100,13 @@ impl IdentifierRegistryClient {
             partner_id,
         );
 
-        let response = self
+        let request = self
             .http
             .get(&endpoint)
             .query(&[("page", page_number)])
             .bearer_auth(token.as_str())
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .map_err(RegistryError::Transport)?;
-        let response = ensure_success(response).await?;
+            .header("Accept", "application/json");
+        let response = send_request(request).await?;
 
         read_json(response, "identifier entry list").await
     }

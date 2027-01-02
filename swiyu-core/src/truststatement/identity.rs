@@ -121,8 +121,8 @@ mod tests {
 
     use super::*;
     use crate::jws::CompactJwsError;
+    use crate::test_support::compact_jwt;
     use crate::truststatement::ValidityPeriod;
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
 
     const ISSUER: &str =
@@ -163,18 +163,11 @@ mod tests {
         })
     }
 
-    fn jwt(header: &Value, payload: &Value) -> String {
-        let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap());
-        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap());
-        let signature_b64 = URL_SAFE_NO_PAD.encode(b"signature-not-verified-here");
-        format!("{header_b64}.{payload_b64}.{signature_b64}")
-    }
-
     fn parse(
         header: &Value,
         payload: &Value,
     ) -> Result<IdentityTrustStatement, TrustStatementError> {
-        jwt(header, payload).parse()
+        compact_jwt(header, payload, b"not a signature").parse()
     }
 
     #[test]
@@ -230,12 +223,12 @@ mod tests {
             statement.status.uri(),
             "https://status.example.com/statuslists/1.jwt"
         );
-        assert_eq!(statement.envelope.signature, b"signature-not-verified-here");
+        assert_eq!(statement.envelope.signature, b"not a signature");
     }
 
     #[test]
     fn signing_input_is_the_received_header_and_payload() {
-        let text = jwt(&header(), &payload());
+        let text = compact_jwt(&header(), &payload(), b"not a signature");
         let statement: IdentityTrustStatement = text.parse().unwrap();
         let (signing_input, _) = text.rsplit_once('.').unwrap();
         assert_eq!(statement.envelope.signing_input, signing_input);

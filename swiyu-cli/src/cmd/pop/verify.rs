@@ -1,4 +1,3 @@
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -13,6 +12,7 @@ use swiyu_core::didlog::{DocumentError, VerifiedDIDLog};
 use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::file::{self, InputError};
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 use crate::terminal;
 use crate::unix_time;
@@ -30,8 +30,6 @@ pub struct VerifyPopArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum VerifyPopError {
-    #[error("--jwt and --jwt-file are mutually exclusive")]
-    AmbiguousJwt,
     #[error("provide one of --jwt or --jwt-file")]
     NoJwt,
     #[error("JWT is malformed: {0}")]
@@ -86,17 +84,8 @@ pub enum VerifyPopError {
     },
     #[error("no key store entry for '{0}'")]
     NotFound(DID),
-    #[error("DID log is empty")]
-    EmptyLog,
-    #[error("DID '{0}' is deactivated; its keys are no longer valid")]
-    #[expect(clippy::upper_case_acronyms, reason = "DID is written in capitals")]
-    DIDDeactivated(DID),
-    #[error("cannot read JWT from '{}': {source}", path.display())]
-    ReadJwt {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Input(#[from] InputError),
     #[error(transparent)]
     Did(#[from] DIDError),
     #[error(transparent)]
@@ -126,19 +115,9 @@ impl From<JwsVerifyError> for VerifyPopError {
 }
 
 pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), VerifyPopError> {
-    if args.jwt.is_some() && args.jwt_file.is_some() {
-        return Err(VerifyPopError::AmbiguousJwt);
-    }
-
     let jwt_text = match (&args.jwt, &args.jwt_file) {
         (Some(jwt), _) => jwt.trim().to_string(),
-        (_, Some(p)) => fs::read_to_string(p)
-            .map_err(|source| VerifyPopError::ReadJwt {
-                path: p.clone(),
-                source,
-            })?
-            .trim()
-            .to_string(),
+        (_, Some(path)) => file::read_input(path)?.trim().to_string(),
         (None, None) => return Err(VerifyPopError::NoJwt),
     };
 
@@ -327,11 +306,9 @@ fn load_active_log(
     args: &VerifyPopArgs,
 ) -> Result<VerifiedDIDLog, VerifyPopError> {
     let source = DIDLogSource::from_args(store, args.did.clone(), args.input.clone())?;
-    let log = PersistedDIDLog::load(source)?
-        .log
-        .ok_or(VerifyPopError::EmptyLog)?;
+    let log = PersistedDIDLog::load_verified(source)?;
     if log.is_deactivated() {
-        return Err(VerifyPopError::DIDDeactivated(log.did().clone()));
+        return Err(DocumentError::Deactivated(log.did().to_string()).into());
     }
     Ok(log)
 }
@@ -410,18 +387,18 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
-    use crate::cmd::did::NextKeyArgs;
-    use crate::cmd::did::create::{CreateArgs, cmd_create};
     use crate::cmd::did::test_support::deactivate_did;
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
+    use crate::cmd::pop::test_support::did_with_log;
     use crate::crypto::generate_eddsa_key_pair;
     use crate::keystore::{KeyStoreEntry, StagedKeys};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use ed25519_dalek::Signer as _;
-    use ed25519_dalek::SigningKey as Ed25519SigningKey;
-    use p256::ecdsa::{Signature as EcdsaSignature, SigningKey as EcdsaSigningKey};
+    use p256::ecdsa::Signature as EcdsaSignature;
+    use p256::ecdsa::signature::Signer as _;
     use serde_json::json;
+    use std::fs;
     use std::path::Path;
+    use swiyu_core::jws::SigningKey;
 
     fn test_did() -> DID {
         DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com")
@@ -433,33 +410,6 @@ mod tests {
         let store = KeyStore::open_or_create(dir.path()).unwrap();
         let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
         (dir, store, entry)
-    }
-
-    fn make_real_did() -> (tempfile::TempDir, KeyStore, PathBuf, KeyStoreEntry) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&dir.path().join("ks")).unwrap();
-        let log_path = dir.path().join("did.jsonl");
-        cmd_create(
-            &store,
-            CreateArgs {
-                log_url: Some("https://example.com/dids/test".into()),
-                partner_id: None,
-                registry_url: None,
-                entry_id: None,
-                allocate: false,
-                no_publish: false,
-                out: log_path.clone(),
-                force: false,
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-                next_keys: NextKeyArgs::default(),
-            },
-        )
-        .unwrap();
-        let entry = store.list().unwrap().into_iter().next().unwrap();
-        let entry = store.lookup_by_hash(&entry.hash).unwrap().unwrap();
-        (dir, store, log_path, entry)
     }
 
     fn produce_jwt(
@@ -500,24 +450,6 @@ mod tests {
         }
     }
 
-    fn forge_jwt_ecdsa(signing_key: &EcdsaSigningKey, kid: &str, payload: &Value) -> String {
-        let header = json!({ "alg": "ES256", "kid": kid });
-        let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
-        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap());
-        let signing_input = format!("{header_b64}.{payload_b64}");
-        let sig: EcdsaSignature = signing_key.sign(signing_input.as_bytes());
-        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
-    }
-
-    fn forge_jwt_eddsa(signing_key: &Ed25519SigningKey, kid: &str, payload: &Value) -> String {
-        let header = json!({ "alg": "EdDSA", "kid": kid });
-        let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
-        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap());
-        let signing_input = format!("{header_b64}.{payload_b64}");
-        let sig = signing_key.sign(signing_input.as_bytes()).to_bytes();
-        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig))
-    }
-
     #[test]
     fn ed25519_did_key_without_a_did_log_is_rejected() {
         // Anyone can sign with a new key and claim any DID as the issuer.
@@ -531,7 +463,7 @@ mod tests {
     fn ed25519_did_key_with_input_validates_update_keys() {
         // With --input pointing to the DID's log, verify-pop additionally checks
         // that the multikey is in parameters.updateKeys.
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(&store, &entry, None, KeyRole::Authorized, "n", 3600);
         let mut a = args(&jwt);
         a.input = Some(log_path);
@@ -540,10 +472,9 @@ mod tests {
 
     #[test]
     fn ed25519_did_key_with_input_iss_must_match_log_did() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let signing_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
-        let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
+        let multikey = PublicKeyMultibase::from(&signing_key.verifying_key()).to_string();
         let kid = KeyId::DidKey(multikey).to_string();
         let now = unix_time::now();
         let payload = json!({
@@ -552,7 +483,7 @@ mod tests {
             "exp": now + 3600,
             "nonce": "n",
         });
-        let jwt = forge_jwt_eddsa(&signing_key, &kid, &payload);
+        let jwt = SigningKey::Ed25519(signing_key).sign_compact(&kid, &payload);
         let mut a = args(&jwt);
         a.input = Some(log_path);
         let err = cmd_verify_pop(&store, a).unwrap_err();
@@ -563,13 +494,12 @@ mod tests {
     fn ed25519_did_key_with_input_unknown_multikey_rejected() {
         // Use one DID's log but sign with a *different* key whose multikey
         // is not in the log's updateKeys. Verify must reject.
-        let (_dir_a, _store_a, log_path, _entry_a) = make_real_did();
+        let (_dir_a, _store_a, _entry_a, log_path) = did_with_log();
 
         // Generate an unrelated keypair, sign manually, present a kid built from
         // the unrelated multikey.
         let (other_key, _) = generate_eddsa_key_pair();
-        let pub_bytes = other_key.verifying_key().to_bytes();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
+        let multikey = PublicKeyMultibase::from(&other_key.verifying_key()).to_string();
         let kid = KeyId::DidKey(multikey).to_string();
 
         // We need a separate keystore for the verifier: it must not see the
@@ -585,7 +515,7 @@ mod tests {
             "exp": now + 3600,
             "nonce": "n",
         });
-        let jwt = forge_jwt_eddsa(&other_key, &kid, &payload);
+        let jwt = SigningKey::Ed25519(other_key).sign_compact(&kid, &payload);
         let mut a = args(&jwt);
         a.input = Some(log_path);
         let err = cmd_verify_pop(&store, a).unwrap_err();
@@ -597,7 +527,7 @@ mod tests {
 
     #[test]
     fn p256_roundtrip_assertion_role() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -611,7 +541,7 @@ mod tests {
 
     #[test]
     fn highest_lifetime_does_not_overflow() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -625,7 +555,7 @@ mod tests {
 
     #[test]
     fn p256_roundtrip_authentication_role() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -639,7 +569,7 @@ mod tests {
 
     #[test]
     fn nonce_match_is_enforced_when_provided() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -655,7 +585,7 @@ mod tests {
 
     #[test]
     fn nonce_mismatch_is_rejected() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -672,7 +602,7 @@ mod tests {
 
     #[test]
     fn tampered_signature_is_rejected() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -692,7 +622,7 @@ mod tests {
 
     #[test]
     fn alg_none_is_rejected() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -721,7 +651,7 @@ mod tests {
             "exp": now + 3600,
             "nonce": "n",
         });
-        let jwt = forge_jwt_ecdsa(&signing_key, &kid, &payload);
+        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
         let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(matches!(err, VerifyPopError::IssMismatch { .. }));
     }
@@ -738,7 +668,7 @@ mod tests {
             "exp": now - 3600,
             "nonce": "n",
         });
-        let jwt = forge_jwt_ecdsa(&signing_key, &kid, &payload);
+        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
         let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(matches!(err, VerifyPopError::Expired { .. }));
     }
@@ -755,7 +685,7 @@ mod tests {
             "exp": now - 3600,
             "nonce": "n",
         });
-        let jwt = forge_jwt_ecdsa(&signing_key, &kid, &payload);
+        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
         let mut a = args(&jwt);
         a.allow_expired = true;
         cmd_verify_pop(&store, a).expect("--allow-expired makes this pass");
@@ -773,18 +703,9 @@ mod tests {
             "exp": now + 7200,
             "nonce": "n",
         });
-        let jwt = forge_jwt_ecdsa(&signing_key, &kid, &payload);
+        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
         let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(matches!(err, VerifyPopError::NotYetIssued { .. }));
-    }
-
-    #[test]
-    fn ambiguous_jwt_inputs_rejected() {
-        let (_dir, store, _entry) = make_store();
-        let mut a = args("a.b.c");
-        a.jwt_file = Some(PathBuf::from("/nope"));
-        let err = cmd_verify_pop(&store, a).unwrap_err();
-        assert!(matches!(err, VerifyPopError::AmbiguousJwt));
     }
 
     #[test]
@@ -821,7 +742,7 @@ mod tests {
 
     #[test]
     fn jwt_file_input_works() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let jwt = produce_jwt(
             &store,
             &entry,
@@ -871,7 +792,7 @@ mod tests {
 
     #[test]
     fn pop_verifies_with_and_without_the_did_log() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         for role in [KeyRole::Assertion, KeyRole::Authentication] {
             let jwt = produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600);
 
@@ -884,7 +805,7 @@ mod tests {
 
     #[test]
     fn pop_of_a_deactivated_did_is_rejected() {
-        let (_dir, store, log_path, entry) = make_real_did();
+        let (_dir, store, entry, log_path) = did_with_log();
         let roles = [
             KeyRole::Authorized,
             KeyRole::Assertion,
@@ -898,7 +819,7 @@ mod tests {
             with_log.input = Some(log_path.clone());
             assert!(matches!(
                 cmd_verify_pop(&store, with_log),
-                Err(VerifyPopError::DIDDeactivated(_))
+                Err(VerifyPopError::DidDoc(DocumentError::Deactivated(_)))
             ));
         }
     }

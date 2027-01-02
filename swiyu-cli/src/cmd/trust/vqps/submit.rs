@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -97,10 +96,7 @@ pub fn cmd_submit(store: &KeyStore, args: SubmitArgs) -> Result<(), VqpsError> {
         Some(target) => Some(store.resolve_did(target)?),
         None => None,
     };
-    let text = fs::read_to_string(&args.input).map_err(|source| VqpsError::ReadInput {
-        path: args.input.clone(),
-        source,
-    })?;
+    let text = file::read_input(&args.input)?;
     let draft: VqpsDraft = serde_json::from_str(&text).map_err(|source| VqpsError::ParseInput {
         path: args.input.clone(),
         source,
@@ -116,14 +112,11 @@ pub fn cmd_submit(store: &KeyStore, args: SubmitArgs) -> Result<(), VqpsError> {
         return Ok(());
     }
 
-    let api_url = args
-        .trust_registry_api_url
-        .ok_or(VqpsError::ApiUrlMissing)?;
     // Checked before the submission, which cannot be undone.
     if let Some(path) = &args.out {
         file::check_output(path, args.force)?;
     }
-    let (client, token) = swiyu::connect_trust_registry(&api_url)?;
+    let (client, token) = swiyu::connect_trust_registry(args.trust_registry_api_url.as_deref())?;
     warn_about_same_scope(args.trust_registry_url, &request);
 
     let submission = submit(&client, &token, &request)?;

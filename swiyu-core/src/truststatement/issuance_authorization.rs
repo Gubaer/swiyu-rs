@@ -120,7 +120,7 @@ impl FromStr for ProtectedIssuanceAuthorization {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use crate::test_support::unsigned_statement;
     use serde_json::{Value, json};
 
     fn payload() -> Value {
@@ -140,14 +140,7 @@ mod tests {
     }
 
     fn parse(payload: &Value) -> Result<ProtectedIssuanceAuthorization, TrustStatementError> {
-        let header = json!({
-            "typ": PROTECTED_ISSUANCE_AUTHORIZATION_TYP,
-            "profile_version": "swiss-profile-trust:1.0.0",
-            "alg": "ES256",
-            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01",
-        });
-        let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
-        format!("{}.{}.c2ln", encode(&header), encode(payload)).parse()
+        unsigned_statement(PROTECTED_ISSUANCE_AUTHORIZATION_TYP, payload).parse()
     }
 
     #[test]

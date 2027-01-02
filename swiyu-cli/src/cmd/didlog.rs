@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -9,7 +8,7 @@ use tracing::debug;
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError, DIDLogVerifyError, VerifiedDIDLog};
 
-use crate::cmd::file::{self, OutputError};
+use crate::cmd::file::{self, InputError, OutputError};
 use crate::cmd::http::{self, FetchError, FetchOutcome};
 use crate::keystore::{DIDTarget, KeyStore, KeyStoreError};
 
@@ -17,22 +16,14 @@ const DEFAULT_INPUT: &str = "did.jsonl";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogError {
-    #[error("--did and --input are mutually exclusive")]
-    AmbiguousSource,
-    #[error("--raw and --pretty are mutually exclusive")]
-    AmbiguousFormat,
     #[error("the DID log's DID is invalid: {0}")]
     Did(#[from] DIDError),
     #[error("the DID log cannot be verified: its latest DID document has no id")]
     DidMissing,
-    #[error("--force is only meaningful with --out")]
-    ForceWithoutOut,
-    #[error("cannot read '{}': {source}", path.display())]
-    ReadInput {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error("the DID log is empty")]
+    Empty,
+    #[error(transparent)]
+    Input(#[from] InputError),
     #[error(transparent)]
     Output(#[from] OutputError),
     #[error("write to stdout failed: {0}")]
@@ -79,12 +70,6 @@ pub fn cmd_list(store: &KeyStore, args: ListArgs) -> Result<(), LogError> {
 }
 
 pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
-    if args.raw && args.pretty {
-        return Err(LogError::AmbiguousFormat);
-    }
-    if args.force && args.out.is_none() {
-        return Err(LogError::ForceWithoutOut);
-    }
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
     let body = loaded.render(format);
@@ -93,12 +78,6 @@ pub fn cmd_show(store: &KeyStore, args: ShowArgs) -> Result<(), LogError> {
 }
 
 pub fn cmd_entry(store: &KeyStore, args: EntryArgs) -> Result<(), LogError> {
-    if args.raw && args.pretty {
-        return Err(LogError::AmbiguousFormat);
-    }
-    if args.force && args.out.is_none() {
-        return Err(LogError::ForceWithoutOut);
-    }
     let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
     let idx = args.at.position_in(loaded.entries().len())?;
     let format = Format::from_flags(args.out.is_some(), args.raw, args.pretty);
@@ -133,16 +112,15 @@ pub(crate) enum DIDLogSource {
 }
 
 impl DIDLogSource {
-    // `did` is a DID or a key store hash. Without either, the source is `did.jsonl`
-    // in the current directory.
+    // `did` is a DID or a key store hash. The command line does not accept it together with
+    // `input`. Without either, the source is `did.jsonl` in the current directory.
     pub(crate) fn from_args(
         store: &KeyStore,
         did: Option<DIDTarget>,
         input: Option<PathBuf>,
     ) -> Result<Self, LogError> {
         match (did, input) {
-            (Some(_), Some(_)) => Err(LogError::AmbiguousSource),
-            (Some(target), None) => Ok(Self::Did(store.resolve_did(&target)?)),
+            (Some(target), _) => Ok(Self::Did(store.resolve_did(&target)?)),
             (None, Some(path)) => Ok(Self::File(path)),
             (None, None) => Ok(Self::File(PathBuf::from(DEFAULT_INPUT))),
         }
@@ -159,10 +137,7 @@ impl PersistedDIDLog {
             }
             DIDLogSource::File(path) => {
                 debug!("reading DID log from {}", path.display());
-                let text = fs::read_to_string(&path).map_err(|source| LogError::ReadInput {
-                    path: path.clone(),
-                    source,
-                })?;
+                let text = file::read_input(&path)?;
                 (text, Some(path), None)
             }
         };
@@ -181,6 +156,11 @@ impl PersistedDIDLog {
             log,
             source_path,
         })
+    }
+
+    // For the commands that only need the content of the log and cannot use an empty one.
+    pub(crate) fn load_verified(source: DIDLogSource) -> Result<VerifiedDIDLog, LogError> {
+        Self::load(source)?.log.ok_or(LogError::Empty)
     }
 }
 
@@ -397,6 +377,7 @@ impl PersistedDIDLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn parse_selector_latest() {
@@ -540,48 +521,15 @@ mod tests {
     }
 
     #[test]
-    fn conflicting_output_flags_are_rejected() {
-        let (_directory, store, input) = store_and_log();
+    fn empty_log_is_loaded_but_not_as_a_verified_log() {
+        let (_directory, _store, input) = store_and_log();
+        fs::write(&input, "").unwrap();
 
-        let mut show = show_args(input.clone(), None);
-        show.raw = true;
-        show.pretty = true;
+        let persisted = PersistedDIDLog::load(DIDLogSource::File(input.clone())).unwrap();
+        assert!(persisted.log.is_none());
         assert!(matches!(
-            cmd_show(&store, show),
-            Err(LogError::AmbiguousFormat)
-        ));
-        let mut show = show_args(input.clone(), None);
-        show.force = true;
-        assert!(matches!(
-            cmd_show(&store, show),
-            Err(LogError::ForceWithoutOut)
-        ));
-
-        let mut entry = entry_args(input.clone(), Selector::Latest, None);
-        entry.raw = true;
-        entry.pretty = true;
-        assert!(matches!(
-            cmd_entry(&store, entry),
-            Err(LogError::AmbiguousFormat)
-        ));
-        let mut entry = entry_args(input, Selector::Latest, None);
-        entry.force = true;
-        assert!(matches!(
-            cmd_entry(&store, entry),
-            Err(LogError::ForceWithoutOut)
-        ));
-    }
-
-    #[test]
-    fn did_and_input_cannot_be_combined() {
-        let (_directory, store, input) = store_and_log();
-        let did = DIDTarget::from_str(
-            "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
-        )
-        .unwrap();
-        assert!(matches!(
-            DIDLogSource::from_args(&store, Some(did), Some(input)),
-            Err(LogError::AmbiguousSource)
+            PersistedDIDLog::load_verified(DIDLogSource::File(input)),
+            Err(LogError::Empty)
         ));
     }
 
@@ -590,8 +538,14 @@ mod tests {
         let (directory, _store, _) = store_and_log();
         let missing = directory.path().join("missing.jsonl");
         match PersistedDIDLog::load(DIDLogSource::File(missing.clone())) {
-            Err(LogError::ReadInput { path, .. }) => assert_eq!(path, missing),
-            _ => panic!("expected ReadInput"),
+            Err(LogError::Input(error)) => {
+                let message = error.to_string();
+                assert!(
+                    message.contains(&missing.display().to_string()),
+                    "{message}"
+                );
+            }
+            _ => panic!("expected Input"),
         }
     }
 

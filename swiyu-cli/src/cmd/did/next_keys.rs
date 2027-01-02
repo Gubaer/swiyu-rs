@@ -71,7 +71,7 @@ impl NextKeyArgs {
                 path: path.clone(),
                 source,
             })?;
-            let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
+            let multikey = PublicKeyMultibase::from(&key).to_string();
             if used_multikeys.contains(&multikey) || public_keys.contains(&key) {
                 return Err(NextKeyError::NotNew { path: path.clone() });
             }
@@ -135,7 +135,7 @@ impl NextKeys {
     fn hashes(&self) -> Vec<String> {
         let mut hashes = Vec::new();
         for key in &self.public_keys {
-            let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
+            let multikey = PublicKeyMultibase::from(key).to_string();
             hashes.push(derive_key_hash(&multikey));
         }
         hashes
@@ -178,7 +178,7 @@ mod tests {
     fn write_public_key(path: &Path) -> String {
         let (_, public_key) = generate_eddsa_key_pair();
         write_public_key_eddsa(&public_key, path).unwrap();
-        PublicKeyMultibase::from_ed25519_bytes(public_key.as_bytes()).to_string()
+        PublicKeyMultibase::from(&public_key).to_string()
     }
 
     #[test]
@@ -204,8 +204,7 @@ mod tests {
         let mut expected = vec![derive_key_hash(&spare_multikey)];
         for key_out in &key_outs {
             let saved = read_private_key_eddsa(key_out).unwrap();
-            let multikey = PublicKeyMultibase::from_ed25519_bytes(saved.verifying_key().as_bytes())
-                .to_string();
+            let multikey = PublicKeyMultibase::from(&saved.verifying_key()).to_string();
             expected.push(derive_key_hash(&multikey));
         }
         assert_eq!(next_keys.hashes(), expected);

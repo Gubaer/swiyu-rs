@@ -12,11 +12,11 @@ use swiyu_registries::{AccessToken, IdentifierRegistryClient, RegistryError};
 
 use super::next_keys::NextKeyError;
 use super::{
-    NextKeyArgs, RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials,
+    KeyImportError, NextKeyArgs, RegistryArgsError, new_ecdsa_key, new_eddsa_key,
+    require_registry_credentials,
 };
 use crate::cmd::block_on;
 use crate::cmd::file::{self, OutputError};
-use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, ConnectIdentifierRegistry, SwiyuError};
 
@@ -41,12 +41,8 @@ pub struct CreateArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
-    #[error("--authorized-key: {0}")]
-    AuthorizedKey(#[source] CryptoError),
-    #[error("--authentication-key: {0}")]
-    AuthenticationKey(#[source] CryptoError),
-    #[error("--assertion-key: {0}")]
-    AssertionKey(#[source] CryptoError),
+    #[error(transparent)]
+    KeyImport(#[from] KeyImportError),
     #[error("--authentication-key and --assertion-key must differ")]
     IdenticalKeys,
     #[error(transparent)]
@@ -111,8 +107,7 @@ fn create(
     // against the business partner's DID quota and cannot be undone.
     file::check_output(&args.out, args.force)?;
     let staged = prepare_keys(&args)?;
-    let authorized_multikey =
-        PublicKeyMultibase::from_ed25519_bytes(staged.authorized_key_bytes()).to_string();
+    let authorized_multikey = PublicKeyMultibase::from(&staged.authorized_public_key()).to_string();
     debug!("authorized multikey: {}", authorized_multikey);
     let next_keys = args
         .next_keys
@@ -268,13 +263,10 @@ fn choose_identifier_entry(
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
-    let authorized_signing = new_eddsa_key(KeyRole::Authorized, args.authorized_key.as_deref())
-        .map_err(CreateError::AuthorizedKey)?;
+    let authorized_signing = new_eddsa_key(KeyRole::Authorized, args.authorized_key.as_deref())?;
     let authentication_signing =
-        new_ecdsa_key(KeyRole::Authentication, args.authentication_key.as_deref())
-            .map_err(CreateError::AuthenticationKey)?;
-    let assertion_signing = new_ecdsa_key(KeyRole::Assertion, args.assertion_key.as_deref())
-        .map_err(CreateError::AssertionKey)?;
+        new_ecdsa_key(KeyRole::Authentication, args.authentication_key.as_deref())?;
+    let assertion_signing = new_ecdsa_key(KeyRole::Assertion, args.assertion_key.as_deref())?;
 
     // authentication and assertion must be different keys
     if args.authentication_key.is_some()
@@ -298,7 +290,8 @@ mod tests {
 
     use super::*;
     use crate::cmd::did::test_support::{
-        IDENTIFIER, PARTNER_ID, connect_mock, mock_registry, requested_methods, uploaded_log,
+        IDENTIFIER, PARTNER_ID, connect_mock, mock_registry, offline_create_args,
+        requested_methods, store_and_log_path, store_with_did, uploaded_log,
     };
     use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
     use crate::crypto::{generate_ecdsa_key_pair, write_private_key_ecdsa};
@@ -318,26 +311,6 @@ mod tests {
         .unwrap()
     }
 
-    fn offline_args(out: PathBuf, force: bool) -> CreateArgs {
-        CreateArgs {
-            log_url: Some(
-                "https://identifier-reg.example/api/v1/did/2b8e9049-1505-49a7-bcc1-a2bc73a987b8"
-                    .into(),
-            ),
-            partner_id: None,
-            registry_url: None,
-            entry_id: None,
-            allocate: false,
-            no_publish: false,
-            out,
-            force,
-            authorized_key: None,
-            authentication_key: None,
-            assertion_key: None,
-            next_keys: NextKeyArgs::default(),
-        }
-    }
-
     // The registry URL cannot be reached: a test that gets a local error with these arguments
     // shows that the command stopped before it allocated an identifier entry.
     fn allocating_args(out: PathBuf) -> CreateArgs {
@@ -346,29 +319,35 @@ mod tests {
             partner_id: Some("2b8e9049-1505-49a7-bcc1-a2bc73a987b8".into()),
             registry_url: Some("https://identifier-reg.invalid".into()),
             allocate: true,
-            ..offline_args(out, false)
+            ..offline_create_args(&out)
         }
     }
 
     #[test]
     fn unusable_key_file_is_refused_before_the_registry_is_contacted() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let (directory, store, log_path) = store_and_log_path();
         let args = CreateArgs {
             authorized_key: Some(directory.path().join("missing.pem")),
-            ..allocating_args(directory.path().join("did.jsonl"))
+            ..allocating_args(log_path)
         };
 
         let error = cmd_create(&store, args).unwrap_err();
 
-        assert!(matches!(error, CreateError::AuthorizedKey(_)), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                CreateError::KeyImport(KeyImportError {
+                    role: KeyRole::Authorized,
+                    ..
+                })
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
     fn unusable_next_key_is_refused_before_the_registry_is_contacted() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (directory, store, log_path) = store_and_log_path();
         let existing = directory.path().join("existing.pem");
         fs::write(&existing, "an older key").unwrap();
 
@@ -395,8 +374,7 @@ mod tests {
 
     #[test]
     fn missing_output_directory_is_refused_before_the_registry_is_contacted() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let (directory, store, _) = store_and_log_path();
         let log_path = directory.path().join("missing").join("did.jsonl");
 
         let error = cmd_create(&store, allocating_args(log_path)).unwrap_err();
@@ -409,9 +387,7 @@ mod tests {
 
     #[test]
     fn existing_log_file_is_refused_before_the_registry_is_contacted() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         fs::write(&log_path, "previous log\n").unwrap();
 
         let error = cmd_create(&store, allocating_args(log_path.clone())).unwrap_err();
@@ -426,12 +402,14 @@ mod tests {
 
     #[test]
     fn force_overwrites_an_existing_log_file() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         fs::write(&log_path, "previous log\n").unwrap();
 
-        cmd_create(&store, offline_args(log_path.clone(), true)).unwrap();
+        let args = CreateArgs {
+            force: true,
+            ..offline_create_args(&log_path)
+        };
+        cmd_create(&store, args).unwrap();
 
         let text = fs::read_to_string(&log_path).unwrap();
         assert!(text.contains("did:webvh:"), "{text}");
@@ -441,10 +419,7 @@ mod tests {
     fn webvh_create_produces_a_swiss_profile_log_that_verifies() {
         use swiyu_core::diddoc::SWISS_PROFILE_ANCHOR;
 
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        cmd_create(&store, offline_args(log_path.clone(), false)).unwrap();
+        let (_directory, _store, log_path) = store_with_did();
 
         let text = fs::read_to_string(&log_path).unwrap();
         let entry: Value = serde_json::from_str(text.trim()).unwrap();
@@ -517,14 +492,13 @@ mod tests {
 
     #[test]
     fn same_key_for_authentication_and_assertion_is_refused() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
+        let (directory, store, log_path) = store_and_log_path();
         let key_path = directory.path().join("key.pem");
         write_private_key_ecdsa(&generate_ecdsa_key_pair().0, &key_path).unwrap();
         let args = CreateArgs {
             authentication_key: Some(key_path.clone()),
             assertion_key: Some(key_path),
-            ..allocating_args(directory.path().join("did.jsonl"))
+            ..allocating_args(log_path)
         };
         assert!(matches!(
             cmd_create(&store, args),
@@ -534,9 +508,7 @@ mod tests {
 
     #[test]
     fn create_without_registry_settings_is_refused_and_writes_nothing() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         let args = CreateArgs {
             partner_id: None,
             ..allocating_args(log_path.clone())
@@ -591,25 +563,20 @@ mod tests {
             log_url: None,
             partner_id: Some(PARTNER_ID.into()),
             registry_url: Some(server.uri()),
-            ..offline_args(out, false)
+            ..offline_create_args(&out)
         }
     }
 
     // The DID in the log file, whose log must verify and whose keys must be in `store`.
     fn created_did(store: &KeyStore, log_path: PathBuf) -> DID {
-        let log = PersistedDIDLog::load(DIDLogSource::File(log_path))
-            .unwrap()
-            .log
-            .unwrap();
+        let log = PersistedDIDLog::load_verified(DIDLogSource::File(log_path)).unwrap();
         assert!(store.lookup(log.did()).unwrap().is_some());
         log.did().clone()
     }
 
     #[test]
     fn did_is_published_to_a_free_entry_without_allocating_one() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         let server = registry_with_entries(
             &[("used", "INITIALIZED"), (IDENTIFIER, "NOT_INITIALIZED")],
             200,
@@ -631,9 +598,7 @@ mod tests {
 
     #[test]
     fn new_entry_is_allocated_only_on_request() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         let server = registry_with_entries(&[("used", "INITIALIZED")], 200);
 
         assert!(matches!(
@@ -659,9 +624,7 @@ mod tests {
 
     #[test]
     fn no_publish_creates_the_did_without_uploading_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         let server = registry_with_entries(&[(IDENTIFIER, "NOT_INITIALIZED")], 200);
         let args = CreateArgs {
             no_publish: true,
@@ -676,9 +639,7 @@ mod tests {
 
     #[test]
     fn failed_upload_keeps_the_log_and_keys_and_names_the_file() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
+        let (_directory, store, log_path) = store_and_log_path();
         let server = registry_with_entries(&[(IDENTIFIER, "NOT_INITIALIZED")], 503);
 
         match create(

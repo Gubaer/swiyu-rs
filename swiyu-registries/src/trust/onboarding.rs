@@ -3,7 +3,7 @@ use swiyu_core::did::DID;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
+use crate::common::{AccessToken, RegistryError, read_json, send_request};
 use crate::trust::TrustRegistryApiClient;
 
 const PROOF_OF_POSSESSIONS_PATH: &str =
@@ -87,15 +87,12 @@ impl TrustRegistryApiClient {
     ) -> Result<Vec<ProofOfPossessionChallenge>, RegistryError> {
         let span = tracing::debug_span!("fetch_onboarding_challenges", status = field::Empty);
         async move {
-            let response = self
+            let request = self
                 .http
                 .get(self.proof_of_possessions_url())
                 .bearer_auth(token.as_str())
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            let response = ensure_success(response).await?;
+                .header("Accept", "application/json");
+            let response = send_request(request).await?;
             read_json(response, "proof-of-possession challenge list").await
         }
         .instrument(span)
@@ -129,16 +126,13 @@ impl TrustRegistryApiClient {
         );
         async move {
             let body = serde_json::json!({ "proofOfPossessions": proofs_of_possession });
-            let response = self
+            let request = self
                 .http
                 .post(self.proof_of_possessions_url())
                 .bearer_auth(token.as_str())
                 .header("Accept", "application/json")
-                .json(&body)
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            let response = ensure_success(response).await?;
+                .json(&body);
+            let response = send_request(request).await?;
             read_json(response, "trust onboarding submission").await
         }
         .instrument(span)

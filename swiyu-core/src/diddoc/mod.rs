@@ -509,13 +509,13 @@ impl TryFrom<&Value> for DIDDoc {
         let profile_version = optional_string(obj, "profile_version")?;
         let also_known_as = string_or_array(obj, "alsoKnownAs")?;
         let controller = string_or_array(obj, "controller")?;
-        let verification_method = parse_vm_array(obj, "verificationMethod")?;
-        let authentication = parse_vm_or_ref_array(obj, "authentication")?;
-        let assertion_method = parse_vm_or_ref_array(obj, "assertionMethod")?;
-        let key_agreement = parse_vm_or_ref_array(obj, "keyAgreement")?;
-        let capability_invocation = parse_vm_or_ref_array(obj, "capabilityInvocation")?;
-        let capability_delegation = parse_vm_or_ref_array(obj, "capabilityDelegation")?;
-        let service = parse_service_array(obj, "service")?;
+        let verification_method = parsed_array(obj, "verificationMethod")?;
+        let authentication = parsed_array(obj, "authentication")?;
+        let assertion_method = parsed_array(obj, "assertionMethod")?;
+        let key_agreement = parsed_array(obj, "keyAgreement")?;
+        let capability_invocation = parsed_array(obj, "capabilityInvocation")?;
+        let capability_delegation = parsed_array(obj, "capabilityDelegation")?;
+        let service = parsed_array(obj, "service")?;
 
         Ok(Self {
             context,
@@ -638,54 +638,25 @@ fn string_or_array(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, D
     match obj.get(key) {
         None => Ok(Vec::new()),
         Some(Value::String(s)) => Ok(vec![s.clone()]),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .map(|v| {
-                v.as_str().map(|s| s.to_string()).ok_or_else(|| {
-                    DIDDocError::InvalidFieldType(format!("'{key}' elements must be strings"))
-                })
-            })
-            .collect(),
+        Some(Value::Array(_)) => Ok(optional_string_array(obj, key)?.unwrap_or_default()),
         Some(_) => Err(DIDDocError::InvalidFieldType(format!(
             "'{key}' must be a string or array of strings"
         ))),
     }
 }
 
-fn parse_vm_array(
-    obj: &Map<String, Value>,
-    key: &str,
-) -> Result<Vec<VerificationMethod>, DIDDocError> {
-    let arr = match obj.get(key) {
-        None => return Ok(Vec::new()),
-        Some(v) => v
-            .as_array()
-            .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be an array")))?,
-    };
-    arr.iter().map(VerificationMethod::try_from).collect()
-}
-
-fn parse_vm_or_ref_array(
-    obj: &Map<String, Value>,
-    key: &str,
-) -> Result<Vec<VerificationMethodOrRef>, DIDDocError> {
-    let arr = match obj.get(key) {
-        None => return Ok(Vec::new()),
-        Some(v) => v
-            .as_array()
-            .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be an array")))?,
-    };
-    arr.iter().map(VerificationMethodOrRef::try_from).collect()
-}
-
-fn parse_service_array(obj: &Map<String, Value>, key: &str) -> Result<Vec<Service>, DIDDocError> {
-    let arr = match obj.get(key) {
-        None => return Ok(Vec::new()),
-        Some(v) => v
-            .as_array()
-            .ok_or_else(|| DIDDocError::InvalidFieldType(format!("'{key}' must be an array")))?,
-    };
-    arr.iter().map(Service::try_from).collect()
+// The elements of an optional array field; empty if the field is missing.
+fn parsed_array<T>(obj: &Map<String, Value>, key: &str) -> Result<Vec<T>, DIDDocError>
+where
+    T: for<'a> TryFrom<&'a Value, Error = DIDDocError>,
+{
+    match obj.get(key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(elements)) => elements.iter().map(T::try_from).collect(),
+        Some(_) => Err(DIDDocError::InvalidFieldType(format!(
+            "'{key}' must be an array"
+        ))),
+    }
 }
 
 impl TryFrom<&Value> for VerificationMethod {
@@ -700,8 +671,8 @@ impl TryFrom<&Value> for VerificationMethod {
         let controller = required_string(obj, "controller")?;
         let public_key = if let Some(jwk) = obj.get("publicKeyJwk") {
             PublicKey::Jwk(Box::new(PublicKeyJwk::try_from(jwk)?))
-        } else if let Some(mb) = obj.get("publicKeyMultibase").and_then(|v| v.as_str()) {
-            PublicKey::Multibase(PublicKeyMultibase::from_str(mb)?)
+        } else if let Some(multibase) = optional_string(obj, "publicKeyMultibase")? {
+            PublicKey::Multibase(PublicKeyMultibase::from_str(&multibase)?)
         } else {
             return Err(DIDDocError::MissingField(
                 "verification method must have 'publicKeyJwk' or 'publicKeyMultibase'".into(),
@@ -738,25 +709,10 @@ impl TryFrom<&Value> for Service {
             .as_object()
             .ok_or_else(|| DIDDocError::InvalidFieldType("service must be an object".into()))?;
         let id = required_string(obj, "id")?;
-        let type_ = match obj.get("type") {
-            Some(Value::String(s)) => vec![s.clone()],
-            Some(Value::Array(arr)) => arr
-                .iter()
-                .map(|v| {
-                    v.as_str().map(|s| s.to_string()).ok_or_else(|| {
-                        DIDDocError::InvalidFieldType(
-                            "service 'type' elements must be strings".into(),
-                        )
-                    })
-                })
-                .collect::<Result<Vec<_>, DIDDocError>>()?,
-            Some(_) => {
-                return Err(DIDDocError::InvalidFieldType(
-                    "service 'type' must be a string or array of strings".into(),
-                ));
-            }
-            None => return Err(DIDDocError::MissingField("service 'type'".into())),
-        };
+        if !obj.contains_key("type") {
+            return Err(DIDDocError::MissingField("service 'type'".into()));
+        }
+        let type_ = string_or_array(obj, "type")?;
         let service_endpoint = obj
             .get("serviceEndpoint")
             .cloned()
@@ -1094,6 +1050,15 @@ mod tests {
             ("controller", json!({})),
             ("verificationMethod", json!("not an array")),
             ("verificationMethod", json!(["not an object"])),
+            (
+                "verificationMethod",
+                json!([{
+                    "id": "#k",
+                    "type": "Ed25519VerificationKey2020",
+                    "controller": "did:example:a",
+                    "publicKeyMultibase": 1,
+                }]),
+            ),
             ("authentication", json!("not an array")),
             ("assertionMethod", json!([1])),
             ("service", json!("not an array")),

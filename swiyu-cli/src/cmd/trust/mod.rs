@@ -1,4 +1,5 @@
 mod checks;
+mod describe;
 pub mod lookup;
 pub mod onboard;
 pub mod show_list;
@@ -9,8 +10,6 @@ pub mod verify;
 pub mod vqps;
 
 use std::cmp::Reverse;
-use std::io;
-use std::path::PathBuf;
 
 use clap::ValueEnum;
 use swiyu_core::did::DID;
@@ -21,6 +20,7 @@ use swiyu_registries::RegistryError;
 use swiyu_registries::trust::SubjectStatementType;
 
 use crate::cmd::didlog::LogError;
+use crate::cmd::file::InputError;
 use crate::cmd::http::FetchError;
 use crate::keystore::KeyStoreError;
 
@@ -37,12 +37,8 @@ pub enum TrustError {
     TransparencyIssuerMissing,
     #[error("provide one of --did, --jwt or --jwt-file")]
     NothingToVerify,
-    #[error("cannot read '{}': {source}", path.display())]
-    ReadJwt {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Input(#[from] InputError),
     #[error("cannot verify the JWT: {0}")]
     Jwt(#[source] TrustStatementError),
     #[error("{} #{n} is malformed: {source}", statement_type.title())]
@@ -75,8 +71,6 @@ pub enum TrustError {
         #[source]
         source: Box<LogError>,
     },
-    #[error("the DID log of issuer '{0}' is empty")]
-    IssuerLogEmpty(Box<DID>),
     #[error("the DID of issuer '{0}' is deactivated; its keys are no longer valid")]
     IssuerDeactivated(Box<DID>),
     #[error("status list at '{url}' is malformed: registry returned 404")]

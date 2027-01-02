@@ -10,6 +10,8 @@ use crate::oauth2::{OAuth2Error, RegistryApi, access_token};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SwiyuError {
+    #[error("--trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required")]
+    TrustRegistryApiUrlMissing,
     #[error(transparent)]
     OAuth2(#[from] OAuth2Error),
     #[error(transparent)]
@@ -30,8 +32,10 @@ pub fn connect_identifier_registry(
 }
 
 pub fn connect_trust_registry(
-    trust_registry_api_url: &str,
+    trust_registry_api_url: Option<&str>,
 ) -> Result<(TrustRegistryApiClient, AccessToken), SwiyuError> {
+    let trust_registry_api_url =
+        trust_registry_api_url.ok_or(SwiyuError::TrustRegistryApiUrlMissing)?;
     let token = block_on(access_token(RegistryApi::Trust))?;
     let client = TrustRegistryApiClient::new(trust_registry_api_url)?;
     Ok((client, token))

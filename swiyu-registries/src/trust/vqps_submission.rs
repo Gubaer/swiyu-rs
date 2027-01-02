@@ -8,7 +8,7 @@ use tracing::{Instrument, Span};
 
 use crate::common::{
     AccessToken, ListPage, RegistryError, check_id, ensure_success, fetch_all_pages,
-    http_status_error, read_json, read_text,
+    http_status_error, read_json, read_text, send_request,
 };
 use crate::trust::TrustRegistryApiClient;
 
@@ -166,16 +166,13 @@ impl TrustRegistryApiClient {
     ) -> Result<VqpsSubmission, RegistryError> {
         let span = tracing::debug_span!("submit_vqps", status = field::Empty);
         async move {
-            let response = self
+            let http_request = self
                 .http
                 .post(self.vqps_submissions_url())
                 .bearer_auth(token.as_str())
                 .header("Accept", "application/json")
-                .json(&Value::from(request))
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            read_submission(response).await
+                .json(&Value::from(request));
+            request_submission(http_request).await
         }
         .instrument(span)
         .await
@@ -198,15 +195,12 @@ impl TrustRegistryApiClient {
         let span = tracing::debug_span!("fetch_vqps_submission", id, status = field::Empty);
         async move {
             check_id("vqPS submission id", id)?;
-            let response = self
+            let request = self
                 .http
                 .get(format!("{}/{id}", self.vqps_submissions_url()))
                 .bearer_auth(token.as_str())
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            read_submission(response).await
+                .header("Accept", "application/json");
+            request_submission(request).await
         }
         .instrument(span)
         .await
@@ -228,16 +222,13 @@ impl TrustRegistryApiClient {
         let span = tracing::debug_span!("fetch_vqps_submissions", status = field::Empty);
         async move {
             fetch_all_pages("vqPS submissions", async |page_number| {
-                let response = self
+                let request = self
                     .http
                     .get(self.vqps_submissions_url())
                     .query(&[("page", page_number)])
                     .bearer_auth(token.as_str())
-                    .header("Accept", "application/json")
-                    .send()
-                    .await
-                    .map_err(RegistryError::Transport)?;
-                let response = ensure_success(response).await?;
+                    .header("Accept", "application/json");
+                let response = send_request(request).await?;
                 read_json::<ListPage<VqpsSubmission>>(response, "vqPS submission list").await
             })
             .await
@@ -253,7 +244,10 @@ impl TrustRegistryApiClient {
 
 // The registry answers 422 with the submission, not with an error object, when the publication
 // failed.
-async fn read_submission(response: reqwest::Response) -> Result<VqpsSubmission, RegistryError> {
+async fn request_submission(
+    request: reqwest::RequestBuilder,
+) -> Result<VqpsSubmission, RegistryError> {
+    let response = request.send().await.map_err(RegistryError::Transport)?;
     let status = response.status();
     if status == StatusCode::UNPROCESSABLE_ENTITY {
         Span::current().record("status", status.as_u16());

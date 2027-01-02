@@ -121,7 +121,7 @@ impl VerifiedDIDLog {
             return Err(DIDLogUpdateError::IdenticalKeys);
         }
         let entry = DIDLogEntry::new_genesis(
-            &multikey(&update_key.verifying_key()),
+            &PublicKeyMultibase::from(&update_key.verifying_key()).to_string(),
             &key_hashes(&genesis.next_update_keys),
             &genesis.did,
             &genesis.authentication_key,
@@ -204,7 +204,9 @@ impl VerifiedDIDLog {
         let entry = DIDLogEntry::new_rotation(
             latest.version_id(),
             DIDDoc::new_with_key_ids(self.did(), authentication, assertion),
-            new_update_key.map(|key| multikey(&key)).as_deref(),
+            new_update_key
+                .map(|key| PublicKeyMultibase::from(&key).to_string())
+                .as_deref(),
             next_key_hashes.as_deref(),
             &version_time(Some(latest.version_time())),
         );
@@ -232,7 +234,7 @@ impl VerifiedDIDLog {
             let entry = DIDLogEntry::new_pre_rotation_end(
                 latest.version_id(),
                 latest.state().clone(),
-                &multikey(&signing_key.verifying_key()),
+                &PublicKeyMultibase::from(&signing_key.verifying_key()).to_string(),
                 &version_time(Some(latest.version_time())),
             );
             log = log.with_entry(entry, signing_key)?;
@@ -265,13 +267,9 @@ fn finished_entry(entry: &Value) -> DIDLogEntry {
     DIDLogEntry::try_from(entry).expect("it was written from a DIDLogEntry")
 }
 
-fn multikey(key: &Ed25519VerifyingKey) -> String {
-    PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string()
-}
-
 fn key_hashes(keys: &[Ed25519VerifyingKey]) -> Vec<String> {
     keys.iter()
-        .map(|key| derive_key_hash(&multikey(key)))
+        .map(|key| derive_key_hash(&PublicKeyMultibase::from(key).to_string()))
         .collect()
 }
 
@@ -386,7 +384,7 @@ mod tests {
         assert_eq!(log.did().domain(), "issuer.example.com");
         assert_eq!(
             log.update_keys(),
-            [multikey(&ed25519_key(7).verifying_key())]
+            [PublicKeyMultibase::from(&ed25519_key(7).verifying_key()).to_string()]
         );
         assert!(log.next_key_hashes().is_empty());
         assert_eq!(key_ids(&log), ["auth-key-01", "assert-key-01"]);
@@ -470,7 +468,7 @@ mod tests {
         let genesis = genesis();
         // `create` rejects such a DID, but other tools may have created it.
         let entry = DIDLogEntry::new_genesis(
-            &multikey(&signing_key.verifying_key()),
+            &PublicKeyMultibase::from(&signing_key.verifying_key()).to_string(),
             &[],
             &genesis.did,
             &p256_public_key(1),
@@ -550,7 +548,7 @@ mod tests {
         assert!(log.next_key_hashes().is_empty());
         assert_eq!(
             log.update_keys(),
-            [multikey(&ed25519_key(9).verifying_key())]
+            [PublicKeyMultibase::from(&ed25519_key(9).verifying_key()).to_string()]
         );
     }
 

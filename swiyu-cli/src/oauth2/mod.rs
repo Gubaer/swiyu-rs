@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use swiyu_registries::AccessToken;
 
+use crate::cmd::http::with_root_cause;
 use crate::unix_time;
 
 use cache::TokenCache;
@@ -48,7 +49,7 @@ pub enum OAuth2Error {
     },
     #[error("refresh token rejected: {0}")]
     RefreshRejected(String),
-    #[error("token endpoint transport: {0}")]
+    #[error("token endpoint transport: {}", with_root_cause(.0))]
     Transport(#[source] reqwest::Error),
     #[error("the response of the token endpoint exceeds {max_bytes} bytes")]
     ResponseTooLarge { max_bytes: usize },

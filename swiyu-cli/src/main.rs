@@ -134,7 +134,7 @@ enum DidCommand {
         #[arg(long)]
         out: Option<PathBuf>,
         /// Allow `--out` to overwrite an existing file.
-        #[arg(long)]
+        #[arg(long, requires = "out")]
         force: bool,
         #[command(flatten)]
         registry: SwiyuRegistryArgs,
@@ -153,7 +153,7 @@ enum DidCommand {
         #[arg(long)]
         out: Option<PathBuf>,
         /// Allow `--out` to overwrite an existing file.
-        #[arg(long)]
+        #[arg(long, requires = "out")]
         force: bool,
         #[command(flatten)]
         registry: SwiyuRegistryArgs,
@@ -191,12 +191,8 @@ enum PopCommand {
         /// Snapshot version (defaults to latest).
         #[arg(long)]
         version: Option<u32>,
-        /// Write the JWT to this file instead of stdout.
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Allow `--out` to overwrite an existing file.
-        #[arg(long)]
-        force: bool,
+        #[command(flatten)]
+        output: OutputArgs,
     },
     /// Verify a Proof of Possession (PoP) JWT against a DID's keys. A PoP signed with the
     /// authorized key needs --did or --input.
@@ -266,6 +262,22 @@ struct IdentifierRegistryArgs {
     registry_url: Option<String>,
 }
 
+/// Shared `--trust-registry-url` option for the subcommands that read the public trust registry.
+#[derive(Args)]
+struct TrustRegistryArgs {
+    /// Base URL of the SWIYU trust registry.
+    #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
+    trust_registry_url: Option<String>,
+}
+
+/// Shared `--trust-registry-api-url` option for the subcommands that use the authenticated API.
+#[derive(Args)]
+struct TrustRegistryApiArgs {
+    /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
+    #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
+    trust_registry_api_url: Option<String>,
+}
+
 /// Shared `--did` / `--input` mutex pair for subcommands that load a DID log,
 /// either by resolving a DID over HTTPS or by reading a local JSONL file.
 #[derive(Args)]
@@ -278,7 +290,18 @@ struct DidOrInputArgs {
     input: Option<PathBuf>,
 }
 
-/// Role names for `swiyu-cli did rotate --role`.
+/// Shared `--out` / `--force` options for the subcommands that print their output to stdout by
+/// default.
+#[derive(Args)]
+struct OutputArgs {
+    /// Write the output to this file instead of stdout.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Allow `--out` to overwrite an existing file.
+    #[arg(long, requires = "out")]
+    force: bool,
+}
+
 #[derive(Subcommand)]
 enum DidlogCommand {
     /// List every entry in the DID log, one row per entry.
@@ -290,13 +313,9 @@ enum DidlogCommand {
     Show {
         #[command(flatten)]
         source: DidOrInputArgs,
-        /// Write to this file instead of stdout. Default file format is raw JSONL.
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Allow `--out` to overwrite an existing file.
-        #[arg(long)]
-        force: bool,
-        /// Force raw JSONL output (default to a file).
+        #[command(flatten)]
+        output: OutputArgs,
+        /// Force raw JSONL output (default with `--out`).
         #[arg(long, conflicts_with = "pretty")]
         raw: bool,
         /// Force pretty-printed output (default to stdout).
@@ -310,13 +329,9 @@ enum DidlogCommand {
         /// Entry selector: `latest` (default) or a 1-based numeric index.
         #[arg(long, default_value = "latest")]
         at: cmd::didlog::Selector,
-        /// Write to this file instead of stdout. Default file format is raw JSONL.
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Allow `--out` to overwrite an existing file.
-        #[arg(long)]
-        force: bool,
-        /// Force raw JSONL output (default to a file).
+        #[command(flatten)]
+        output: OutputArgs,
+        /// Force raw JSONL output (default with `--out`).
         #[arg(long, conflicts_with = "pretty")]
         raw: bool,
         /// Force pretty-printed output (default to stdout).
@@ -343,9 +358,8 @@ enum TrustCommand {
         /// Also look up statements that are not active anymore, e.g. expired ones.
         #[arg(long)]
         include_inactive: bool,
-        /// Base URL of the SWIYU trust registry.
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-        trust_registry_url: Option<String>,
+        #[command(flatten)]
+        registry: TrustRegistryArgs,
         /// Print the statements as received instead of a human-readable summary: a JSON object with
         /// one array of JWTs per statement type.
         #[arg(long)]
@@ -368,9 +382,8 @@ enum TrustCommand {
         /// trust marker Transparent Verification.
         #[arg(long, conflicts_with_all = ["jwt", "jwt_file"])]
         scope: Option<String>,
-        /// Base URL of the SWIYU trust registry.
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-        trust_registry_url: Option<String>,
+        #[command(flatten)]
+        registry: TrustRegistryArgs,
         /// DID of the SWIYU trust statement issuer. Every statement except the verification query
         /// public statements must be signed by it (the DID in its `kid`), and so must the status
         /// list the statement points to.
@@ -393,9 +406,8 @@ enum TrustCommand {
     /// a proof of possession per DID with its assertion key, and submit them all in one request.
     /// The application itself is still submitted in the portal.
     Onboard {
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
         /// Validity of each proof of possession in seconds. The Trust Registry expects 24 hours.
         #[arg(long, default_value = "86400")]
         ttl: NonZeroU64,
@@ -413,9 +425,8 @@ enum TrustCommand {
 
 #[derive(Args)]
 struct TrustListOptions {
-    /// Base URL of the SWIYU trust registry.
-    #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-    trust_registry_url: Option<String>,
+    #[command(flatten)]
+    registry: TrustRegistryArgs,
     /// DID of the SWIYU trust statement issuer, which must have signed the list. Not needed with
     /// --json or --jwt.
     #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
@@ -462,12 +473,8 @@ enum VqpsCommand {
         /// file. If the file has a `sub`, both must be the same DID.
         #[arg(long)]
         did: Option<DIDTarget>,
-        /// Write the signed JWT to this file instead of stdout.
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Overwrite the file given with --out if it exists.
-        #[arg(long, requires = "out")]
-        force: bool,
+        #[command(flatten)]
+        output: OutputArgs,
         /// Do not wait for the publication; print the submission id for `trust vqps status`.
         #[arg(long, conflicts_with_all = ["out", "wait_timeout"])]
         no_wait: bool,
@@ -477,9 +484,8 @@ enum VqpsCommand {
         /// Check the input file and print the request, but do not submit it.
         #[arg(long)]
         dry_run: bool,
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
         /// Base URL of the public SWIYU trust registry, to warn about an active vqPS with the same
         /// scope.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
@@ -499,18 +505,16 @@ enum VqpsCommand {
         /// Write the signed JWT to this file.
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Overwrite the file given with --out if it exists.
+        /// Allow `--out` to overwrite an existing file.
         #[arg(long, requires = "out")]
         force: bool,
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
     },
     /// List all submissions of the business partner, the last updated first.
     Submissions {
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
     },
 }
 
@@ -722,8 +726,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 .map_err(|e| e.into()),
             DidlogCommand::Show {
                 source: DidOrInputArgs { did, input },
-                out,
-                force,
+                output: OutputArgs { out, force },
                 raw,
                 pretty,
             } => cmd::didlog::cmd_show(
@@ -741,8 +744,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             DidlogCommand::Entry {
                 source: DidOrInputArgs { did, input },
                 at,
-                out,
-                force,
+                output: OutputArgs { out, force },
                 raw,
                 pretty,
             } => cmd::didlog::cmd_entry(
@@ -786,8 +788,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 nonce,
                 ttl,
                 version,
-                out,
-                force,
+                output: OutputArgs { out, force },
             } => cmd::pop::cmd_create_pop(
                 &store,
                 cmd::pop::CreatePopArgs {
@@ -827,7 +828,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 statement_types,
                 scope,
                 include_inactive,
-                trust_registry_url,
+                registry: TrustRegistryArgs { trust_registry_url },
                 raw,
             } => match cmd::trust::lookup::cmd_lookup(
                 &store,
@@ -852,7 +853,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 jwt,
                 jwt_file,
                 scope,
-                trust_registry_url,
+                registry: TrustRegistryArgs { trust_registry_url },
                 trust_issuer,
                 transparency_issuer,
             } => match cmd::trust::verify::cmd_verify(
@@ -881,7 +882,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 run_show_list(TrustListKind::ProtectedIssuance, options)
             }
             TrustCommand::Onboard {
-                trust_registry_api_url,
+                api:
+                    TrustRegistryApiArgs {
+                        trust_registry_api_url,
+                    },
                 ttl,
                 dry_run,
             } => cmd::trust::onboard::cmd_onboard(
@@ -902,7 +906,7 @@ fn run_show_list(kind: TrustListKind, options: TrustListOptions) -> Result<(), B
     let output = options.output();
     match show_list::cmd_show_list(ShowListArgs {
         kind,
-        trust_registry_url: options.trust_registry_url,
+        trust_registry_url: options.registry.trust_registry_url,
         trust_issuer: options.trust_issuer,
         output,
     }) {
@@ -920,12 +924,13 @@ fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
         VqpsCommand::Submit {
             input,
             did,
-            out,
-            force,
+            output: OutputArgs { out, force },
             no_wait,
             wait_timeout,
             dry_run,
-            trust_registry_api_url,
+            api: TrustRegistryApiArgs {
+                trust_registry_api_url,
+            },
             trust_registry_url,
         } => vqps::submit::cmd_submit(
             store,
@@ -946,7 +951,9 @@ fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
             wait_timeout,
             out,
             force,
-            trust_registry_api_url,
+            api: TrustRegistryApiArgs {
+                trust_registry_api_url,
+            },
         } => vqps::status::cmd_status(vqps::status::StatusArgs {
             id,
             wait_timeout: if wait { Some(wait_timeout) } else { None },
@@ -955,7 +962,9 @@ fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
             trust_registry_api_url,
         }),
         VqpsCommand::Submissions {
-            trust_registry_api_url,
+            api: TrustRegistryApiArgs {
+                trust_registry_api_url,
+            },
         } => vqps::status::cmd_submissions(trust_registry_api_url),
     }
 }
@@ -1034,14 +1043,62 @@ mod tests {
     }
 
     #[test]
+    fn force_needs_out() {
+        for command in [
+            "did rotate",
+            "did deactivate",
+            "didlog show",
+            "didlog entry",
+            "pop create --did 0a1b2c3d4e5f",
+            "trust vqps submit --input vqps.json",
+            "trust vqps status --id f8a8ced4-d11e-4a05-ac76-57f95eba36cd",
+        ] {
+            let command = format!("swiyu-cli {command}");
+            assert!(
+                parses(&format!("{command} --out file --force")),
+                "{command}"
+            );
+            assert!(!parses(&format!("{command} --force")), "{command}");
+        }
+    }
+
+    // The commands rely on this check and do not repeat it.
+    #[test]
+    fn options_that_exclude_each_other() {
+        let did = "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com";
+        for command in [
+            "did rotate",
+            "did deactivate",
+            "didlog list",
+            "didlog show",
+            "didlog entry",
+            "pop verify --jwt a.b.c",
+        ] {
+            let command = format!("swiyu-cli {command}");
+            assert!(parses(&format!("{command} --did {did}")), "{command}");
+            assert!(parses(&format!("{command} --input did.jsonl")), "{command}");
+            assert!(
+                !parses(&format!("{command} --did {did} --input did.jsonl")),
+                "{command}"
+            );
+        }
+        for command in ["didlog show", "didlog entry"] {
+            assert!(!parses(&format!("swiyu-cli {command} --raw --pretty")));
+        }
+        for command in ["pop verify", "trust verify"] {
+            assert!(!parses(&format!(
+                "swiyu-cli {command} --jwt a.b.c --jwt-file pop.jwt"
+            )));
+        }
+    }
+
+    #[test]
     fn vqps_options_that_exclude_or_need_each_other() {
         let submit = "swiyu-cli trust vqps submit --input vqps.json";
         assert!(parses(submit));
-        assert!(parses(&format!("{submit} --out vqps.jwt --force")));
         assert!(parses(&format!("{submit} --no-wait")));
         assert!(!parses(&format!("{submit} --no-wait --out vqps.jwt")));
         assert!(!parses(&format!("{submit} --no-wait --wait-timeout 5")));
-        assert!(!parses(&format!("{submit} --force")));
 
         let status = "swiyu-cli trust vqps status --id f8a8ced4-d11e-4a05-ac76-57f95eba36cd";
         assert!(parses(status));

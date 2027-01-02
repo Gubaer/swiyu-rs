@@ -19,8 +19,6 @@ pub struct OnboardArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OnboardError {
-    #[error("--trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required")]
-    ApiUrlMissing,
     #[error(
         "the trust onboarding submission lists no DIDs; select the DIDs in the SWIYU Service Portal first"
     )]
@@ -53,11 +51,7 @@ pub enum OnboardError {
 
 // Submitting the application itself stays a step in the Service Portal.
 pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardError> {
-    let api_url = args
-        .trust_registry_api_url
-        .ok_or(OnboardError::ApiUrlMissing)?;
-
-    let (client, token) = swiyu::connect_trust_registry(&api_url)?;
+    let (client, token) = swiyu::connect_trust_registry(args.trust_registry_api_url.as_deref())?;
     let create_proof = |entry: &KeyStoreEntry, nonce: &str| {
         create_pop_jwt(entry, KeyRole::Assertion, None, None, nonce, args.ttl)
     };
@@ -514,7 +508,7 @@ mod tests {
         };
         assert!(matches!(
             cmd_onboard(&store, args),
-            Err(OnboardError::ApiUrlMissing)
+            Err(OnboardError::Swiyu(SwiyuError::TrustRegistryApiUrlMissing))
         ));
     }
 }

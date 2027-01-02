@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
-use super::{LogUpdate, LogUpdateArgs, LogUpdateError};
-use crate::crypto::{CryptoError, read_private_key_eddsa};
+use super::{KeyImportError, LogUpdate, LogUpdateArgs, LogUpdateError, new_eddsa_key};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
 
@@ -13,8 +12,8 @@ pub struct DeactivateArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeactivateError {
-    #[error("--authorized-key: {0}")]
-    AuthorizedKey(#[source] CryptoError),
+    #[error(transparent)]
+    KeyImport(#[from] KeyImportError),
     #[error(
         "--authorized-key is only for a DID with key pre-rotation, which this DID does not use"
     )]
@@ -37,7 +36,7 @@ fn deactivate(
     let mut update = LogUpdate::prepare(store, args.log)?;
     let signing_key = match (&args.authorized_key, update.is_pre_rotation_active()) {
         (Some(path), true) => {
-            let key = read_private_key_eddsa(path).map_err(DeactivateError::AuthorizedKey)?;
+            let key = new_eddsa_key(KeyRole::Authorized, Some(path))?;
             update.check_prepared_key(&key)?;
             key
         }
@@ -70,38 +69,27 @@ mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
     use crate::cmd::did::test_support::{
-        PARTNER_ID, connect_mock, create_did, mock_registry, uploaded_log,
+        connect_mock, deactivate_did, local_update_args, mock_registry, publishing_update_args,
+        store_with_did, uploaded_log,
     };
     use serde_json::{Value, json};
     use std::fs;
-    use std::path::Path;
     use std::str::FromStr;
     use swiyu_core::did::DID;
     use swiyu_core::didlog::DIDLog;
 
-    fn deactivate_args(log_path: &Path) -> DeactivateArgs {
+    fn deactivate_args(log: LogUpdateArgs) -> DeactivateArgs {
         DeactivateArgs {
-            log: LogUpdateArgs {
-                did: None,
-                input: Some(log_path.to_path_buf()),
-                out: None,
-                force: false,
-                no_publish: true,
-                partner_id: None,
-                registry_url: None,
-            },
+            log,
             authorized_key: None,
         }
     }
 
     #[test]
     fn deactivation_verifies_and_cannot_be_repeated() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
 
-        cmd_deactivate(&store, deactivate_args(&log_path)).unwrap();
+        deactivate_did(&store, &log_path);
 
         let text = fs::read_to_string(&log_path).unwrap();
         let entries: Vec<Value> = text
@@ -127,20 +115,17 @@ mod tests {
         log.verify(&did).expect("deactivated log verifies");
 
         assert!(matches!(
-            cmd_deactivate(&store, deactivate_args(&log_path)),
+            cmd_deactivate(&store, deactivate_args(local_update_args(&log_path))),
             Err(DeactivateError::Update(LogUpdateError::AlreadyDeactivated))
         ));
     }
 
     #[test]
     fn missing_partner_id_leaves_the_log_untouched() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
         let before = fs::read_to_string(&log_path).unwrap();
 
-        let mut args = deactivate_args(&log_path);
+        let mut args = deactivate_args(local_update_args(&log_path));
         args.log.no_publish = false;
         args.log.registry_url = Some("https://identifier-reg.example".into());
 
@@ -153,25 +138,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
     }
 
-    fn publishing_args(log_path: &Path, registry_url: String) -> DeactivateArgs {
-        let mut args = deactivate_args(log_path);
-        args.log.no_publish = false;
-        args.log.partner_id = Some(PARTNER_ID.into());
-        args.log.registry_url = Some(registry_url);
-        args
-    }
-
     #[test]
     fn deactivation_uploads_the_whole_log() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
         let server = mock_registry(200);
 
         deactivate(
             &store,
-            publishing_args(&log_path, server.uri()),
+            deactivate_args(publishing_update_args(&log_path, server.uri())),
             connect_mock,
         )
         .unwrap();
@@ -183,15 +157,12 @@ mod tests {
 
     #[test]
     fn failed_upload_names_the_file_with_the_deactivated_log() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
         let server = mock_registry(503);
 
         match deactivate(
             &store,
-            publishing_args(&log_path, server.uri()),
+            deactivate_args(publishing_update_args(&log_path, server.uri())),
             connect_mock,
         ) {
             Err(DeactivateError::Update(LogUpdateError::PublishFailed { path, .. })) => {

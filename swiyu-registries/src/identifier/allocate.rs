@@ -2,7 +2,7 @@ use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, check_id, ensure_success, read_json};
+use crate::common::{AccessToken, RegistryError, check_id, read_json, send_request};
 use crate::identifier::{IdentifierEntry, IdentifierRegistryClient};
 
 /// An identifier entry into which a DID log can be published.
@@ -48,6 +48,7 @@ impl IdentifierRegistryClient {
     /// - [`RegistryError::InvalidId`] if `partner_id` contains characters that an id cannot have.
     /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
     /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if the response exceeds 1 MiB.
     /// - [`RegistryError::Json`] if the response is not the expected JSON.
     /// - [`RegistryError::NoIdentifierInUrl`] if the response does not say the id of the new entry.
     pub async fn allocate_identifier_entry(
@@ -68,14 +69,12 @@ impl IdentifierRegistryClient {
                 partner_id,
             );
 
-            let response = self
+            let request = self
                 .http
                 .post(&endpoint)
                 .bearer_auth(token.as_str())
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            let response = ensure_success(response).await?;
+                .header("Accept", "application/json");
+            let response = send_request(request).await?;
 
             let body: AllocationResponse =
                 read_json(response, "identifier entry allocation").await?;
@@ -131,6 +130,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path(ENDPOINT))
             .and(header("Authorization", "Bearer test-token"))
+            .and(header("Accept", "application/json"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "identifierRegistryUrl": url,
             })))
