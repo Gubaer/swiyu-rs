@@ -595,6 +595,10 @@ impl TryFrom<&Value> for PublicKeyJwk {
 
 const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
 
+// `z` and the 11188 base58 characters that 8192 bytes can need. Decoding base58 takes quadratic
+// time: minutes for a key as long as the largest accepted DID log. RSA and ML-DSA keys are shorter.
+const MAX_MULTIBASE_KEY_LENGTH: usize = 11_189;
+
 /// Public key encoded as a multibase string. Only base58btc encoding (prefix `z`) is supported,
 /// as used by `Ed25519VerificationKey2020` and similar suites in DID documents.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -644,10 +648,21 @@ impl PublicKeyMultibase {
 }
 
 /// Parses a multibase-encoded public key string. Only the `z` prefix (base58btc) is supported.
+///
+/// # Errors
+///
+/// Returns a [`DIDDocError`] if the text is not base58btc with the prefix `z`, or if it has more
+/// than 11189 characters. A key of up to 8192 bytes never needs more.
 impl FromStr for PublicKeyMultibase {
     type Err = DIDDocError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.len() > MAX_MULTIBASE_KEY_LENGTH {
+            return Err(DIDDocError::InvalidFormat(format!(
+                "multibase key has {} characters, at most {MAX_MULTIBASE_KEY_LENGTH} are supported",
+                s.len()
+            )));
+        }
         let key = decode_base58btc(s).map_err(DIDDocError::Multibase)?;
         Ok(Self { key })
     }
@@ -802,6 +817,23 @@ mod tests {
         assert!(matches!(
             err,
             EcKeyError::InvalidCoordinate { component: "x", .. }
+        ));
+    }
+
+    #[test]
+    fn multibase_keys_up_to_the_limit_are_parsed() {
+        let key = PublicKeyMultibase::new(vec![0xff; 8192]);
+        let parsed = PublicKeyMultibase::from_str(&key.to_string()).unwrap();
+        assert_eq!(parsed, key);
+    }
+
+    // The invalid character at the end shows whether the key was decoded.
+    #[test]
+    fn too_long_multibase_key_is_rejected_without_decoding_it() {
+        let text = format!("z{}0", "2".repeat(12_000));
+        assert!(matches!(
+            PublicKeyMultibase::from_str(&text),
+            Err(DIDDocError::InvalidFormat(_))
         ));
     }
 

@@ -2,6 +2,12 @@
 
 All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Parsing a `PublicKeyMultibase` rejects a text of more than 11189 characters. A key of up to 8192 bytes never needs more.
+
 ## [0.9.0] - 2027-01-02
 
 ### Added
