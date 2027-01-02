@@ -1,4 +1,5 @@
 use std::io::{self, Read};
+use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
 
@@ -9,6 +10,9 @@ const MAX_BYTES: usize = 1024 * 1024;
 
 // Long HTML error pages would make the error message unreadable.
 const FETCH_BODY_SNIPPET: usize = 200;
+
+// The same as the timeout for the headers, the default of a blocking client.
+const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 // Whether `NotFound` is an error is the caller's call: the trust registry treats
 // it as "no statements", the DID-log fetcher as an error.
@@ -66,10 +70,7 @@ pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, Fet
     }
     if !status.is_success() {
         // A character has at most four bytes. Without a readable body, the status is enough.
-        let mut body = Vec::new();
-        let _ = response
-            .take(4 * FETCH_BODY_SNIPPET as u64)
-            .read_to_end(&mut body);
+        let body = read_body(response, 4 * FETCH_BODY_SNIPPET, BODY_TIMEOUT).unwrap_or_default();
         let snippet = String::from_utf8_lossy(&body)
             .chars()
             .take(FETCH_BODY_SNIPPET)
@@ -81,13 +82,10 @@ pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, Fet
         });
     }
 
-    let mut buf = Vec::with_capacity(MAX_BYTES.min(1024 * 64));
-    response
-        .take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| FetchError::Io {
+    let buf =
+        read_body(response, MAX_BYTES + 1, BODY_TIMEOUT).map_err(|source| FetchError::Io {
             url: url.to_string(),
-            source: e,
+            source,
         })?;
 
     if buf.len() > MAX_BYTES {
@@ -103,8 +101,32 @@ pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, Fet
     Ok(FetchOutcome::Ok(text))
 }
 
+// The timeout of a blocking client applies to each read, so a server that sends single bytes could
+// keep the command waiting for days.
+fn read_body(body: impl Read, max_bytes: usize, timeout: Duration) -> io::Result<Vec<u8>> {
+    let deadline = Instant::now() + timeout;
+    let mut body = body.take(max_bytes as u64);
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 8 * 1024];
+    loop {
+        let length = body.read(&mut chunk)?;
+        if length == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&chunk[..length]);
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("the response took longer than {} s", timeout.as_secs()),
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
     use crate::cmd::block_on;
     use wiremock::matchers::method;
@@ -171,6 +193,22 @@ mod tests {
             }
             _ => panic!("expected HttpStatus"),
         }
+    }
+
+    struct SlowBody;
+
+    impl Read for SlowBody {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            thread::sleep(Duration::from_millis(5));
+            buffer[0] = b'a';
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn body_that_arrives_too_slowly_is_an_error() {
+        let error = read_body(SlowBody, 100, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
     #[test]
