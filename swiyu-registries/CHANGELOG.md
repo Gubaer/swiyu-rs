@@ -2,7 +2,7 @@
 
 All notable changes to `swiyu-registries` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2027-01-02
 
 The changes are relative to 0.6.0, which was only available from the Git repository.
 
@@ -25,6 +25,7 @@ The changes are relative to 0.6.0, which was only available from the Git reposit
 - **Breaking:** `VqpsSubmissionRequest::sub` is now `subject`, and `TrustOnboardingSubmission::accepted_proof_for` is now `has_accepted_proof_for`.
 - **Breaking:** `AccessToken` and `RegistryError` are at the crate root; the module `common` is private. The clients are also available at the crate root.
 - **Breaking:** `RegistryError`, `SubjectStatementType` and the structs for responses are `#[non_exhaustive]`.
+- **Breaking:** requires `swiyu-core` 0.9.0, whose types are part of the API.
 - **Breaking:** there are no Cargo features anymore; all clients are always available.
 - Clients created with `new` do not follow redirects. A redirect is a `RegistryError::HttpStatus`.
 - Partner, entry and submission ids may only contain ASCII letters, digits, `-` and `_`. Others could have changed the endpoint.
@@ -39,3 +40,5 @@ The changes are relative to 0.6.0, which was only available from the Git reposit
 
 - **Breaking:** the module `status` with the `StatusRegistryClient`.
 - **Breaking:** `common::read_text`.
+
+[0.7.0]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-registries-v0.7.0/swiyu-registries

@@ -2,7 +2,7 @@
 
 All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.0] - 2027-01-02
 
 ### Added
 
@@ -17,7 +17,7 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 
 ## [0.8.0] - 2027-01-01
 
-The first version for crates.io. The changes are relative to 0.7.0, which was only available from the Git repository.
+The changes are relative to 0.7.0. Both versions are only available from the Git repository.
 
 ### Added
 
@@ -59,4 +59,5 @@ The first version for crates.io. The changes are relative to 0.7.0, which was on
 - **Breaking:** the aliases `DIDResult`, `DIDDocResult` and `DIDLogResult`.
 - **Breaking:** `ed25519_verifying_key_to_multikey`. Use `PublicKeyMultibase::from_ed25519_bytes`.
 
-[0.8.0]: https://github.com/Gubaer/swiyu-rs/tree/master/swiyu-core
+[0.9.0]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-core-v0.9.0/swiyu-core
+[0.8.0]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-core-v0.8.0/swiyu-core
