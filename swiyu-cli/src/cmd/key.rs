@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tracing::debug;
 
 use crate::cmd::file::{self, OutputError};
+use crate::cmd::warn_about_unfinished_versions;
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +26,7 @@ pub fn cmd_list(store: &KeyStore) -> Result<(), KeyStoreError> {
 pub fn cmd_versions(store: &KeyStore, target: &DIDTarget) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
     let versions = entry.all_versions()?;
+    warn_about_unfinished_versions(&entry)?;
     debug!(
         "entry {} has {} version(s) on disk",
         entry.hash(),
@@ -65,6 +67,9 @@ pub fn cmd_show(
     version: Option<u32>,
 ) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
+    if version.is_none() {
+        warn_about_unfinished_versions(&entry)?;
+    }
     match role {
         Some(key_role) => {
             debug!(
@@ -102,6 +107,9 @@ pub fn cmd_export(
 ) -> Result<(), ExportError> {
     let entry = store.lookup_target(target)?;
     file::check_output(&out, force)?;
+    if version.is_none() {
+        warn_about_unfinished_versions(&entry)?;
+    }
     let visibility = if private { "private" } else { "public" };
     debug!("exporting {} {} key to {}", role, visibility, out.display());
     if private {

@@ -82,6 +82,10 @@ pub enum VerifyPopError {
         kid_did: Box<DID>,
         source_did: Box<DID>,
     },
+    #[error(
+        "the key store cannot tell whether its latest {role} key is still in use, because '{}' holds keys of an interrupted update; pass --did or --input", directory.display()
+    )]
+    KeyStoreUnfinished { role: KeyRole, directory: PathBuf },
     #[error("no key store entry for '{0}'")]
     NotFound(DID),
     #[error(transparent)]
@@ -326,6 +330,12 @@ fn resolve_via_keystore(
 
     let role = KeyRole::from_key_id(fragment)
         .ok_or_else(|| VerifyPopError::UnknownKeyId(kid.to_string()))?;
+    if let Some(version) = entry.newer_unfinished_versions()?.into_iter().next() {
+        return Err(VerifyPopError::KeyStoreUnfinished {
+            role,
+            directory: version.directory,
+        });
+    }
     debug!("resolving kid via keystore role {:?}", role);
     let signing_key = entry.load_ecdsa(role, None)?;
     Ok(VerifyingKey::EcdsaP256(*signing_key.verifying_key()))
@@ -801,5 +811,22 @@ mod tests {
                 Err(VerifyPopError::DidDoc(DocumentError::Deactivated(_)))
             ));
         }
+    }
+
+    // The log may already name the keys of the incomplete version, so the older key may be
+    // replaced.
+    #[test]
+    fn pop_is_not_checked_against_a_key_store_with_an_incomplete_version() {
+        let (dir, store, entry, log_path) = did_with_log();
+        let role = KeyRole::Assertion;
+        let jwt = produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600);
+        fs::create_dir(dir.path().join("keys").join(entry.hash()).join("0002")).unwrap();
+
+        let error = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
+        assert!(error.to_string().contains("--input"), "{error}");
+
+        let mut with_log = args(&jwt);
+        with_log.input = Some(log_path);
+        cmd_verify_pop(&store, with_log).expect("the log tells which key is current");
     }
 }

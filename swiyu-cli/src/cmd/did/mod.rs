@@ -16,18 +16,20 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
-use p256::ecdsa::SigningKey as EcdsaSigningKey;
+use p256::ecdsa::{SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey};
 use tracing::debug;
 
 use swiyu_core::did::DID;
 use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::{
-    DIDLogEntry, DIDLogUpdateError, DIDLogVerifyError, KeyRotation, VerifiedDIDLog, derive_key_hash,
+    DIDLogEntry, DIDLogUpdateError, DIDLogVerifyError, DocumentError, KeyRotation, VerifiedDIDLog,
+    derive_key_hash,
 };
+use swiyu_core::jws::VerifyingKey;
 
-use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, OutputError, WriteLogError};
+use crate::cmd::{block_on, warn_about_unfinished_versions};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
@@ -149,6 +151,12 @@ pub enum LogUpdateError {
         "--authorized-key: the key does not match the hashes the DID log published for its next key ({})", hashes.join(", ")
     )]
     PreparedKeyNotCommitted { hashes: Vec<String> },
+    #[error(
+        "the latest {role} key in the key store is not the one the DID log names; if the log is current, replace the key with --role {role}"
+    )]
+    KeptKeyNotInLog { role: KeyRole },
+    #[error(transparent)]
+    Document(#[from] DocumentError),
     #[error("the DID log would not be valid with the new entry, nothing was written: {0}")]
     InvalidEntry(#[source] DIDLogVerifyError),
     #[error(transparent)]
@@ -278,6 +286,7 @@ impl LogUpdate {
             .lookup(did)?
             .ok_or_else(|| LogUpdateError::KeyStoreMiss(did.clone()))?;
         debug!("key store entry hash {}", key_store_entry.hash());
+        warn_about_unfinished_versions(&key_store_entry)?;
 
         Ok(Self {
             lines: loaded.raw_lines,
@@ -325,6 +334,29 @@ impl LogUpdate {
             multikeys.extend_from_slice(entry.parameters().update_keys().unwrap_or_default());
         }
         multikeys
+    }
+
+    // A key that is kept must be the one the log names. Otherwise the new key store version would
+    // hold a key that is not in use, e.g. because the one that is in use was lost.
+    pub(super) fn check_kept_key(
+        &self,
+        role: KeyRole,
+        key: &EcdsaVerifyingKey,
+    ) -> Result<(), LogUpdateError> {
+        let Some(relationship) = role.relationship() else {
+            return Ok(());
+        };
+        let key = VerifyingKey::EcdsaP256(*key);
+        let document = self.log.did_doc()?;
+        let is_named = document
+            .methods_for(relationship)
+            .into_iter()
+            .any(|method| VerifyingKey::try_from(method).is_ok_and(|named| named == key));
+        if is_named {
+            Ok(())
+        } else {
+            Err(LogUpdateError::KeptKeyNotInLog { role })
+        }
     }
 
     // With key pre-rotation, the next entry must announce a key the log has committed to.

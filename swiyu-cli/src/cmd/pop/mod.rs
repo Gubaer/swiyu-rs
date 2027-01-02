@@ -17,6 +17,7 @@ use swiyu_core::jws::{SigningKey, VerifyingKey};
 use swiyu_core::key_id::KeyId;
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::warn_about_unfinished_versions;
 use crate::keystore::{KeyRole, KeyStoreEntry, KeyStoreError};
 use crate::unix_time;
 
@@ -53,6 +54,9 @@ pub(crate) fn create_pop_jwt(
     nonce: &str,
     ttl: NonZeroU64,
 ) -> Result<String, PopJwtError> {
+    if version.is_none() {
+        warn_about_unfinished_versions(entry)?;
+    }
     let (kid, signer) = resolve_role(entry, role, version, input)?;
 
     let now = unix_time::now();

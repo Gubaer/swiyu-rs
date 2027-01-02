@@ -95,6 +95,12 @@ fn rotate(
     let new_authorized = staged.authorized_public_key();
     let authorized_rotated = prev_authorized.verifying_key() != new_authorized;
     debug!("authorized rotated: {}", authorized_rotated);
+    if plan.authentication == Action::Keep {
+        update.check_kept_key(KeyRole::Authentication, &staged.authentication_public_key())?;
+    }
+    if plan.assertion == Action::Keep {
+        update.check_kept_key(KeyRole::Assertion, &staged.assertion_public_key())?;
+    }
     if pre_rotation_active {
         update.check_prepared_key(staged.authorized_signing())?;
     }
@@ -848,5 +854,48 @@ mod tests {
             Err(RotateError::Update(LogUpdateError::InvalidEntry(_)))
         ));
         assert_eq!(fs::read_to_string(&log_path).unwrap(), genesis);
+    }
+
+    #[test]
+    fn incomplete_key_version_does_not_block_the_rotation() {
+        let (directory, store, log_path) = store_with_did();
+        let entry_directory = directory
+            .path()
+            .join("keys")
+            .join(only_entry(&store).hash());
+        fs::create_dir(entry_directory.join("0002")).unwrap();
+
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
+        // Only works if the key store holds the keys of the rotated log.
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
+
+        assert_eq!(only_entry(&store).all_versions().unwrap(), [1, 3, 4]);
+        assert!(entry_directory.join("0002").exists());
+    }
+
+    // The log names an assertion key that the key store has lost. To keep the older one would
+    // leave the key store with a key that the DID document does not list.
+    #[test]
+    fn key_that_the_log_does_not_name_is_not_kept() {
+        let (directory, store, log_path) = store_with_did();
+        rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
+        let before = fs::read_to_string(&log_path).unwrap();
+        let entry = only_entry(&store);
+        let version = directory
+            .path()
+            .join("keys")
+            .join(entry.hash())
+            .join("0002");
+        fs::remove_file(version.join("assertion-private.pem")).unwrap();
+
+        let args = local_rotate_args(&log_path, vec![RotateRole::Authentication]);
+        let error = cmd_rotate(&store, args).unwrap_err();
+        assert!(error.to_string().contains("--role assertion"), "{error}");
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
+        assert_eq!(entry.all_versions().unwrap(), [1]);
+
+        let roles = vec![RotateRole::Authentication, RotateRole::Assertion];
+        rotate_did(&store, &log_path, roles);
+        assert_eq!(entry.latest_version().unwrap(), 3);
     }
 }

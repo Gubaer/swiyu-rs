@@ -167,8 +167,9 @@ impl KeyStoreEntry {
         &self.did
     }
 
-    /// The highest snapshot version number present on disk (corresponds to the sequence number
-    /// prefix of the `versionId` in the DID log).
+    /// The highest complete version number. It corresponds to the sequence number prefix of the
+    /// `versionId` in the DID log, unless an [unfinished version][Self::unfinished_versions] took
+    /// that number.
     pub fn latest_version(&self) -> KeyStoreResult<u32> {
         self.all_versions()?
             .last()
@@ -176,25 +177,70 @@ impl KeyStoreEntry {
             .ok_or_else(|| KeyStoreError::NotFound(self.hash.clone()))
     }
 
-    /// All snapshot version numbers present on disk, sorted ascending.
+    /// The numbers of all complete versions, sorted ascending.
     pub fn all_versions(&self) -> KeyStoreResult<Vec<u32>> {
-        let mut versions: Vec<u32> = fs::read_dir(&self.entry_dir)?
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let name = e.file_name();
-                let s = name.to_str()?;
-                if s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()) {
-                    s.parse::<u32>().ok()
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let mut versions = Vec::new();
+        for version in self.version_numbers()? {
+            if self.is_complete(version)? {
+                versions.push(version);
+            }
+        }
         if versions.is_empty() {
             return Err(KeyStoreError::NotFound(self.hash.clone()));
         }
-        versions.sort_unstable();
         Ok(versions)
+    }
+
+    /// The versions that are not used because writing them was interrupted, sorted by number.
+    /// A DID log may name their keys, so they are neither changed nor deleted.
+    pub fn unfinished_versions(&self) -> KeyStoreResult<Vec<UnfinishedVersion>> {
+        let mut unfinished = Vec::new();
+        for number in self.version_numbers()? {
+            if !self.is_complete(number)? {
+                unfinished.push(UnfinishedVersion {
+                    number,
+                    directory: self.snapshot_dir(number),
+                });
+            }
+        }
+        Ok(unfinished)
+    }
+
+    /// The [unfinished versions][Self::unfinished_versions] after the latest complete one. While
+    /// there is one, the latest complete version may hold keys that are already replaced.
+    pub fn newer_unfinished_versions(&self) -> KeyStoreResult<Vec<UnfinishedVersion>> {
+        let latest = self.latest_version()?;
+        let mut newer = self.unfinished_versions()?;
+        newer.retain(|version| version.number > latest);
+        Ok(newer)
+    }
+
+    // The numbers of all version directories, complete or not, sorted ascending.
+    fn version_numbers(&self) -> KeyStoreResult<Vec<u32>> {
+        let mut numbers = Vec::new();
+        for entry in fs::read_dir(&self.entry_dir)? {
+            let name = entry?.file_name();
+            if let Some(number) = name.to_str().and_then(parse_version_number) {
+                numbers.push(number);
+            }
+        }
+        numbers.sort_unstable();
+        Ok(numbers)
+    }
+
+    // Whether none of the key files is missing or empty. A crash can leave an empty file.
+    fn is_complete(&self, version: u32) -> KeyStoreResult<bool> {
+        for role in KeyRole::ALL {
+            for private in [true, false] {
+                match fs::metadata(self.key_path(version, role, private)) {
+                    Ok(metadata) if metadata.len() > 0 => {}
+                    Ok(_) => return Ok(false),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Returns the PEM content of the public key for `role` at `version` (latest if `None`).
@@ -249,10 +295,10 @@ impl KeyStoreEntry {
 
     /// Writes a new snapshot version with `staged` and returns its version number.
     ///
-    /// The next version is `latest_version() + 1`. Takes ownership of `staged` so the
+    /// Its number is one above the highest in use, be that version complete or not. Takes ownership of `staged` so the
     /// in-memory private keys are dropped immediately after the files are written.
     pub fn add_version(&self, staged: StagedKeys) -> KeyStoreResult<u32> {
-        let next = self.latest_version()? + 1;
+        let next = self.version_numbers()?.last().copied().unwrap_or(0) + 1;
         self.write_snapshot(next, staged)?;
         Ok(next)
     }
@@ -320,6 +366,23 @@ impl KeyStoreEntry {
         self.snapshot_dir(version)
             .join(format!("{role}-{visibility}.pem"))
     }
+}
+
+fn parse_version_number(name: &str) -> Option<u32> {
+    if name.len() == 4 && name.chars().all(|c| c.is_ascii_digit()) {
+        name.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// A version whose keys are not used, see [`KeyStoreEntry::unfinished_versions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfinishedVersion {
+    /// The version number the keys were meant for.
+    pub number: u32,
+    /// The directory with the keys that were written.
+    pub directory: PathBuf,
 }
 
 /// Persists key pairs for generated DIDs on disk.
@@ -809,5 +872,51 @@ mod tests {
             .lookup_target(&DIDTarget::Hash("0a1b2c3d4e5f".into()))
             .unwrap_err();
         assert!(matches!(error, KeyStoreError::NotFound(_)));
+    }
+
+    #[test]
+    fn incomplete_version_is_not_used_but_kept_and_reported() {
+        let (_dir, store) = temp_store();
+        let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
+        let first_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
+        // What an interrupted run leaves: the keys written before it stopped.
+        entry.add_version(StagedKeys::generate()).unwrap();
+        let incomplete = entry.entry_dir.join("0002");
+        fs::remove_file(incomplete.join("assertion-private.pem")).unwrap();
+        fs::remove_file(incomplete.join("assertion-public.pem")).unwrap();
+        let saved_key = entry.load_eddsa(KeyRole::Authorized, Some(2)).unwrap();
+
+        assert_eq!(entry.all_versions().unwrap(), [1]);
+        assert_eq!(entry.latest_version().unwrap(), 1);
+        assert_eq!(
+            entry.load_eddsa(KeyRole::Authorized, None).unwrap(),
+            first_key
+        );
+        let unfinished = [UnfinishedVersion {
+            number: 2,
+            directory: incomplete,
+        }];
+        assert_eq!(entry.unfinished_versions().unwrap(), unfinished);
+        assert_eq!(entry.newer_unfinished_versions().unwrap(), unfinished);
+
+        // Its number is not used again, so that nothing is written into it.
+        assert_eq!(entry.add_version(StagedKeys::generate()).unwrap(), 3);
+        assert_eq!(entry.all_versions().unwrap(), [1, 3]);
+        assert_eq!(entry.unfinished_versions().unwrap(), unfinished);
+        assert!(entry.newer_unfinished_versions().unwrap().is_empty());
+        assert_eq!(
+            entry.load_eddsa(KeyRole::Authorized, Some(2)).unwrap(),
+            saved_key
+        );
+    }
+
+    // A crash can leave a file without its contents.
+    #[test]
+    fn version_with_an_empty_key_file_is_incomplete() {
+        let (_dir, store) = temp_store();
+        let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
+        entry.add_version(StagedKeys::generate()).unwrap();
+        fs::write(entry.entry_dir.join("0002/assertion-public.pem"), "").unwrap();
+        assert_eq!(entry.latest_version().unwrap(), 1);
     }
 }

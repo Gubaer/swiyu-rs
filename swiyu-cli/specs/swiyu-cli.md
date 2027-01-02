@@ -763,7 +763,7 @@ The `kid` in the JWT header takes one of two shapes:
 
   1. **`--did <hash-or-did>`**: HTTPS fetch via the standard `didlog show` code path.
   2. **`--input <path>`**: read from the given local log file.
-  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `auth-key-NN` → Authentication, `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
+  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `auth-key-NN` → Authentication, `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. If there is a newer [incomplete version](key-store.md#incomplete-versions), this is an error, because the key may already be replaced. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
 
   In the DID document, the key must be referenced from `authentication` or `assertionMethod`.
 

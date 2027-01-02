@@ -38,6 +38,15 @@ The `did.txt` file serves two purposes:
 * **Verification** — `lookup` reads `did.txt` and confirms it matches the requested DID before returning the entry, guarding against the theoretical hash collision.
 * **Human legibility** — a user browsing the directory can open `did.txt` to identify which DID an opaque subdirectory belongs to.
 
+## Incomplete versions
+
+A version is complete if all six key files exist and none is empty. An incomplete version is left over from an interrupted run. It is not used: the latest version is the highest complete one. It is neither changed nor deleted either, because a DID log may already name its keys.
+
+- The next version gets the number after the highest existing one, complete or not. From then on, the numbers are ahead of the `versionId` of the log.
+- Commands that use the latest version print a warning with the directory, as long as the incomplete version is newer than the latest complete one. `pop verify` then refuses to take the key from the key store and asks for `--did` or `--input`, because the key may already be replaced.
+- `did rotate` refuses to keep an authentication or assertion key that the log does not name. This happens if the key in use was lost with the incomplete version; `--role` replaces it.
+- If the log names the authorized key of the incomplete version, the DID can only be updated with that key. To recover, copy the missing files from the version before into the directory and run `did rotate --role authentication --role assertion`.
+
 # Opening a `KeyStore`
 
 ```rust
