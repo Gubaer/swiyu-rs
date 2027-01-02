@@ -23,6 +23,10 @@ pub use crate::proof::ProofError;
 // How far a `versionTime` may be ahead of the local clock, because clocks differ.
 const CLOCK_TOLERANCE: Duration = Duration::minutes(5);
 
+// The longest encoding of an Ed25519 signature: `z` and 88 base58 characters for 64 bytes. An
+// Ed25519 key is shorter.
+const MAX_MULTIBASE_LENGTH: usize = 89;
+
 /// The rule of did:webvh 1.0 or of the Swiss profile that a DID log breaks, see [`DIDLog::verify`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -554,6 +558,7 @@ fn verify_proof(
         });
     }
 
+    check_multibase_length(entry_index, "the key of verificationMethod", &multikey)?;
     let verifying_key = PublicKeyMultibase::from_str(&multikey)
         .and_then(|multibase| VerifyingKey::try_from(&multibase))
         .map_err(|source| InvalidProofKey {
@@ -562,6 +567,7 @@ fn verify_proof(
         })?;
 
     let proof_value = proof::string_field(proof, "proofValue").map_err(invalid_proof)?;
+    check_multibase_length(entry_index, "proofValue", &proof_value)?;
     let signature_bytes = decode_base58btc(&proof_value)
         .map_err(|source| invalid_proof(ProofError::InvalidProofValue(source)))?;
     let signature = Signature::from_slice(&signature_bytes).map_err(|_| MalformedProof {
@@ -581,6 +587,26 @@ fn verify_proof(
         .verify(&signing_input, &signature)
         .map_err(|_| SignatureInvalid(entry_index))?;
 
+    Ok(())
+}
+
+// Decoding base58 takes quadratic time: minutes for a text as long as the largest accepted log. The
+// entry hash does not cover the proof, so anyone who can change the log could put such a text
+// there.
+fn check_multibase_length(
+    entry_index: usize,
+    field: &str,
+    text: &str,
+) -> Result<(), DIDLogVerifyError> {
+    if text.len() > MAX_MULTIBASE_LENGTH {
+        return Err(DIDLogVerifyError::MalformedProof {
+            entry: entry_index,
+            message: format!(
+                "{field} has {} characters, at most {MAX_MULTIBASE_LENGTH} are possible",
+                text.len()
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -678,6 +704,25 @@ mod tests {
                     | DIDLogVerifyError::InvalidProof { entry: 1, .. }
             ),
             "got {err:?}"
+        );
+    }
+
+    // The invalid character at the end shows whether the value was decoded.
+    #[test]
+    fn too_long_proof_value_is_rejected_without_decoding_it() {
+        let mut lines: Vec<Value> = VALID_LOG
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        lines[0]["proof"][0]["proofValue"] = json!(format!("z{}0", "2".repeat(5000)));
+        let text = format!("{}\n{}", lines[0], lines[1]);
+        let error = DIDLog::from_str(&text)
+            .unwrap()
+            .verify(&valid_did())
+            .unwrap_err();
+        assert!(
+            matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
+            "got {error:?}"
         );
     }
 
@@ -1329,6 +1374,21 @@ mod tests {
                 "{witness}: {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn too_long_proof_key_is_rejected_without_decoding_it() {
+        let signing_key = update_key(1).signing_key;
+        let multikey = format!("z{}0", "2".repeat(5000));
+        let (mut entry, scid) =
+            finish_genesis_entry(unsigned_genesis_entry(&multikey), &signing_key);
+        entry["proof"][0]["verificationMethod"] = json!(format!("did:key:{multikey}#{multikey}"));
+        let did = placeholder_did().with_scid(scid).unwrap();
+        let error = verify_genesis(&entry, &did).unwrap_err();
+        assert!(
+            matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
+            "got {error:?}"
+        );
     }
 
     // did:webvh 1.0 does not define `prerotation`, but a log that contains it is accepted, and the
