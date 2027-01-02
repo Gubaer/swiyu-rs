@@ -186,7 +186,7 @@ Outputs the full DID log.
   already exists the command refuses to overwrite it; pass `--force` to overwrite.
 - `--raw`: forces raw JSONL output, even on stdout (suitable for piping into `jq`).
 - `--pretty`: forces pretty-printed JSON, even when writing to a file.
-- `--force`: only meaningful with `--out`; allows an existing file to be overwritten.
+- `--force`: needs `--out`; allows an existing file to be overwritten.
 
 `--raw` and `--pretty` are mutually exclusive.
 
@@ -1036,36 +1036,36 @@ Trust registry statements for did:webvh:QmdPxn…:5f8a3c95-…
 Identity trust statements (1)
 
 #1  identity trust statement (swiss-profile-trust:1.0.0)
-  issuer:            did:webvh:QmdVPc…:4c131dc4-…
-  signing key:       did:webvh:QmdVPc…:4c131dc4-…#trust-statement-issuer-int-prod-assertion-01
-  subject:           did:webvh:QmdPxn…:5f8a3c95-…
-  id (jti):          4c2026fb-954d-4c29-ae02-d030bd35e5e8
-  iat (issued at):   2026-12-02T11:09:09Z
-  nbf (not before):  2026-12-02T11:09:09Z
-  exp (expires):     2027-06-02T10:09:09Z
-  entity name:       Beta Credential Service
-  state actor:       yes
-  registry ids:      UID CHE-444.796.174
-  status:            idx=23
-                     https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/68e099e5-….jwt
+  issuer:             did:webvh:QmdVPc…:4c131dc4-…
+  signing key:        did:webvh:QmdVPc…:4c131dc4-…#trust-statement-issuer-int-prod-assertion-01
+  subject:            did:webvh:QmdPxn…:5f8a3c95-…
+  id (jti):           4c2026fb-954d-4c29-ae02-d030bd35e5e8
+  iat (issued at):    2026-12-02T11:09:09Z
+  nbf (not before):   2026-12-02T11:09:09Z
+  exp (expires):      2027-06-02T10:09:09Z
+  entity name:        Beta Credential Service
+  state actor:        yes
+  registry ids:       UID CHE-444.796.174
+  status:             idx=23
+                      https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/68e099e5-….jwt
 
 Verification query public statements (1)
 
 #2  verification query public statement (swiss-profile-trust:1.0.0)
-  issuer:            did:webvh:QmNTHu…:5e5de412-…
-  signing key:       did:webvh:QmNTHu…:5e5de412-…#public-transparency-issuer-int-prod-assertion-01
-  subject:           did:webvh:QmdPxn…:5f8a3c95-…
-  id (jti):          ec2e8970-f646-4e43-9978-9834a2bd9587
-  iat (issued at):   2026-12-23T09:40:14Z
-  nbf (not before):  2026-12-23T00:00:00Z
-  exp (expires):     2027-06-22T23:00:00Z
-  purpose:           Age check
-                     de-CH: Alterskontrolle
-  description:       We check that you are over 18 before selling alcohol.
-  scope:             ch.example.shop.age_over_18.v1
-  credential:        eid (dc+sd-jwt)
-                     types: urn:vct:ch.admin.bcs.betaid
-                     claims: age_over_18
+  issuer:             did:webvh:QmNTHu…:5e5de412-…
+  signing key:        did:webvh:QmNTHu…:5e5de412-…#public-transparency-issuer-int-prod-assertion-01
+  subject:            did:webvh:QmdPxn…:5f8a3c95-…
+  id (jti):           ec2e8970-f646-4e43-9978-9834a2bd9587
+  iat (issued at):    2026-12-23T09:40:14Z
+  nbf (not before):   2026-12-23T00:00:00Z
+  exp (expires):      2027-06-22T23:00:00Z
+  purpose:            Age check
+                      de-CH: Alterskontrolle
+  description:        We check that you are over 18 before selling alcohol.
+  scope:              ch.example.shop.age_over_18.v1
+  credential:         eid (dc+sd-jwt)
+                      types: urn:vct:ch.admin.bcs.betaid
+                      claims: age_over_18
 ```
 
 - A protected verification authorization shows `authorized fields`, a protected issuance authorization `may issue` (the `vct`), `credential name` and `reason`.
@@ -1243,6 +1243,7 @@ Identity trust statements (1)
   status:             [ok]   valid (idx=23, bits=2)
   entity name:        Beta Credential Service
   state actor:        yes
+  registry ids:       UID CHE-444.796.174
   verdict:            [ok]    trusted
 
 Verification query public statements (1)
@@ -1255,7 +1256,12 @@ Verification query public statements (1)
   freshness:          [ok]   now within nbf..exp (2026-12-23T00:00:00Z..2027-06-22T23:00:00Z)
   content:            [ok]   purpose 15/40, description 53/1000 characters; credential types named
   purpose:            Age check
+                      de-CH: Alterskontrolle
+  description:        We check that you are over 18 before selling alcohol.
   scope:              ch.example.shop.age_over_18.v1
+  credential:         eid (dc+sd-jwt)
+                      types: urn:vct:ch.admin.bcs.betaid
+                      claims: age_over_18
   verdict:            [ok]    valid
 
 Trust markers this DID is equipped for (a wallet decides per interaction):
@@ -1301,6 +1307,7 @@ Failure example (issuer mismatch):
   status:             [skip] (would only matter if signature were trusted)
   entity name:        Beta Credential Service
   state actor:        yes
+  registry ids:       UID CHE-444.796.174
   verdict:            [fail]  untrusted
 
 Verdict: 0 trusted identity trust statements out of 1 — entity is untrusted.
@@ -1670,7 +1677,8 @@ code. No stack traces or internal details are shown to the user.
 | Token cache unreadable                 | 1         | `error: token cache <path>: <reason>`                          |
 | SWIYU API request failed               | 1         | `error: registry API error: HTTP <status>`                     |
 | DID created locally but registry upload failed | 1 | `error: DID created and saved locally, but registry upload failed (HTTP <status>) — retry manually with the file at <path>` |
-| Both `--did` and `--input` given       | 1         | `error: --did and --input are mutually exclusive`              |
+| Both `--did` and `--input` given (except `pop create`) | 2 | usage error of the argument parser                 |
+| `--force` without `--out`              | 2         | usage error of the argument parser                             |
 | `--did` value is neither a DID nor a 12-char hex hash | 1 | `error: '<value>' is neither a DID nor a 12-character hex hash` |
 | Hash given to `--did` not in key store | 1         | `error: no entry found for '<hash>'`                           |
 | HTTPS fetch failed (network/DNS/TLS)   | 1         | `error: cannot fetch '<url>': <reason>`                        |
@@ -1683,11 +1691,12 @@ code. No stack traces or internal details are shown to the user.
 | DID log entry has a field that did:webvh 1.0 does not define | 1 | `error: DID log parse error: line <n>: unknown field: <name>` |
 | DID log proof has another type than `DataIntegrityProof` or another purpose than `assertionMethod` | 1 | `error: DID log failed verification: entry <n>: malformed proof: <reason>` |
 | Latest DID document in the log has no `id` | 1 | `error: the DID log cannot be verified: its latest DID document has no id` |
+| DID log is empty (`did rotate`, `did deactivate`, `pop create`, `pop verify`) | 1 | `error: the DID log is empty` |
 | `--at` selector matches no entry       | 1         | `error: no entry matches '<selector>'`                         |
-| Both `--raw` and `--pretty` given      | 1         | `error: --raw and --pretty are mutually exclusive`             |
+| Both `--raw` and `--pretty` given      | 2         | usage error of the argument parser                             |
 | `--ttl` is zero or negative            | 1         | `error: --ttl must be a positive integer`                      |
 | Role's verification method missing in latest snapshot | 1 | `error: no '<role>' verification method in latest snapshot`    |
-| Both `--jwt` and `--jwt-file` given    | 1         | `error: --jwt and --jwt-file are mutually exclusive`           |
+| Both `--jwt` and `--jwt-file` given    | 2         | usage error of the argument parser                             |
 | Neither `--jwt` nor `--jwt-file` given | 1         | `error: provide one of --jwt or --jwt-file`                    |
 | JWT not 3 base64url parts              | 1         | `error: JWT is malformed: <reason>`                            |
 | Unsupported `alg` (incl. `none`)       | 1         | `error: unsupported alg '<alg>'; expected EdDSA or ES256`      |
