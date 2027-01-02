@@ -61,7 +61,7 @@ fn real_statement_is_parsed() {
         claims,
         ["age_over_18", "family_name", "given_name", "expiry_date"]
     );
-    assert_eq!(statement.check_content(), Ok(()));
+    assert_eq!(statement.check_content_rules(), Ok(()));
 }
 
 #[test]

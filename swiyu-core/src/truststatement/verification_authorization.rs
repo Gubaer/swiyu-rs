@@ -16,9 +16,7 @@ pub const PROTECTED_VERIFICATION_AUTHORIZATION_TYP: &str =
 /// Protocol 2.0): the verifier in `sub` may request protected fields of
 /// credentials, such as the social security number.
 ///
-/// Parsing checks the statement's form only. The signature, the issuer, the
-/// validity period and the revocation status are the caller's to check, and so
-/// are the content rules, see [`check_content`][Self::check_content].
+/// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ProtectedVerificationAuthorization {
@@ -33,14 +31,18 @@ pub struct ProtectedVerificationAuthorization {
 }
 
 impl ProtectedVerificationAuthorization {
-    /// Checks the rule of the Trust Protocol that the statement names at least
-    /// one field. Not part of parsing, so that a statement breaking it can still
-    /// be shown.
+    /// Checks only that the statement names at least one field, as the Trust Protocol requires.
+    ///
+    /// Does not verify the signature, the issuer, the validity period or the revocation status. A
+    /// statement that passes is not yet one to trust, see
+    /// [`TrustStatement::verify`][super::TrustStatement::verify].
+    ///
+    /// Not part of parsing, so that a statement breaking this rule can still be shown.
     ///
     /// # Errors
     ///
     /// Returns [`StatementContentError::NoAuthorizedField`] if it names none.
-    pub fn check_content(&self) -> Result<(), StatementContentError> {
+    pub fn check_content_rules(&self) -> Result<(), StatementContentError> {
         if self.authorized_fields.is_empty() {
             return Err(StatementContentError::NoAuthorizedField);
         }
@@ -48,6 +50,16 @@ impl ProtectedVerificationAuthorization {
     }
 }
 
+/// Checks the form only. The signature, the issuer, the validity period and the revocation status
+/// are not verified, and the rules for the content are not checked. To check all of this, parse the
+/// JWT as a [`TrustStatement`][super::TrustStatement] and call
+/// [`verify`][super::TrustStatement::verify].
+/// [`check_content_rules`][Self::check_content_rules] is no substitute: it only checks the rules
+/// for the content.
+///
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed statement of this type.
 impl FromStr for ProtectedVerificationAuthorization {
     type Err = TrustStatementError;
 
@@ -100,7 +112,7 @@ mod tests {
             ["personal_administrative_number", "other"]
         );
         assert_eq!(statement.status.idx(), 3);
-        assert_eq!(statement.check_content(), Ok(()));
+        assert_eq!(statement.check_content_rules(), Ok(()));
     }
 
     #[test]
@@ -131,7 +143,7 @@ mod tests {
         let mut payload = payload();
         payload["authorized_fields"] = json!([]);
         assert_eq!(
-            parse(&payload).unwrap().check_content(),
+            parse(&payload).unwrap().check_content_rules(),
             Err(StatementContentError::NoAuthorizedField)
         );
     }

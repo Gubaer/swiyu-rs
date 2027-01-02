@@ -30,9 +30,7 @@ const REQUEST_TYPE_DCQL: &str = "DCQL";
 ///
 /// It has no status list: it cannot be revoked, only expire.
 ///
-/// Parsing checks the statement's form only. The signature, the issuer and the
-/// validity period are the caller's to check, and so are the content rules, see
-/// [`check_content`][Self::check_content].
+/// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct VerificationQueryPublicStatement {
@@ -150,13 +148,19 @@ impl fmt::Display for ClaimPath {
 }
 
 impl VerificationQueryPublicStatement {
-    /// Checks the content of this statement, see [`check_draft`][Self::check_draft]. Not part of
-    /// parsing, so that a statement breaking the rules can still be shown.
+    /// Checks only the rules of the Trust Protocol for the content: the length of the purpose
+    /// texts, that the query asks for a credential, and that every credential query names a
+    /// credential type.
+    ///
+    /// Does not verify the signature, the issuer or the validity period. A statement that passes is
+    /// not yet one to trust, see [`TrustStatement::verify`][super::TrustStatement::verify].
+    ///
+    /// Not part of parsing, so that a statement breaking a rule can still be shown.
     ///
     /// # Errors
     ///
     /// Returns a [`StatementContentError`] if the content breaks a rule.
-    pub fn check_content(&self) -> Result<(), StatementContentError> {
+    pub fn check_content_rules(&self) -> Result<(), StatementContentError> {
         Self::check_draft(
             &self.purpose_name,
             &self.purpose_description,
@@ -226,6 +230,15 @@ impl VerificationQueryPublicStatement {
     }
 }
 
+/// Checks the form only. The signature, the issuer and the validity period are not verified, and
+/// the rules for the content are not checked. To check all of this, parse the JWT as a
+/// [`TrustStatement`][super::TrustStatement] and call [`verify`][super::TrustStatement::verify].
+/// [`check_content_rules`][Self::check_content_rules] is no substitute: it only checks the rules
+/// for the content.
+///
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed statement of this type.
 impl FromStr for VerificationQueryPublicStatement {
     type Err = TrustStatementError;
 
@@ -315,7 +328,7 @@ mod tests {
         assert_eq!(credential.claims[0].path.to_string(), "age_over_18");
         // With the members that are not modelled.
         assert_eq!(statement.request.query.raw, payload()["request"]["query"]);
-        assert_eq!(statement.check_content(), Ok(()));
+        assert_eq!(statement.check_content_rules(), Ok(()));
     }
 
     #[test]
@@ -327,7 +340,7 @@ mod tests {
         let statement = parse(&payload).unwrap();
 
         assert!(statement.request.query.credentials[0].claims.is_empty());
-        assert_eq!(statement.check_content(), Ok(()));
+        assert_eq!(statement.check_content_rules(), Ok(()));
     }
 
     #[test]
@@ -380,11 +393,11 @@ mod tests {
         let mut payload = payload();
         // 40 characters, 80 bytes.
         payload["purpose_name#de-CH"] = json!("ä".repeat(40));
-        assert_eq!(parse(&payload).unwrap().check_content(), Ok(()));
+        assert_eq!(parse(&payload).unwrap().check_content_rules(), Ok(()));
 
         payload["purpose_name#de-CH"] = json!("ä".repeat(41));
         assert_eq!(
-            parse(&payload).unwrap().check_content(),
+            parse(&payload).unwrap().check_content_rules(),
             Err(StatementContentError::TextTooLong {
                 claim: "purpose_name",
                 length: 41,
@@ -398,14 +411,14 @@ mod tests {
         let mut without_type = payload();
         without_type["request"]["query"]["credentials"][0]["meta"] = json!({});
         assert_eq!(
-            parse(&without_type).unwrap().check_content(),
+            parse(&without_type).unwrap().check_content_rules(),
             Err(StatementContentError::NoCredentialType("eid".into()))
         );
 
         let mut without_credentials = payload();
         without_credentials["request"]["query"]["credentials"] = json!([]);
         assert_eq!(
-            parse(&without_credentials).unwrap().check_content(),
+            parse(&without_credentials).unwrap().check_content_rules(),
             Err(StatementContentError::NoCredentialQuery)
         );
     }

@@ -93,9 +93,9 @@ impl TrustStatement {
         verify_statement(self.envelope(), self.status(), issuer, status_list, now)?;
         match self {
             Self::Identity(_) => {}
-            Self::VerificationQuery(statement) => statement.check_content()?,
-            Self::VerificationAuthorization(statement) => statement.check_content()?,
-            Self::IssuanceAuthorization(statement) => statement.check_content()?,
+            Self::VerificationQuery(statement) => statement.check_content_rules()?,
+            Self::VerificationAuthorization(statement) => statement.check_content_rules()?,
+            Self::IssuanceAuthorization(statement) => statement.check_content_rules()?,
         }
         Ok(())
     }

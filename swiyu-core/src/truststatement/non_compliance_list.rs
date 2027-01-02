@@ -14,8 +14,7 @@ pub const NON_COMPLIANCE_TRUST_LIST_TYP: &str = "swiyu-non-compliance-trust-list
 /// A non-compliance trust list statement, ncTLS (Trust Protocol 2.0): the known
 /// bad actors of the ecosystem.
 ///
-/// Parsing checks the statement's form only. The signature, the issuer, the
-/// validity period and the revocation status are the caller's to check.
+/// Parsing does not verify the list, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct NonComplianceTrustList {
@@ -50,6 +49,13 @@ impl NonComplianceTrustList {
     }
 }
 
+/// Checks the form only. The signature, the issuer, the validity period and the revocation status
+/// are not verified. To verify them, parse the JWT as a [`TrustList`][super::TrustList] and call
+/// [`verify`][super::TrustList::verify].
+///
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed list of this type.
 impl FromStr for NonComplianceTrustList {
     type Err = TrustStatementError;
 

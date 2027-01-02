@@ -35,7 +35,7 @@ fn real_verification_authorization_is_parsed() {
         statement.authorized_fields,
         ["personal_administrative_number"]
     );
-    assert_eq!(statement.check_content(), Ok(()));
+    assert_eq!(statement.check_content_rules(), Ok(()));
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn real_issuance_authorization_is_parsed() {
         reason.localized["en-GB"],
         "Official exhibitor at Beta-ID for testing purposes"
     );
-    assert_eq!(statement.check_content(), Ok(()));
+    assert_eq!(statement.check_content_rules(), Ok(()));
 }
 
 #[test]

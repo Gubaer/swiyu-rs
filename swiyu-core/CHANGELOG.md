@@ -2,6 +2,12 @@
 
 All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** `check_content` of `VerificationQueryPublicStatement`, `ProtectedVerificationAuthorization` and `ProtectedIssuanceAuthorization` is now `check_content_rules`. It checks the rules for the content only, not the signature, the issuer, the validity period or the revocation status.
+
 ## [0.8.0] - 2027-01-01
 
 The first version for crates.io. The changes are relative to 0.7.0, which was only available from the Git repository.

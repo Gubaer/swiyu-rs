@@ -12,8 +12,7 @@ pub const PROTECTED_ISSUANCE_TRUST_LIST_TYP: &str =
 /// credential types that only an issuer with a protected issuance authorization
 /// may issue.
 ///
-/// Parsing checks the statement's form only. The signature, the issuer, the
-/// validity period and the revocation status are the caller's to check.
+/// Parsing does not verify the list, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ProtectedIssuanceTrustList {
@@ -25,6 +24,13 @@ pub struct ProtectedIssuanceTrustList {
     pub status: StatusListPointer,
 }
 
+/// Checks the form only. The signature, the issuer, the validity period and the revocation status
+/// are not verified. To verify them, parse the JWT as a [`TrustList`][super::TrustList] and call
+/// [`verify`][super::TrustList::verify].
+///
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed list of this type.
 impl FromStr for ProtectedIssuanceTrustList {
     type Err = TrustStatementError;
 

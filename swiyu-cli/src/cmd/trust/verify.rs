@@ -268,7 +268,7 @@ fn verify_one<'s>(
     let content_check = match statement {
         TrustStatement::Identity(_) => None,
         TrustStatement::VerificationQuery(statement) => Some(content_check(
-            statement.check_content(),
+            statement.check_content_rules(),
             format!(
                 "purpose {}/{PURPOSE_NAME_MAX_CHARS}, description \
                  {}/{PURPOSE_DESCRIPTION_MAX_CHARS} characters; credential types named",
@@ -277,11 +277,11 @@ fn verify_one<'s>(
             ),
         )),
         TrustStatement::VerificationAuthorization(statement) => Some(content_check(
-            statement.check_content(),
+            statement.check_content_rules(),
             "authorized fields named".to_string(),
         )),
         TrustStatement::IssuanceAuthorization(statement) => Some(content_check(
-            statement.check_content(),
+            statement.check_content_rules(),
             "length of the texts within the limits".to_string(),
         )),
     };

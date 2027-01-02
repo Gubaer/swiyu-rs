@@ -20,9 +20,7 @@ pub const ISSUANCE_REASON_MAX_CHARS: usize = 1000;
 /// A protected issuance authorization trust statement, piaTS (Trust Protocol
 /// 2.0): the issuer in `sub` may issue credentials of the protected type `vct`.
 ///
-/// Parsing checks the statement's form only. The signature, the issuer, the
-/// validity period and the revocation status are the caller's to check, and so
-/// are the content rules, see [`check_content`][Self::check_content].
+/// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ProtectedIssuanceAuthorization {
@@ -41,13 +39,18 @@ pub struct ProtectedIssuanceAuthorization {
 }
 
 impl ProtectedIssuanceAuthorization {
-    /// Checks the length of the texts against the rules of the Trust Protocol.
-    /// Not part of parsing, so that a statement breaking them can still be shown.
+    /// Checks only that `vct_name` and `reason` are not longer than the Trust Protocol allows.
+    ///
+    /// Does not verify the signature, the issuer, the validity period or the revocation status. A
+    /// statement that passes is not yet one to trust, see
+    /// [`TrustStatement::verify`][super::TrustStatement::verify].
+    ///
+    /// Not part of parsing, so that a statement breaking this rule can still be shown.
     ///
     /// # Errors
     ///
     /// Returns [`StatementContentError::TextTooLong`] if `vct_name` or `reason` is too long.
-    pub fn check_content(&self) -> Result<(), StatementContentError> {
+    pub fn check_content_rules(&self) -> Result<(), StatementContentError> {
         self.vct_name.check_length("vct_name", VCT_NAME_MAX_CHARS)?;
         if let Some(reason) = &self.reason {
             reason.check_length("reason", ISSUANCE_REASON_MAX_CHARS)?;
@@ -56,6 +59,16 @@ impl ProtectedIssuanceAuthorization {
     }
 }
 
+/// Checks the form only. The signature, the issuer, the validity period and the revocation status
+/// are not verified, and the rules for the content are not checked. To check all of this, parse the
+/// JWT as a [`TrustStatement`][super::TrustStatement] and call
+/// [`verify`][super::TrustStatement::verify].
+/// [`check_content_rules`][Self::check_content_rules] is no substitute: it only checks the rules
+/// for the content.
+///
+/// # Errors
+///
+/// Returns a [`TrustStatementError`] if the text is not a well-formed statement of this type.
 impl FromStr for ProtectedIssuanceAuthorization {
     type Err = TrustStatementError;
 
@@ -126,7 +139,7 @@ mod tests {
             "Official issuer"
         );
         assert_eq!(statement.status.idx(), 3);
-        assert_eq!(statement.check_content(), Ok(()));
+        assert_eq!(statement.check_content_rules(), Ok(()));
     }
 
     #[test]
@@ -157,10 +170,10 @@ mod tests {
         for (member, max) in [("vct_name#de-CH", 40), ("reason", 1000)] {
             let mut payload = payload();
             payload["can_issue"][member] = json!("ä".repeat(max));
-            assert_eq!(parse(&payload).unwrap().check_content(), Ok(()));
+            assert_eq!(parse(&payload).unwrap().check_content_rules(), Ok(()));
             payload["can_issue"][member] = json!("ä".repeat(max + 1));
             assert!(matches!(
-                parse(&payload).unwrap().check_content(),
+                parse(&payload).unwrap().check_content_rules(),
                 Err(StatementContentError::TextTooLong { .. })
             ));
         }
