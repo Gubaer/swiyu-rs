@@ -10,7 +10,7 @@ use std::num::NonZeroU64;
 use std::path::Path;
 
 use serde_json::json;
-use swiyu_core::did::{DID, DIDError};
+use swiyu_core::did::DID;
 use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::DocumentError;
 use swiyu_core::jws::{SigningKey, VerifyingKey};
@@ -35,8 +35,6 @@ pub enum PopJwtError {
     },
     #[error("the DID log belongs to {log_did}, not to {did}")]
     DidMismatch { did: Box<DID>, log_did: Box<DID> },
-    #[error("the DID log's DID is invalid: {0}")]
-    Did(#[from] DIDError),
     #[error(transparent)]
     DidDoc(#[from] DocumentError),
     #[error(transparent)]

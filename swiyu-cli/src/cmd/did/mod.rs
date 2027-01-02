@@ -18,7 +18,7 @@ use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use p256::ecdsa::SigningKey as EcdsaSigningKey;
 use tracing::debug;
 
-use swiyu_core::did::{DID, DIDError};
+use swiyu_core::did::DID;
 use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::{
     DIDLogEntry, DIDLogUpdateError, DIDLogVerifyError, KeyRotation, VerifiedDIDLog, derive_key_hash,
@@ -153,8 +153,6 @@ pub enum LogUpdateError {
     Entry(DIDLogUpdateError),
     #[error("DID is already deactivated (latest entry's parameters.deactivated == true)")]
     AlreadyDeactivated,
-    #[error("the DID log's DID is invalid: {0}")]
-    Did(#[from] DIDError),
     #[error("cannot extract registry identifier (UUID) from DID '{0}'")]
     IdentifierExtraction(DID),
     #[error("no key store entry for DID '{0}' — cannot sign the new log entry")]

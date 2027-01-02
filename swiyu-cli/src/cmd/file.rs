@@ -40,24 +40,25 @@ pub enum OutputError {
 // Finds the errors `write_output` would run into, without changing `path`. For commands that take
 // an irreversible step before they have the content to write.
 pub(crate) fn check_output(path: &Path, force: bool) -> Result<(), OutputError> {
-    if path.exists() && !force {
-        return Err(OutputError::FileExists {
-            path: path.to_path_buf(),
-        });
-    }
+    refuse_existing_file(path, force)?;
     let opened = if path.exists() {
         fs::OpenOptions::new().write(true).open(path)
     } else {
-        let directory = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        tempfile::tempfile_in(directory)
+        tempfile::tempfile_in(atomic_file::parent_directory(path))
     };
     opened.map(drop).map_err(|source| OutputError::WriteFile {
         path: path.to_path_buf(),
         source,
     })
+}
+
+fn refuse_existing_file(path: &Path, force: bool) -> Result<(), OutputError> {
+    if path.exists() && !force {
+        return Err(OutputError::FileExists {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn write_output(
@@ -67,11 +68,7 @@ pub(crate) fn write_output(
 ) -> Result<(), OutputError> {
     match out {
         Some(path) => {
-            if path.exists() && !force {
-                return Err(OutputError::FileExists {
-                    path: path.to_path_buf(),
-                });
-            }
+            refuse_existing_file(path, force)?;
             fs::write(path, content).map_err(|source| OutputError::WriteFile {
                 path: path.to_path_buf(),
                 source,
@@ -94,12 +91,6 @@ pub(crate) fn write_output(
 pub enum WriteLogError {
     #[error(transparent)]
     Output(#[from] OutputError),
-    #[error("cannot write '{}': {source}", path.display())]
-    WriteOutput {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
     #[error(
         "could not allocate a fallback file: did-pending-1.jsonl through did-pending-{max}.jsonl all exist; remove old pending files and retry"
     )]
@@ -119,14 +110,12 @@ pub(crate) fn write_log(
         return Ok(Some(path.to_path_buf()));
     }
 
-    if let Some(source) = source_path {
-        atomic_file::write(source, content.as_bytes()).map_err(|source_err| {
-            WriteLogError::WriteOutput {
-                path: source.to_path_buf(),
-                source: source_err,
-            }
+    if let Some(path) = source_path {
+        atomic_file::write(path, content.as_bytes()).map_err(|source| OutputError::WriteFile {
+            path: path.to_path_buf(),
+            source,
         })?;
-        return Ok(Some(source.to_path_buf()));
+        return Ok(Some(path.to_path_buf()));
     }
 
     Ok(None)
@@ -140,7 +129,7 @@ pub(crate) fn write_pending_log(content: &str) -> Result<PathBuf, WriteLogError>
         if path.exists() {
             continue;
         }
-        fs::write(&path, content).map_err(|source| WriteLogError::WriteOutput {
+        fs::write(&path, content).map_err(|source| OutputError::WriteFile {
             path: path.clone(),
             source,
         })?;

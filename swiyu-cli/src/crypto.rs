@@ -120,7 +120,6 @@ pub fn read_public_key_eddsa(path: &Path) -> CryptoResult<Ed25519VerifyingKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
 
     // Key files as written with ed25519-dalek 2 and p256 0.13, for the private key [7; 32].
     // Key stores in use contain files in exactly this format, so they must stay readable.
@@ -164,6 +163,7 @@ zk/ogsyxyYvFiW6kbDEcTi/0DdlqNlPm5FRF0y3+SG7O11x6kMahiIHAow==
             fs::read_to_string(&private_path).unwrap(),
             EDDSA_PRIVATE_PEM
         );
+        assert_eq!(read_private_key_eddsa(&private_path).unwrap(), key);
         assert_eq!(fs::read_to_string(&public_path).unwrap(), EDDSA_PUBLIC_PEM);
         assert_eq!(
             read_public_key_eddsa(&public_path).unwrap(),
@@ -186,6 +186,7 @@ zk/ogsyxyYvFiW6kbDEcTi/0DdlqNlPm5FRF0y3+SG7O11x6kMahiIHAow==
             fs::read_to_string(&private_path).unwrap(),
             ECDSA_PRIVATE_PEM
         );
+        assert_eq!(read_private_key_ecdsa(&private_path).unwrap(), key);
         assert_eq!(fs::read_to_string(&public_path).unwrap(), ECDSA_PUBLIC_PEM);
         assert_eq!(
             &read_public_key_ecdsa(&public_path).unwrap(),
@@ -225,66 +226,26 @@ zk/ogsyxyYvFiW6kbDEcTi/0DdlqNlPm5FRF0y3+SG7O11x6kMahiIHAow==
     }
 
     #[test]
-    fn ecdsa_private_key_roundtrip() {
-        let path = env::temp_dir().join("swiyu_test_ecdsa_private.pem");
-        let (key, _) = generate_ecdsa_key_pair();
-        write_private_key_ecdsa(&key, &path).unwrap();
-        let read_back = read_private_key_ecdsa(&path).unwrap();
-        assert_eq!(key.verifying_key(), read_back.verifying_key());
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn ecdsa_public_key_roundtrip() {
-        let path = env::temp_dir().join("swiyu_test_ecdsa_public.pem");
-        let (_, key) = generate_ecdsa_key_pair();
-        write_public_key_ecdsa(&key, &path).unwrap();
-        let read_back = read_public_key_ecdsa(&path).unwrap();
-        assert_eq!(key, read_back);
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn eddsa_private_key_roundtrip() {
-        let path = env::temp_dir().join("swiyu_test_eddsa_private.pem");
-        let (key, _) = generate_eddsa_key_pair();
-        write_private_key_eddsa(&key, &path).unwrap();
-        let read_back = read_private_key_eddsa(&path).unwrap();
-        assert_eq!(key.verifying_key(), read_back.verifying_key());
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn eddsa_public_key_roundtrip() {
-        let path = env::temp_dir().join("swiyu_test_eddsa_public.pem");
-        let (_, key) = generate_eddsa_key_pair();
-        write_public_key_eddsa(&key, &path).unwrap();
-        let read_back = read_public_key_eddsa(&path).unwrap();
-        assert_eq!(key, read_back);
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
     #[cfg(unix)]
     fn ecdsa_private_key_has_restricted_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let path = env::temp_dir().join("swiyu_test_ecdsa_private_perms.pem");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("private.pem");
         let (key, _) = generate_ecdsa_key_pair();
         write_private_key_ecdsa(&key, &path).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        let _ = fs::remove_file(&path);
     }
 
     #[test]
     #[cfg(unix)]
     fn eddsa_private_key_has_restricted_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let path = env::temp_dir().join("swiyu_test_eddsa_private_perms.pem");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("private.pem");
         let (key, _) = generate_eddsa_key_pair();
         write_private_key_eddsa(&key, &path).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        let _ = fs::remove_file(&path);
     }
 }

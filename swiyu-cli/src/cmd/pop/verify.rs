@@ -6,7 +6,7 @@ use serde_json::Value;
 use swiyu_core::key_id::{KeyId, KeyIdError, VerificationMethodId};
 use tracing::debug;
 
-use swiyu_core::did::{DID, DIDError};
+use swiyu_core::did::DID;
 use swiyu_core::diddoc::{DIDDocError, PublicKeyMultibase, VerificationRelationship};
 use swiyu_core::didlog::{DocumentError, VerifiedDIDLog};
 use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
@@ -86,8 +86,6 @@ pub enum VerifyPopError {
     NotFound(DID),
     #[error(transparent)]
     Input(#[from] InputError),
-    #[error(transparent)]
-    Did(#[from] DIDError),
     #[error(transparent)]
     DidDoc(#[from] DocumentError),
     #[error(transparent)]
@@ -439,6 +437,14 @@ mod tests {
         fs::read_to_string(&path).unwrap()
     }
 
+    // For claims that `pop create` does not write.
+    fn assertion_jwt(entry: &KeyStoreEntry, issuer: &str, iat: u64, exp: u64) -> String {
+        let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
+        let kid = format!("{}#assert-key-01", entry.did());
+        let payload = json!({ "iss": issuer, "iat": iat, "exp": exp, "nonce": "n" });
+        SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload)
+    }
+
     fn args(jwt: &str) -> VerifyPopArgs {
         VerifyPopArgs {
             jwt: Some(jwt.to_string()),
@@ -642,16 +648,13 @@ mod tests {
     #[test]
     fn iss_mismatch_for_fragment_kid_rejected() {
         let (_dir, store, entry) = make_store();
-        let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assert-key-01", entry.did());
         let now = unix_time::now();
-        let payload = json!({
-            "iss": "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
-            "iat": now,
-            "exp": now + 3600,
-            "nonce": "n",
-        });
-        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
+        let jwt = assertion_jwt(
+            &entry,
+            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com",
+            now,
+            now + 3600,
+        );
         let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(matches!(err, VerifyPopError::IssMismatch { .. }));
     }
@@ -659,16 +662,8 @@ mod tests {
     #[test]
     fn expired_jwt_is_rejected_by_default() {
         let (_dir, store, entry) = make_store();
-        let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assert-key-01", entry.did());
         let now = unix_time::now();
-        let payload = json!({
-            "iss": entry.did().to_string(),
-            "iat": now - 7200,
-            "exp": now - 3600,
-            "nonce": "n",
-        });
-        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
+        let jwt = assertion_jwt(&entry, &entry.did().to_string(), now - 7200, now - 3600);
         let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(matches!(err, VerifyPopError::Expired { .. }));
     }
@@ -676,16 +671,8 @@ mod tests {
     #[test]
     fn allow_expired_accepts_expired() {
         let (_dir, store, entry) = make_store();
-        let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assert-key-01", entry.did());
         let now = unix_time::now();
-        let payload = json!({
-            "iss": entry.did().to_string(),
-            "iat": now - 7200,
-            "exp": now - 3600,
-            "nonce": "n",
-        });
-        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
+        let jwt = assertion_jwt(&entry, &entry.did().to_string(), now - 7200, now - 3600);
         let mut a = args(&jwt);
         a.allow_expired = true;
         cmd_verify_pop(&store, a).expect("--allow-expired makes this pass");
@@ -694,16 +681,8 @@ mod tests {
     #[test]
     fn iat_in_future_is_rejected() {
         let (_dir, store, entry) = make_store();
-        let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
-        let kid = format!("{}#assert-key-01", entry.did());
         let now = unix_time::now();
-        let payload = json!({
-            "iss": entry.did().to_string(),
-            "iat": now + 3600,
-            "exp": now + 7200,
-            "nonce": "n",
-        });
-        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
+        let jwt = assertion_jwt(&entry, &entry.did().to_string(), now + 3600, now + 7200);
         let err = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(matches!(err, VerifyPopError::NotYetIssued { .. }));
     }
