@@ -240,7 +240,8 @@ impl TryFrom<&VerificationMethod> for VerifyingKey {
 /// Verifies a signature with the public key that the token carries in its header as `jwk`.
 ///
 /// `header` is the decoded JOSE header. This proves only that the signer has the private key, not
-/// who they are: anyone can put their own key in a header.
+/// who they are: anyone can put their own key in a header. Other header parameters are not checked,
+/// not even `crit`; parsing a [`CompactJws`] rejects a header with `crit`.
 ///
 /// ```
 /// # use std::error::Error;
@@ -323,13 +324,18 @@ pub enum CompactJwsError {
         #[source]
         source: serde_json::Error,
     },
+    /// The header has the parameter `crit`, which names extensions that a recipient must
+    /// understand. No such extension is supported.
+    #[error("header has `crit`, but no critical extension is supported")]
+    UnsupportedCriticalExtension,
 }
 
 /// A JWS in compact serialisation (`header.payload.signature`), split and
 /// decoded but not verified.
 ///
 /// Parsing checks the form only: three segments, base64url without
-/// padding, and a JSON object as header and as payload. The signature
+/// padding, and a JSON object as header and as payload. A header with
+/// `crit` is rejected, as no critical extension is supported. The signature
 /// is the caller's to verify, over [`Self::signing_input`].
 ///
 /// See the [module][self] for an example.
@@ -360,7 +366,7 @@ impl FromStr for CompactJws {
             });
         };
         Ok(Self {
-            header: decode_json_object("header", header_b64)?,
+            header: decode_json_header(header_b64)?,
             payload: decode_json_object("payload", payload_b64)?,
             signing_input: format!("{header_b64}.{payload_b64}"),
             signature: decode_base64("signature", signature_b64)?,
@@ -378,7 +384,17 @@ pub(crate) fn decode_header(text: &str) -> Result<Map<String, Value>, CompactJws
             got: segments.len(),
         });
     }
-    decode_json_object("header", segments[0])
+    decode_json_header(segments[0])
+}
+
+// RFC 7515, section 4.1.11: a JWS with a critical extension that the recipient does not support is
+// invalid.
+fn decode_json_header(encoded: &str) -> Result<Map<String, Value>, CompactJwsError> {
+    let header = decode_json_object("header", encoded)?;
+    if header.contains_key("crit") {
+        return Err(CompactJwsError::UnsupportedCriticalExtension);
+    }
+    Ok(header)
 }
 
 fn decode_base64(segment: &'static str, encoded: &str) -> Result<Vec<u8>, CompactJwsError> {
@@ -679,6 +695,20 @@ mod tests {
                 segment: "payload",
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn critical_extensions_are_rejected() {
+        let header = json!({ "alg": "ES256", "crit": ["x-unknown"], "x-unknown": true });
+        let text = compact(&header, &json!({}), &[0; 64]);
+        assert!(matches!(
+            text.parse::<CompactJws>(),
+            Err(CompactJwsError::UnsupportedCriticalExtension)
+        ));
+        assert!(matches!(
+            decode_header(&text),
+            Err(CompactJwsError::UnsupportedCriticalExtension)
         ));
     }
 

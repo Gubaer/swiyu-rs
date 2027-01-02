@@ -4,8 +4,13 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `CompactJwsError::UnsupportedCriticalExtension`.
+
 ### Changed
 
+- Parsing a `CompactJws`, a trust statement, a trust list or a status list rejects a header with `crit`, as RFC 7515 demands for extensions that are not supported.
 - Parsing a `PublicKeyMultibase` rejects a text of more than 11189 characters. A key of up to 8192 bytes never needs more.
 
 ## [0.9.0] - 2027-01-02
