@@ -11,7 +11,9 @@ use super::{
     KeyImportError, LogUpdate, LogUpdateArgs, LogUpdateError, NextKeyArgs, new_ecdsa_key,
     new_eddsa_key,
 };
-use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
+use crate::keystore::{
+    KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, PendingVersion, StagedKeys,
+};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
 
 // The doc comments are the help texts of `did rotate --role`.
@@ -59,6 +61,32 @@ pub enum RotateError {
     Update(#[from] LogUpdateError),
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
+    #[error(
+        "the new keys are saved, but could not be made the latest key store version: {source} — the DID log in '{}' already names them and was not uploaded; do not delete '{}': the next 'did rotate' or 'did deactivate' with this log puts the keys in place", log_path.display(), directory.display()
+    )]
+    KeysNotInPlace {
+        #[source]
+        source: KeyStoreError,
+        directory: PathBuf,
+        log_path: PathBuf,
+    },
+    #[error(
+        "the DID log was published, but the new keys could not be made the latest key store version: {source} — do not delete '{}': the next 'did rotate' or 'did deactivate' puts the keys in place", directory.display()
+    )]
+    PublishedKeysNotInPlace {
+        #[source]
+        source: KeyStoreError,
+        directory: PathBuf,
+    },
+    #[error(
+        "{publish_error} — in addition, the new keys could not be made the latest key store version: {source}; the DID log names them, so do not delete '{}': once the log is uploaded, the next 'did rotate' or 'did deactivate' puts the keys in place", directory.display()
+    )]
+    KeysNotInPlaceAfterFailedUpload {
+        publish_error: Box<LogUpdateError>,
+        #[source]
+        source: KeyStoreError,
+        directory: PathBuf,
+    },
 }
 
 pub fn cmd_rotate(store: &KeyStore, args: RotateArgs) -> Result<(), RotateError> {
@@ -108,7 +136,7 @@ fn rotate(
     // --- keys for the entry after this one ---
     let mut used_multikeys = update.used_multikeys();
     used_multikeys.push(PublicKeyMultibase::from(&new_authorized).to_string());
-    let next_keys = args.next_keys.prepare(&used_multikeys, update.out())?;
+    let mut next_keys = args.next_keys.prepare(&used_multikeys, update.out())?;
 
     // --- entry ---
     let rotation = KeyRotation {
@@ -125,22 +153,26 @@ fn rotate(
         &prev_authorized
     };
     update.rotate_keys(rotation, signing_key)?;
-    next_keys.save()?;
-    update.save()?;
 
-    // The keys are committed after the log is written and before it is
-    // published, so a failed upload leaves log and key store in step.
-    let key_store_entry = update.key_store_entry();
-    let new_version = key_store_entry.add_version(staged)?;
-    debug!("committed key store version {}", new_version);
-    let published_url = update.publish(connect)?;
+    // --- write the keys, then the log that names them ---
+    let mut pending = update.key_store_entry().prepare_version(staged)?;
+    let saved = next_keys
+        .save()
+        .map_err(RotateError::from)
+        .and_then(|()| Ok(update.save()?));
+    if let Err(error) = saved {
+        next_keys.report_unused();
+        return Err(error);
+    }
+    pending.keep();
+    let (new_version, published_url) = put_in_place_and_publish(&pending, &update, connect)?;
 
     println!("Updated DID: {}", update.did());
     println!("New versionId: {}", update.latest_entry().version_id());
     if let Some(path) = update.written_to() {
         println!("Saved DID log: {}", path.display());
     }
-    println!("Keystore hash: {}", key_store_entry.hash());
+    println!("Keystore hash: {}", update.key_store_entry().hash());
     println!("Keystore version: {new_version}");
     if args.end_pre_rotation {
         println!("Key pre-rotation ended");
@@ -151,6 +183,41 @@ fn rotate(
     }
 
     Ok(())
+}
+
+// Makes the new keys the latest key store version as soon as a log names them. That is the local
+// log, or without one the log in the registry: if the upload is interrupted, the next command tells
+// from the published log whether the new keys are in use.
+fn put_in_place_and_publish(
+    pending: &PendingVersion,
+    update: &LogUpdate,
+    connect: ConnectIdentifierRegistry,
+) -> Result<(u32, Option<String>), RotateError> {
+    if let Some(log_path) = update.written_to() {
+        let version = pending
+            .put_in_place()
+            .map_err(|source| RotateError::KeysNotInPlace {
+                source,
+                directory: pending.directory().to_path_buf(),
+                log_path: log_path.to_path_buf(),
+            })?;
+        return Ok((version, update.publish(connect)?));
+    }
+
+    // Also after a failed upload: the user has the log, in a fallback file, to upload it by hand.
+    let published = update.publish(connect);
+    match (pending.put_in_place(), published) {
+        (Ok(version), published) => Ok((version, published?)),
+        (Err(source), Ok(_)) => Err(RotateError::PublishedKeysNotInPlace {
+            source,
+            directory: pending.directory().to_path_buf(),
+        }),
+        (Err(source), Err(publish_error)) => Err(RotateError::KeysNotInPlaceAfterFailedUpload {
+            publish_error: Box::new(publish_error),
+            source,
+            directory: pending.directory().to_path_buf(),
+        }),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +316,8 @@ mod tests {
     use super::*;
     use crate::cmd::did::RegistryArgsError;
     use crate::cmd::did::deactivate::{DeactivateArgs, DeactivateError, cmd_deactivate};
+    #[cfg(unix)]
+    use crate::cmd::did::test_support::ReadOnly;
     use crate::cmd::did::test_support::{
         connect_mock, connect_without_credentials, create_did_with_next_keys, deactivate_did,
         local_rotate_args, local_update_args, mock_registry, only_entry, publishing_update_args,
@@ -259,11 +328,14 @@ mod tests {
         generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_eddsa,
         write_private_key_ecdsa, write_private_key_eddsa, write_public_key_eddsa,
     };
+    use crate::swiyu::SwiyuError;
     use serde_json::{Value, json};
     use std::fs;
+    use std::panic::{self, AssertUnwindSafe};
     use std::str::FromStr;
     use swiyu_core::did::DID;
     use swiyu_core::didlog::derive_key_hash;
+    use swiyu_registries::{AccessToken, IdentifierRegistryClient};
     use tempfile::TempDir;
 
     #[test]
@@ -897,5 +969,219 @@ mod tests {
         let roles = vec![RotateRole::Authentication, RotateRole::Assertion];
         rotate_did(&store, &log_path, roles);
         assert_eq!(entry.latest_version().unwrap(), 3);
+    }
+
+    // The directory of the only DID in the key store of `store_with_did`.
+    fn entry_directory(directory: &TempDir, store: &KeyStore) -> PathBuf {
+        let keys = directory.path().join("keys");
+        keys.join(only_entry(store).hash())
+    }
+
+    fn file_names(directory: &Path) -> Vec<String> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(directory).unwrap() {
+            names.push(entry.unwrap().file_name().into_string().unwrap());
+        }
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failing_key_store_leaves_the_log_unchanged() {
+        let (directory, store, log_path) = store_with_did();
+        let before = fs::read_to_string(&log_path).unwrap();
+        let read_only = ReadOnly::new(entry_directory(&directory, &store));
+        let args = local_rotate_args(&log_path, vec![RotateRole::All]);
+
+        let error = cmd_rotate(&store, args).unwrap_err();
+
+        assert!(matches!(error, RotateError::KeyStore(_)), "{error:?}");
+        assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
+        drop(read_only);
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failing_log_leaves_the_key_store_unchanged() {
+        let (directory, store, log_path) = store_with_did();
+        let log_directory = directory.path().join("logs");
+        fs::create_dir(&log_directory).unwrap();
+        let read_only_log = log_directory.join("did.jsonl");
+        fs::rename(&log_path, &read_only_log).unwrap();
+        let read_only = ReadOnly::new(log_directory);
+        let args = local_rotate_args(&read_only_log, vec![RotateRole::All]);
+
+        let error = cmd_rotate(&store, args).unwrap_err();
+
+        assert!(
+            matches!(error, RotateError::Update(LogUpdateError::WriteLog(_))),
+            "{error:?}"
+        );
+        assert_eq!(
+            file_names(&entry_directory(&directory, &store)),
+            ["0001", "did.txt"]
+        );
+        drop(read_only);
+        rotate_did(&store, &read_only_log, vec![RotateRole::All]);
+    }
+
+    // Turns the latest key store version back into what it was before the last step.
+    fn interrupt_last_rotation(directory: &TempDir, store: &KeyStore) -> PathBuf {
+        let entry_directory = entry_directory(directory, store);
+        let pending = entry_directory.join("0002.pending-Ab12Cd");
+        fs::rename(entry_directory.join("0002"), &pending).unwrap();
+        pending
+    }
+
+    #[test]
+    fn rotation_interrupted_after_the_log_was_written_is_finished_by_the_next_command() {
+        let (directory, store, log_path) = store_with_did();
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
+        let expected = only_entry(&store).load_eddsa(KeyRole::Authorized, None);
+        let pending = interrupt_last_rotation(&directory, &store);
+
+        rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
+
+        assert!(!pending.exists());
+        let entry = only_entry(&store);
+        assert_eq!(entry.all_versions().unwrap(), [1, 2, 3]);
+        assert_eq!(
+            entry.load_eddsa(KeyRole::Authorized, Some(2)).unwrap(),
+            expected.unwrap()
+        );
+    }
+
+    // Only the assertion key tells that the log already names the new keys.
+    #[test]
+    fn interrupted_rotation_of_one_key_is_finished_by_a_deactivation() {
+        let (directory, store, log_path) = store_with_did();
+        rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
+        interrupt_last_rotation(&directory, &store);
+
+        deactivate_did(&store, &log_path);
+
+        assert_eq!(only_entry(&store).all_versions().unwrap(), [1, 2]);
+    }
+
+    // Every role, because the keys that were not replaced are in the log anyway.
+    #[test]
+    fn rotation_interrupted_before_the_log_was_written_does_not_block_the_next_one() {
+        for role in RotateRole::value_variants() {
+            let (directory, store, log_path) = store_with_did();
+            let before = fs::read_to_string(&log_path).unwrap();
+            rotate_did(&store, &log_path, vec![*role]);
+            let pending = interrupt_last_rotation(&directory, &store);
+            fs::write(&log_path, before).unwrap();
+
+            rotate_did(&store, &log_path, vec![RotateRole::All]);
+            rotate_did(&store, &log_path, vec![RotateRole::All]);
+
+            assert!(pending.exists(), "keys are never deleted silently");
+            assert_eq!(only_entry(&store).all_versions().unwrap(), [1, 2, 3]);
+        }
+    }
+
+    // As with `--did` and without `--out`: the registry gets the only copy of the new log.
+    fn prepared_update_without_a_local_file(
+        store: &KeyStore,
+        log_path: &Path,
+        registry_url: String,
+    ) -> (LogUpdate, PendingVersion) {
+        let args = publishing_update_args(log_path, registry_url);
+        let mut update = LogUpdate::prepare(store, args).unwrap();
+        update.source_path = None;
+        let keys = StagedKeys::generate();
+        let rotation = KeyRotation {
+            authentication_key: Some(keys.authentication_public_key()),
+            assertion_key: Some(keys.assertion_public_key()),
+            update_key: Some(keys.authorized_public_key()),
+            next_update_keys: None,
+        };
+        let signing_key = update
+            .key_store_entry()
+            .load_eddsa(KeyRole::Authorized, None)
+            .unwrap();
+        update.rotate_keys(rotation, &signing_key).unwrap();
+        let mut pending = update.key_store_entry().prepare_version(keys).unwrap();
+        update.save().unwrap();
+        pending.keep();
+        (update, pending)
+    }
+
+    #[test]
+    fn keys_of_a_published_log_are_put_in_place() {
+        let (_directory, store, log_path) = store_with_did();
+        let server = mock_registry(200);
+        let (update, pending) =
+            prepared_update_without_a_local_file(&store, &log_path, server.uri());
+
+        let (version, url) = put_in_place_and_publish(&pending, &update, connect_mock).unwrap();
+
+        assert_eq!(version, 2);
+        assert!(url.is_some());
+        fs::write(&log_path, uploaded_log(&server)).unwrap();
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
+    }
+
+    fn connect_and_crash(
+        _registry_url: &str,
+    ) -> Result<(IdentifierRegistryClient, AccessToken), SwiyuError> {
+        panic!("the program stops during the upload");
+    }
+
+    // Nobody knows whether the registry got the log, so both must work: to go on with the old one
+    // and to go on with the new one.
+    #[test]
+    fn interrupted_upload_keeps_the_keys_and_does_not_block_the_did() {
+        for is_published in [false, true] {
+            let (_directory, store, log_path) = store_with_did();
+            let (update, pending) = prepared_update_without_a_local_file(
+                &store,
+                &log_path,
+                "https://identifier-reg.example".into(),
+            );
+            let crash = panic::catch_unwind(AssertUnwindSafe(|| {
+                put_in_place_and_publish(&pending, &update, connect_and_crash)
+            }));
+            assert!(crash.is_err());
+            drop(pending);
+            if is_published {
+                fs::write(&log_path, update.text()).unwrap();
+            }
+
+            rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
+
+            let entry = only_entry(&store);
+            let latest = if is_published { 3 } else { 2 };
+            assert_eq!(entry.latest_version().unwrap(), latest);
+            let is_kept = !entry.unfinished_versions().unwrap().is_empty();
+            assert_eq!(is_kept, !is_published);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keys_that_cannot_be_put_in_place_are_kept_and_named() {
+        let (directory, store, log_path) = store_with_did();
+        let server = mock_registry(200);
+        let (update, pending) =
+            prepared_update_without_a_local_file(&store, &log_path, server.uri());
+        let read_only = ReadOnly::new(entry_directory(&directory, &store));
+
+        let error = put_in_place_and_publish(&pending, &update, connect_mock).unwrap_err();
+
+        let pending_directory = pending.directory().to_path_buf();
+        drop(pending);
+        drop(read_only);
+        let message = error.to_string();
+        assert!(
+            message.contains(&pending_directory.display().to_string()),
+            "{message}"
+        );
+        fs::write(&log_path, uploaded_log(&server)).unwrap();
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
+        assert_eq!(only_entry(&store).all_versions().unwrap(), [1, 2, 3]);
     }
 }

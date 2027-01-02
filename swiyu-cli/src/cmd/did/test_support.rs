@@ -1,5 +1,9 @@
 // Fixtures shared by the tests of the `did` commands.
 
+#[cfg(unix)]
+use std::fs::{self, Permissions};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use reqwest::Client;
@@ -41,6 +45,30 @@ pub(crate) fn only_entry(store: &KeyStore) -> KeyStoreEntry {
     let entries = store.list().unwrap();
     assert_eq!(entries.len(), 1);
     store.lookup_by_hash(&entries[0].hash).unwrap().unwrap()
+}
+
+// Makes a directory read-only as long as this value lives.
+#[cfg(unix)]
+pub(crate) struct ReadOnly(PathBuf);
+
+#[cfg(unix)]
+impl ReadOnly {
+    pub(crate) fn new(directory: PathBuf) -> Self {
+        fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
+        // Root may write everywhere, which would make the tests pass for the wrong reason.
+        assert!(
+            tempfile::tempfile_in(&directory).is_err(),
+            "run the tests as an ordinary user"
+        );
+        Self(directory)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        fs::set_permissions(&self.0, Permissions::from_mode(0o700)).unwrap();
+    }
 }
 
 // Creates a DID without contacting the registry.

@@ -20,7 +20,7 @@ use p256::ecdsa::{SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingK
 use tracing::debug;
 
 use swiyu_core::did::DID;
-use swiyu_core::diddoc::PublicKeyMultibase;
+use swiyu_core::diddoc::{DIDDoc, PublicKeyMultibase, VerificationRelationship};
 use swiyu_core::didlog::{
     DIDLogEntry, DIDLogUpdateError, DIDLogVerifyError, DocumentError, KeyRotation, VerifiedDIDLog,
     derive_key_hash,
@@ -34,7 +34,9 @@ use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
 };
-use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
+use crate::keystore::{
+    DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys, UnfinishedState,
+};
 use crate::swiyu::{ConnectIdentifierRegistry, SwiyuError};
 use crate::terminal;
 
@@ -286,7 +288,8 @@ impl LogUpdate {
             .lookup(did)?
             .ok_or_else(|| LogUpdateError::KeyStoreMiss(did.clone()))?;
         debug!("key store entry hash {}", key_store_entry.hash());
-        warn_about_unfinished_versions(&key_store_entry)?;
+        finish_interrupted_rotation(&key_store_entry, &log)?;
+        warn_about_unfinished_versions(&key_store_entry.newer_unfinished_versions()?);
 
         Ok(Self {
             lines: loaded.raw_lines,
@@ -346,13 +349,7 @@ impl LogUpdate {
         let Some(relationship) = role.relationship() else {
             return Ok(());
         };
-        let key = VerifyingKey::EcdsaP256(*key);
-        let document = self.log.did_doc()?;
-        let is_named = document
-            .methods_for(relationship)
-            .into_iter()
-            .any(|method| VerifyingKey::try_from(method).is_ok_and(|named| named == key));
-        if is_named {
+        if names_key(&self.log.did_doc()?, relationship, key) {
             Ok(())
         } else {
             Err(LogUpdateError::KeptKeyNotInLog { role })
@@ -464,6 +461,51 @@ impl LogUpdate {
         }
         Ok(Some(self.did().log_url()))
     }
+}
+
+// The log was written, but its keys were not put in place: the program was killed in between, or
+// the last step failed. Whether the log was written can only be told from the log.
+fn finish_interrupted_rotation(
+    entry: &KeyStoreEntry,
+    log: &VerifiedDIDLog,
+) -> Result<(), LogUpdateError> {
+    for version in entry.unfinished_versions()? {
+        if version.state == UnfinishedState::Pending && names_all_keys(log, &version.load()?)? {
+            let number = entry.finish_version(&version)?;
+            eprintln!(
+                "note: finished an interrupted rotation: the keys this DID log names are now key store version {number}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn names_all_keys(log: &VerifiedDIDLog, keys: &StagedKeys) -> Result<bool, DocumentError> {
+    let authorized = PublicKeyMultibase::from(&keys.authorized_public_key()).to_string();
+    let document = log.did_doc()?;
+    Ok(log.update_keys().contains(&authorized)
+        && names_key(
+            &document,
+            VerificationRelationship::Authentication,
+            &keys.authentication_public_key(),
+        )
+        && names_key(
+            &document,
+            VerificationRelationship::AssertionMethod,
+            &keys.assertion_public_key(),
+        ))
+}
+
+fn names_key(
+    document: &DIDDoc,
+    relationship: VerificationRelationship,
+    key: &EcdsaVerifyingKey,
+) -> bool {
+    let key = VerifyingKey::EcdsaP256(*key);
+    document
+        .methods_for(relationship)
+        .into_iter()
+        .any(|method| VerifyingKey::try_from(method).is_ok_and(|named| named == key))
 }
 
 // The last way to hand over a log that could not be saved, so a closed stdout must not stop it.

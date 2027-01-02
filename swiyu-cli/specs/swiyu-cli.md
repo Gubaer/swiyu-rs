@@ -379,8 +379,8 @@ The `Published to registry:` line is omitted when `--no-publish` is given.
 2. Lists the business partner's identifier entries and picks the oldest one with status `NOT_INITIALIZED` (or the one named by `--entry-id`); with `--allocate`, POSTs to create a new one instead. The entry's `identifierRegistryUrl` becomes the DID's URL.
 3. Builds the genesis DID document from the public keys and the URL.
 4. Derives the SCID and constructs the full DID.
-5. Writes the next private keys to the `--next-key-out` files, if given, and then the initial DID log entry to `--out`.
-6. Commits the keys to the key store.
+5. Writes the next private keys to the `--next-key-out` files, if given, and commits the keys to the key store.
+6. Writes the initial DID log entry to `--out`, atomically. The keys come first, so that there is never a log without its keys. If the log cannot be written, the keys are removed from the key store again, and a note names the `--next-key-out` files to delete.
 7. **Unless `--no-publish`**: PUTs the DID log entry to the registry at the chosen
    identifier entry. On failure, the local files (DID log + keystore entry) are kept; the
    error message instructs the user to retry the upload manually.
@@ -492,16 +492,20 @@ log entry would have nowhere to go.
    - The final on-disk `versionId` is `"<n+1>-<entryHash>"`.
    - Signs with the *previous* authorized key: an entry is signed by the update keys active before it, so a new authorized key signs only the next entry. While key pre-rotation is active, the prepared key signs instead. The proof signs the whole entry without `proof`, `proofPurpose` is `assertionMethod`, and there is no challenge.
    - The extended log must pass the same verification as a fetched log before anything is written. This also catches a key store that does not match the log.
-5. Writes the next private keys to the `--next-key-out` files, if given.
+5. Writes the new key pairs to the key store as a [pending version](key-store.md#writing-a-version), and then the next private keys to the `--next-key-out` files, if given.
 6. If a local target is in scope (`--out`, or `--input`/default file with no `--out`), writes
    the resulting log atomically. With `--did` and no `--out`, this step is skipped.
-7. Commits the new key pairs to the key store at version `current+1`.
-8. (Unless `--no-publish`) PUTs the updated log to the SWIYU registry.
+7. Makes the pending version the latest key store version.
+8. (Unless `--no-publish`) PUTs the updated log to the SWIYU registry. If step 6 was skipped, this comes before step 7.
 
 #### Failure semantics
 
 If the key store lookup fails (DID not present, current authorized key unreadable), the
 command aborts before any file or registry write.
+
+If the new keys, a next key or the log cannot be written, the log and the key store stay unchanged. A note names the `--next-key-out` files that were already written; they have to be deleted before another attempt.
+
+If the program is killed after the log was written or published, or the new keys cannot be made the latest version then, they stay in the key store as a pending version. The next `did rotate` or `did deactivate` with this log puts them in place.
 
 If a local log file was written and the registry publish then fails, the local file holds the
 new entry; the error message instructs the user to retry manually.
@@ -763,7 +767,7 @@ The `kid` in the JWT header takes one of two shapes:
 
   1. **`--did <hash-or-did>`**: HTTPS fetch via the standard `didlog show` code path.
   2. **`--input <path>`**: read from the given local log file.
-  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `auth-key-NN` → Authentication, `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. If there is a newer [incomplete version](key-store.md#incomplete-versions), this is an error, because the key may already be replaced. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
+  3. **Default (no flag)**: look up the kid's DID in the local key store and take the role from the fragment, for the names swiyu-cli and the DID Toolbox use: `auth-key-NN` → Authentication, `assert-key-NN` → Assertion. The role's public key of the latest key store version is used. If there is a newer [incomplete or pending version](key-store.md#incomplete-versions), this is an error, because the key may already be replaced. Any other fragment is an error asking for `--did` or `--input`, which resolve the kid exactly through the DID document.
 
   In the DID document, the key must be referenced from `authentication` or `assertionMethod`.
 

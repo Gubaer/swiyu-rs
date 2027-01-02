@@ -68,7 +68,7 @@ pub fn parse_private_key_ecdsa(pem: &str) -> CryptoResult<EcdsaSigningKey> {
 /// Writes an ECDSA public key to a file in SPKI PEM format.
 pub fn write_public_key_ecdsa(key: &EcdsaVerifyingKey, path: &Path) -> CryptoResult<()> {
     let pem = key.to_public_key_pem(LineEnding::LF)?;
-    fs::write(path, pem.as_bytes())?;
+    atomic_file::write_public(path, pem.as_bytes())?;
     Ok(())
 }
 
@@ -107,7 +107,7 @@ pub fn parse_private_key_eddsa(pem: &str) -> CryptoResult<Ed25519SigningKey> {
 /// Writes an EdDSA public key to a file in SPKI PEM format.
 pub fn write_public_key_eddsa(key: &Ed25519VerifyingKey, path: &Path) -> CryptoResult<()> {
     let pem = key.to_public_key_pem(LineEnding::LF)?;
-    fs::write(path, pem.as_bytes())?;
+    atomic_file::write_public(path, pem.as_bytes())?;
     Ok(())
 }
 

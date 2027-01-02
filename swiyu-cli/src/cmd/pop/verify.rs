@@ -13,7 +13,7 @@ use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALG
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
 use crate::cmd::file::{self, InputError};
-use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
+use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError, UnfinishedState};
 use crate::terminal;
 use crate::unix_time;
 
@@ -330,7 +330,11 @@ fn resolve_via_keystore(
 
     let role = KeyRole::from_key_id(fragment)
         .ok_or_else(|| VerifyPopError::UnknownKeyId(kid.to_string()))?;
-    if let Some(version) = entry.newer_unfinished_versions()?.into_iter().next() {
+    let unfinished = entry
+        .newer_unfinished_versions()?
+        .into_iter()
+        .find(|version| version.state != UnfinishedState::Abandoned);
+    if let Some(version) = unfinished {
         return Err(VerifyPopError::KeyStoreUnfinished {
             role,
             directory: version.directory,
@@ -820,7 +824,10 @@ mod tests {
         let (dir, store, entry, log_path) = did_with_log();
         let role = KeyRole::Assertion;
         let jwt = produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600);
-        fs::create_dir(dir.path().join("keys").join(entry.hash()).join("0002")).unwrap();
+        let entry_directory = dir.path().join("keys").join(entry.hash());
+        fs::create_dir(entry_directory.join("0002.pending-Ab12Cd")).unwrap();
+        cmd_verify_pop(&store, args(&jwt)).expect("no log names these keys");
+        fs::create_dir(entry_directory.join("0002")).unwrap();
 
         let error = cmd_verify_pop(&store, args(&jwt)).unwrap_err();
         assert!(error.to_string().contains("--input"), "{error}");

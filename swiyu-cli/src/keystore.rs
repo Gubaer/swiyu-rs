@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use swiyu_core::did::{DID, DIDError};
+use tempfile::TempDir;
 use thiserror::Error;
 use tracing::debug;
 
@@ -34,12 +35,17 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use crate::atomic_file;
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, parse_private_key_ecdsa,
-    parse_private_key_eddsa, write_private_key_ecdsa, write_private_key_eddsa,
-    write_public_key_ecdsa, write_public_key_eddsa,
+    parse_private_key_eddsa, read_private_key_ecdsa, read_private_key_eddsa,
+    write_private_key_ecdsa, write_private_key_eddsa, write_public_key_ecdsa,
+    write_public_key_eddsa,
 };
 
 // Holds the DID of an entry, in the directory of the entry.
 const DID_FILE: &str = "did.txt";
+
+// Between the number and a random suffix in the directory names of pending versions, e.g.
+// `0002.pending-Ab12Cd`.
+const PENDING_MARKER: &str = ".pending-";
 
 #[derive(Debug, Error)]
 pub enum KeyStoreError {
@@ -112,6 +118,33 @@ impl StagedKeys {
         }
     }
 
+    fn read_from(directory: &Path) -> KeyStoreResult<Self> {
+        let path = |role| directory.join(key_file_name(role, true));
+        Ok(Self::from_parts(
+            read_private_key_eddsa(&path(KeyRole::Authorized))?,
+            read_private_key_ecdsa(&path(KeyRole::Authentication))?,
+            read_private_key_ecdsa(&path(KeyRole::Assertion))?,
+        ))
+    }
+
+    fn write_to(&self, directory: &Path) -> KeyStoreResult<()> {
+        let private = |role| directory.join(key_file_name(role, true));
+        let public = |role| directory.join(key_file_name(role, false));
+        write_private_key_eddsa(&self.authorized_signing, &private(KeyRole::Authorized))?;
+        write_public_key_eddsa(&self.authorized_verifying, &public(KeyRole::Authorized))?;
+        write_private_key_ecdsa(
+            &self.authentication_signing,
+            &private(KeyRole::Authentication),
+        )?;
+        write_public_key_ecdsa(
+            &self.authentication_verifying,
+            &public(KeyRole::Authentication),
+        )?;
+        write_private_key_ecdsa(&self.assertion_signing, &private(KeyRole::Assertion))?;
+        write_public_key_ecdsa(&self.assertion_verifying, &public(KeyRole::Assertion))?;
+        Ok(())
+    }
+
     /// Borrows the authorized EdDSA signing key. Used by code paths that need
     /// the signer directly (e.g. proof construction shared with `update`).
     pub fn authorized_signing(&self) -> &Ed25519SigningKey {
@@ -147,7 +180,7 @@ pub struct KeyStoreListEntry {
 ///
 /// Keys are loaded from disk on demand; constructing this type performs no I/O beyond what
 /// the lookup itself already did.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct KeyStoreEntry {
     // BLAKE3 hex prefix of the DID; names the entry's directory on disk.
     hash: String,
@@ -181,7 +214,7 @@ impl KeyStoreEntry {
     pub fn all_versions(&self) -> KeyStoreResult<Vec<u32>> {
         let mut versions = Vec::new();
         for version in self.version_numbers()? {
-            if self.is_complete(version)? {
+            if is_complete(&self.snapshot_dir(version))? {
                 versions.push(version);
             }
         }
@@ -192,22 +225,42 @@ impl KeyStoreEntry {
     }
 
     /// The versions that are not used because writing them was interrupted, sorted by number.
-    /// A DID log may name their keys, so they are neither changed nor deleted.
+    /// A DID log may name their keys, so they are never deleted.
     pub fn unfinished_versions(&self) -> KeyStoreResult<Vec<UnfinishedVersion>> {
         let mut unfinished = Vec::new();
-        for number in self.version_numbers()? {
-            if !self.is_complete(number)? {
-                unfinished.push(UnfinishedVersion {
-                    number,
-                    directory: self.snapshot_dir(number),
-                });
-            }
+        for entry in fs::read_dir(&self.entry_dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let directory = entry.path();
+            let (number, is_pending) = match name.split_once(PENDING_MARKER) {
+                Some((number, _)) => (parse_version_number(number), true),
+                None => (parse_version_number(name), false),
+            };
+            let Some(number) = number else {
+                continue;
+            };
+            let state = match (is_pending, is_complete(&directory)?) {
+                (true, true) => UnfinishedState::Pending,
+                (true, false) => UnfinishedState::Abandoned,
+                (false, false) => UnfinishedState::Incomplete,
+                (false, true) => continue,
+            };
+            unfinished.push(UnfinishedVersion {
+                number,
+                directory,
+                state,
+            });
         }
+        unfinished.sort_by(|a, b| a.directory.cmp(&b.directory));
         Ok(unfinished)
     }
 
-    /// The [unfinished versions][Self::unfinished_versions] after the latest complete one. While
-    /// there is one, the latest complete version may hold keys that are already replaced.
+    /// The [unfinished versions][Self::unfinished_versions] after the latest complete one. Unless
+    /// they are all [`Abandoned`][UnfinishedState::Abandoned], the latest complete version may
+    /// hold keys that are already replaced.
     pub fn newer_unfinished_versions(&self) -> KeyStoreResult<Vec<UnfinishedVersion>> {
         let latest = self.latest_version()?;
         let mut newer = self.unfinished_versions()?;
@@ -226,21 +279,6 @@ impl KeyStoreEntry {
         }
         numbers.sort_unstable();
         Ok(numbers)
-    }
-
-    // Whether none of the key files is missing or empty. A crash can leave an empty file.
-    fn is_complete(&self, version: u32) -> KeyStoreResult<bool> {
-        for role in KeyRole::ALL {
-            for private in [true, false] {
-                match fs::metadata(self.key_path(version, role, private)) {
-                    Ok(metadata) if metadata.len() > 0 => {}
-                    Ok(_) => return Ok(false),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-                    Err(error) => return Err(error.into()),
-                }
-            }
-        }
-        Ok(true)
     }
 
     /// Returns the PEM content of the public key for `role` at `version` (latest if `None`).
@@ -293,48 +331,47 @@ impl KeyStoreEntry {
         Ok(parse_private_key_ecdsa(&pem)?)
     }
 
-    /// Writes a new snapshot version with `staged` and returns its version number.
+    /// Writes a new version with `staged` and returns its version number.
     ///
-    /// Its number is one above the highest in use, be that version complete or not. Takes ownership of `staged` so the
-    /// in-memory private keys are dropped immediately after the files are written.
+    /// Use [`prepare_version`][Self::prepare_version] instead if a DID log is written that names
+    /// the new keys.
     pub fn add_version(&self, staged: StagedKeys) -> KeyStoreResult<u32> {
-        let next = self.version_numbers()?.last().copied().unwrap_or(0) + 1;
-        self.write_snapshot(next, staged)?;
-        Ok(next)
+        self.prepare_version(staged)?.put_in_place()
     }
 
-    fn write_snapshot(&self, version: u32, staged: StagedKeys) -> KeyStoreResult<()> {
-        let private = true;
-        let public = false;
-        write_private_key_eddsa(
-            &staged.authorized_signing,
-            &self.key_path(version, KeyRole::Authorized, private),
-        )?;
-        write_public_key_eddsa(
-            &staged.authorized_verifying,
-            &self.key_path(version, KeyRole::Authorized, public),
-        )?;
-        write_private_key_ecdsa(
-            &staged.authentication_signing,
-            &self.key_path(version, KeyRole::Authentication, private),
-        )?;
-        write_public_key_ecdsa(
-            &staged.authentication_verifying,
-            &self.key_path(version, KeyRole::Authentication, public),
-        )?;
-        write_private_key_ecdsa(
-            &staged.assertion_signing,
-            &self.key_path(version, KeyRole::Assertion, private),
-        )?;
-        write_public_key_ecdsa(
-            &staged.assertion_verifying,
-            &self.key_path(version, KeyRole::Assertion, public),
-        )?;
-        debug!(
-            "wrote key store version: {}",
-            self.snapshot_dir(version).display()
-        );
-        Ok(())
+    /// Writes `staged` to disk without making it a version yet. Takes ownership of `staged` so
+    /// the in-memory private keys are dropped immediately after the files are written.
+    pub fn prepare_version(&self, staged: StagedKeys) -> KeyStoreResult<PendingVersion> {
+        let prefix = format!("{:04}{PENDING_MARKER}", self.next_version()?);
+        let directory = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(&self.entry_dir)?;
+        staged.write_to(directory.path())?;
+        atomic_file::sync_directory(&self.entry_dir);
+        debug!("wrote new keys to {}", directory.path().display());
+        Ok(PendingVersion {
+            entry: self.clone(),
+            directory,
+        })
+    }
+
+    /// Makes an [unfinished version][Self::unfinished_versions] the latest version and returns its
+    /// new number. For a complete one whose keys the DID log names.
+    pub fn finish_version(&self, version: &UnfinishedVersion) -> KeyStoreResult<u32> {
+        self.put_in_place(&version.directory)
+    }
+
+    fn put_in_place(&self, directory: &Path) -> KeyStoreResult<u32> {
+        let version = self.next_version()?;
+        atomic_file::rename_directory(directory, &self.snapshot_dir(version))?;
+        debug!("put key store version {version} in place");
+        Ok(version)
+    }
+
+    // One above the highest number in use, be that version complete or not, so that no existing
+    // directory is written to.
+    fn next_version(&self) -> KeyStoreResult<u32> {
+        Ok(self.version_numbers()?.last().copied().unwrap_or(0) + 1)
     }
 
     fn read_pem(
@@ -362,10 +399,29 @@ impl KeyStoreEntry {
     }
 
     fn key_path(&self, version: u32, role: KeyRole, private: bool) -> PathBuf {
-        let visibility = if private { "private" } else { "public" };
         self.snapshot_dir(version)
-            .join(format!("{role}-{visibility}.pem"))
+            .join(key_file_name(role, private))
     }
+}
+
+// Whether none of the key files is missing or empty. A crash can leave an empty file.
+fn is_complete(directory: &Path) -> KeyStoreResult<bool> {
+    for role in KeyRole::ALL {
+        for private in [true, false] {
+            match fs::metadata(directory.join(key_file_name(role, private))) {
+                Ok(metadata) if metadata.len() > 0 => {}
+                Ok(_) => return Ok(false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn key_file_name(role: KeyRole, private: bool) -> String {
+    let visibility = if private { "private" } else { "public" };
+    format!("{role}-{visibility}.pem")
 }
 
 fn parse_version_number(name: &str) -> Option<u32> {
@@ -383,6 +439,58 @@ pub struct UnfinishedVersion {
     pub number: u32,
     /// The directory with the keys that were written.
     pub directory: PathBuf,
+    /// How far writing it got.
+    pub state: UnfinishedState,
+}
+
+/// How far writing an [`UnfinishedVersion`] got, and thus whether a DID log may name its keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnfinishedState {
+    /// It was interrupted before all keys were saved. The DID log is written later, so none names
+    /// these keys.
+    Abandoned,
+    /// All keys are there, and a DID log may name them. Only the last step is missing, see
+    /// [`KeyStoreEntry::finish_version`].
+    Pending,
+    /// A numbered version with missing or empty key files. Earlier releases wrote the DID log
+    /// first, so a log may name its keys.
+    Incomplete,
+}
+
+impl UnfinishedVersion {
+    /// Loads the keys. Fails if one is missing.
+    pub fn load(&self) -> KeyStoreResult<StagedKeys> {
+        StagedKeys::read_from(&self.directory)
+    }
+}
+
+/// New keys that are safely on disk, but not a version of the key store yet, returned by
+/// [`KeyStoreEntry::prepare_version`].
+///
+/// For a DID log that names new keys: prepare the version, write the log, call
+/// [`keep`][Self::keep], then [`put_in_place`][Self::put_in_place]. Whatever fails, the keys of
+/// every log exist. Without `keep`, the keys are deleted when this value is dropped.
+#[derive(Debug)]
+pub struct PendingVersion {
+    entry: KeyStoreEntry,
+    directory: TempDir,
+}
+
+impl PendingVersion {
+    /// The directory with the keys.
+    pub fn directory(&self) -> &Path {
+        self.directory.path()
+    }
+
+    /// Keeps the keys from now on, whatever happens. Call it as soon as a DID log may name them.
+    pub fn keep(&mut self) {
+        self.directory.disable_cleanup(true);
+    }
+
+    /// Makes the keys the latest version and returns its number.
+    pub fn put_in_place(&self) -> KeyStoreResult<u32> {
+        self.entry.put_in_place(self.directory.path())
+    }
 }
 
 /// Persists key pairs for generated DIDs on disk.
@@ -433,6 +541,9 @@ impl KeyStore {
     /// The keys are written into a `0001/` snapshot subdirectory under the entry directory
     /// derived from `did`.
     ///
+    /// Call it before the DID log is written, so that the keys of every log exist. If it fails,
+    /// nothing is left in the key store.
+    ///
     /// # Errors
     ///
     /// Returns [`KeyStoreError::AlreadyExists`] if an entry for this DID already exists.
@@ -451,8 +562,17 @@ impl KeyStore {
             did: did.clone(),
             entry_dir,
         };
-        entry.write_snapshot(1, staged)?;
-        atomic_file::write(&entry.entry_dir.join(DID_FILE), did_str.as_bytes())?;
+        atomic_file::create_directory(&entry.entry_dir)?;
+        // The DID comes last: an entry without it is not listed.
+        let written = entry.add_version(staged).and_then(|_| {
+            atomic_file::write(&entry.entry_dir.join(DID_FILE), did_str.as_bytes())?;
+            Ok(())
+        });
+        if let Err(error) = written {
+            // Reported is what went wrong first, not that the rest could not be removed.
+            let _ = fs::remove_dir_all(&entry.entry_dir);
+            return Err(error);
+        }
         Ok(entry)
     }
 
@@ -895,6 +1015,7 @@ mod tests {
         let unfinished = [UnfinishedVersion {
             number: 2,
             directory: incomplete,
+            state: UnfinishedState::Incomplete,
         }];
         assert_eq!(entry.unfinished_versions().unwrap(), unfinished);
         assert_eq!(entry.newer_unfinished_versions().unwrap(), unfinished);
@@ -918,5 +1039,64 @@ mod tests {
         entry.add_version(StagedKeys::generate()).unwrap();
         fs::write(entry.entry_dir.join("0002/assertion-public.pem"), "").unwrap();
         assert_eq!(entry.latest_version().unwrap(), 1);
+    }
+
+    #[test]
+    fn prepared_version_is_used_once_it_is_in_place() {
+        let (_dir, store) = temp_store();
+        let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
+        let keys = StagedKeys::generate();
+        let new_key = keys.authorized_public_key();
+
+        let pending = entry.prepare_version(keys).unwrap();
+        assert_eq!(entry.all_versions().unwrap(), [1]);
+        let unfinished = entry.unfinished_versions().unwrap();
+        assert_eq!(unfinished.len(), 1);
+        assert_eq!(unfinished[0].directory, pending.directory());
+        assert_eq!(unfinished[0].state, UnfinishedState::Pending);
+        let prepared = unfinished[0].load().unwrap();
+        assert_eq!(prepared.authorized_public_key(), new_key);
+
+        assert_eq!(pending.put_in_place().unwrap(), 2);
+        drop(pending);
+        let latest = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
+        assert_eq!(latest.verifying_key(), new_key);
+        assert!(entry.unfinished_versions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn prepared_version_is_deleted_unless_it_is_kept() {
+        let (_dir, store) = temp_store();
+        let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
+
+        drop(entry.prepare_version(StagedKeys::generate()).unwrap());
+        assert!(entry.unfinished_versions().unwrap().is_empty());
+
+        let mut pending = entry.prepare_version(StagedKeys::generate()).unwrap();
+        pending.keep();
+        let directory = pending.directory().to_path_buf();
+        drop(pending);
+        assert_eq!(entry.unfinished_versions().unwrap().len(), 1);
+
+        fs::remove_file(directory.join("assertion-public.pem")).unwrap();
+        let unfinished = entry.unfinished_versions().unwrap();
+        assert_eq!(unfinished[0].state, UnfinishedState::Abandoned);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn private_keys_are_readable_only_by_the_owner_also_while_they_are_pending() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, store) = temp_store();
+        let entry = store.commit(StagedKeys::generate(), &test_did()).unwrap();
+        let pending = entry.prepare_version(StagedKeys::generate()).unwrap();
+
+        for directory in [pending.directory(), &entry.snapshot_dir(1)] {
+            for role in KeyRole::ALL {
+                let path = directory.join(key_file_name(role, true));
+                let mode = fs::metadata(path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+        }
     }
 }

@@ -26,7 +26,7 @@ pub fn cmd_list(store: &KeyStore) -> Result<(), KeyStoreError> {
 pub fn cmd_versions(store: &KeyStore, target: &DIDTarget) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
     let versions = entry.all_versions()?;
-    warn_about_unfinished_versions(&entry)?;
+    warn_about_unfinished_versions(&entry.unfinished_versions()?);
     debug!(
         "entry {} has {} version(s) on disk",
         entry.hash(),
@@ -68,7 +68,7 @@ pub fn cmd_show(
 ) -> Result<(), KeyStoreError> {
     let entry = store.lookup_target(target)?;
     if version.is_none() {
-        warn_about_unfinished_versions(&entry)?;
+        warn_about_unfinished_versions(&entry.newer_unfinished_versions()?);
     }
     match role {
         Some(key_role) => {
@@ -108,7 +108,7 @@ pub fn cmd_export(
     let entry = store.lookup_target(target)?;
     file::check_output(&out, force)?;
     if version.is_none() {
-        warn_about_unfinished_versions(&entry)?;
+        warn_about_unfinished_versions(&entry.newer_unfinished_versions()?);
     }
     let visibility = if private { "private" } else { "public" };
     debug!("exporting {} {} key to {}", role, visibility, out.display());

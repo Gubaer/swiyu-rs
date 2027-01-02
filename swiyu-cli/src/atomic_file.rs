@@ -23,7 +23,7 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     persist(NamedTempFile::new_in(directory)?, path, contents)
 }
 
-/// Like [`write`], but for contents that are not secret: on Unix a new file gets the usual
+/// Like [`write()`], but for contents that are not secret: on Unix a new file gets the usual
 /// permissions (the umask applies) and an existing one keeps its own. The parent directory must
 /// exist.
 pub fn write_public(path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -55,8 +55,8 @@ pub fn parent_directory(path: &Path) -> &Path {
     }
 }
 
-// Like `fs::create_dir_all`, but flushes every new directory's entry in its parent to disk.
-fn create_directory(directory: &Path) -> io::Result<()> {
+/// Like [`fs::create_dir_all`], but flushes every new directory's entry in its parent to disk.
+pub fn create_directory(directory: &Path) -> io::Result<()> {
     if directory.is_dir() {
         return Ok(());
     }
@@ -73,10 +73,17 @@ fn create_directory(directory: &Path) -> io::Result<()> {
     }
 }
 
+/// Renames a directory within its parent directory and flushes the new name to disk.
+pub fn rename_directory(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)?;
+    sync_directory(parent_directory(to));
+    Ok(())
+}
+
 // Flushes the names of the files in `directory`, e.g. after a rename. The file is already in place
 // and some file systems do not support this, so a failure is not reported.
 #[cfg(unix)]
-fn sync_directory(directory: &Path) {
+pub(crate) fn sync_directory(directory: &Path) {
     if let Ok(handle) = File::open(directory) {
         let _ = handle.sync_all();
     }
@@ -84,12 +91,12 @@ fn sync_directory(directory: &Path) {
 
 // Windows cannot flush a directory.
 #[cfg(not(unix))]
-fn sync_directory(_: &Path) {}
+pub(crate) fn sync_directory(_: &Path) {}
 
 /// Writes `contents` to `path` and flushes them to disk. Fails if the file
 /// already exists.
 ///
-/// Unlike [`write`], it does not create the parent directory: `path` may be on
+/// Unlike [`write()`], it does not create the parent directory: `path` may be on
 /// a removable drive, and if that is not mounted, the file must not end up on
 /// another one. On Unix the file has mode 0600 from the moment it exists.
 pub fn write_new(path: &Path, contents: &[u8]) -> io::Result<()> {

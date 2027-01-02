@@ -101,6 +101,7 @@ impl NextKeyArgs {
         Ok(NextKeys {
             generated,
             public_keys,
+            saved: Vec::new(),
         })
     }
 }
@@ -125,6 +126,8 @@ fn resolve_directory(path: &Path) -> io::Result<PathBuf> {
 pub(super) struct NextKeys {
     generated: Vec<(Ed25519SigningKey, PathBuf)>,
     public_keys: Vec<Ed25519VerifyingKey>,
+    // The files `save` wrote.
+    saved: Vec<PathBuf>,
 }
 
 impl NextKeys {
@@ -143,15 +146,27 @@ impl NextKeys {
 
     // Writes the generated private keys. Must come before the log is written: a published hash
     // without its key makes the DID unchangeable.
-    pub(super) fn save(&self) -> Result<(), NextKeyError> {
+    pub(super) fn save(&mut self) -> Result<(), NextKeyError> {
         for (key, path) in &self.generated {
             write_new_private_key_eddsa(key, path).map_err(|source| NextKeyError::WriteKey {
                 path: path.clone(),
                 source,
             })?;
             debug!("wrote a next private key to {}", path.display());
+            self.saved.push(path.clone());
         }
         Ok(())
+    }
+
+    // For a command that fails before it writes the log. The user has to delete the files, because
+    // another attempt does not overwrite them.
+    pub(super) fn report_unused(&self) {
+        for path in &self.saved {
+            eprintln!(
+                "note: no DID log was written, so the next private key in '{}' is not needed; delete this file before you try again",
+                path.display()
+            );
+        }
     }
 
     pub(super) fn print_summary(&self) {
@@ -195,7 +210,7 @@ mod tests {
             public_keys: vec![spare_path],
         };
 
-        let next_keys = args.prepare(&[], None).unwrap();
+        let mut next_keys = args.prepare(&[], None).unwrap();
         for key_out in &key_outs {
             assert!(!key_out.exists(), "nothing is written before save()");
         }

@@ -55,7 +55,7 @@ pub(crate) fn create_pop_jwt(
     ttl: NonZeroU64,
 ) -> Result<String, PopJwtError> {
     if version.is_none() {
-        warn_about_unfinished_versions(entry)?;
+        warn_about_unfinished_versions(&entry.newer_unfinished_versions()?);
     }
     let (kid, signer) = resolve_role(entry, role, version, input)?;
 

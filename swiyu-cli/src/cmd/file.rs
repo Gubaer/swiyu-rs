@@ -106,7 +106,11 @@ pub(crate) fn write_log(
     force: bool,
 ) -> Result<Option<PathBuf>, OutputError> {
     if let Some(path) = out {
-        write_output(content, Some(path), force)?;
+        refuse_existing_file(path, force)?;
+        replace_log(path, content).map_err(|source| OutputError::WriteFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
         return Ok(Some(path.to_path_buf()));
     }
 
@@ -119,6 +123,17 @@ pub(crate) fn write_log(
     }
 
     Ok(None)
+}
+
+// Leaves either the old or the new log, never a truncated one.
+fn replace_log(path: &Path, content: &str) -> io::Result<()> {
+    match fs::metadata(path) {
+        // For example /dev/stdout, which cannot be replaced.
+        Ok(metadata) if !metadata.is_file() => fs::write(path, content),
+        // A symbolic link stays one.
+        Ok(_) => atomic_file::write_public(&fs::canonicalize(path)?, content.as_bytes()),
+        Err(_) => atomic_file::write_public(path, content.as_bytes()),
+    }
 }
 
 // Recovery path when a registry publish fails and there is no local log file
@@ -226,5 +241,22 @@ mod tests {
             write_pending_log(directory.path(), "content"),
             Err(WriteLogError::PendingExhausted { .. })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_goes_to_the_target_of_a_symbolic_link() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target.jsonl");
+        let link = directory.path().join("link.jsonl");
+        fs::write(&target, "before").unwrap();
+        symlink(&target, &link).unwrap();
+
+        write_log("after", None, Some(&link), true).unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "after");
     }
 }

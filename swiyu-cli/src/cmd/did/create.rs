@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::slice;
 
 use tracing::debug;
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::cmd::block_on;
 use crate::cmd::file::{self, OutputError};
-use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
+use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, ConnectIdentifierRegistry, SwiyuError};
 
 pub struct CreateArgs {
@@ -109,7 +109,7 @@ fn create(
     let staged = prepare_keys(&args)?;
     let authorized_multikey = PublicKeyMultibase::from(&staged.authorized_public_key()).to_string();
     debug!("authorized multikey: {}", authorized_multikey);
-    let next_keys = args
+    let mut next_keys = args
         .next_keys
         .prepare(slice::from_ref(&authorized_multikey), Some(&args.out))?;
 
@@ -155,15 +155,19 @@ fn create(
     let real_did_str = real_did.to_string();
     debug!("DID: {}", real_did_str);
 
-    // --- write the next key, then the DID log that commits to it ---
+    // --- write the keys, then the DID log that names them ---
     let line = log.to_string();
-    next_keys.save()?;
-    file::write_output(&line, Some(&args.out), args.force)?;
-    debug!("wrote DID log to {}", args.out.display());
-
-    // --- commit keys to key store ---
-    let entry = store.commit(staged, real_did)?;
-    debug!("committed keys to key store (hash: {})", entry.hash());
+    let saved = next_keys
+        .save()
+        .map_err(CreateError::from)
+        .and_then(|()| save_keys_and_log(store, staged, &log, &args.out, args.force));
+    let entry = match saved {
+        Ok(entry) => entry,
+        Err(error) => {
+            next_keys.report_unused();
+            return Err(error);
+        }
+    };
 
     // --- publish to the registry entry, unless --no-publish ---
     let published_url = if let Some(registry_entry) = &registry_entry
@@ -200,6 +204,25 @@ fn create(
 }
 
 // --- helpers ---
+
+// The keys come first: a log without its keys would be a DID that nobody can change, while keys
+// without a log are of no use, but do no harm.
+fn save_keys_and_log(
+    store: &KeyStore,
+    staged: StagedKeys,
+    log: &VerifiedDIDLog,
+    out: &Path,
+    force: bool,
+) -> Result<KeyStoreEntry, CreateError> {
+    let entry = store.commit(staged, log.did())?;
+    debug!("committed keys to key store (hash: {})", entry.hash());
+    if let Err(error) = file::write_log(&log.to_string(), None, Some(out), force) {
+        store.remove(log.did())?;
+        return Err(error.into());
+    }
+    debug!("wrote DID log to {}", out.display());
+    Ok(entry)
+}
 
 // The identifier entry the new DID goes into, with the registry it belongs to.
 struct RegistryEntry {
@@ -289,6 +312,8 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+    #[cfg(unix)]
+    use crate::cmd::did::test_support::ReadOnly;
     use crate::cmd::did::test_support::{
         IDENTIFIER, PARTNER_ID, connect_mock, mock_registry, offline_create_args,
         requested_methods, store_and_log_path, store_with_did, uploaded_log,
@@ -652,5 +677,39 @@ mod tests {
         }
 
         created_did(&store, log_path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failing_key_store_leaves_no_log() {
+        let (directory, store, log_path) = store_and_log_path();
+        let read_only = ReadOnly::new(directory.path().join("keys"));
+
+        let error = cmd_create(&store, offline_create_args(&log_path)).unwrap_err();
+
+        assert!(matches!(error, CreateError::KeyStore(_)), "{error:?}");
+        assert!(!log_path.exists());
+        drop(read_only);
+    }
+
+    // The log has no directory to go to. `check_output` finds this earlier, except if the
+    // directory disappears in between.
+    #[test]
+    fn failing_log_leaves_no_keys() {
+        let (directory, store, _) = store_and_log_path();
+        let log_path = directory.path().join("missing").join("did.jsonl");
+        let staged = StagedKeys::generate();
+        let genesis = Genesis {
+            did: DID::from_log_url("https://identifier-reg.example/api/v1/did/1").unwrap(),
+            authentication_key: staged.authentication_public_key(),
+            assertion_key: staged.assertion_public_key(),
+            next_update_keys: vec![],
+        };
+        let log = VerifiedDIDLog::create(genesis, staged.authorized_signing()).unwrap();
+
+        let error = save_keys_and_log(&store, staged, &log, &log_path, false).unwrap_err();
+
+        assert!(matches!(error, CreateError::Output(_)), "{error:?}");
+        assert!(!store.exists(log.did()));
     }
 }
