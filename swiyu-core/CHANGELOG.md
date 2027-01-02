@@ -2,6 +2,16 @@
 
 All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `PublicKeyMultibase` implements `From<&ed25519_dalek::VerifyingKey>`.
+
+### Changed
+
+- A `publicKeyMultibase` that is not a string is a `DIDDocError::InvalidFieldType` instead of a `DIDDocError::MissingField`.
+
 ## [0.9.0] - 2027-01-02
 
 ### Added

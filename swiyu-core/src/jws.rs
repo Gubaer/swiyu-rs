@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn verification_method_with_a_multikey_gives_an_ed25519_key() {
         let signing = Ed25519SigningKey::from_bytes(&ED25519_SEED);
-        let multibase = PublicKeyMultibase::from_ed25519_bytes(signing.verifying_key().as_bytes());
+        let multibase = PublicKeyMultibase::from(&signing.verifying_key());
         let method = ed25519_method(PublicKey::Multibase(multibase));
         assert_eq!(
             VerifyingKey::try_from(&method).unwrap(),

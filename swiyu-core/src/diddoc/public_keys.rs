@@ -671,6 +671,14 @@ impl fmt::Display for PublicKeyMultibase {
     }
 }
 
+/// Encodes an Ed25519 public key like
+/// [`from_ed25519_bytes`][PublicKeyMultibase::from_ed25519_bytes].
+impl From<&Ed25519VerifyingKey> for PublicKeyMultibase {
+    fn from(key: &Ed25519VerifyingKey) -> Self {
+        Self::from_ed25519_bytes(key.as_bytes())
+    }
+}
+
 /// Decodes an Ed25519 multikey: the Ed25519 multicodec identifier (`0xed 0x01`)
 /// followed by the 32-byte raw public key.
 impl TryFrom<&PublicKeyMultibase> for Ed25519VerifyingKey {
@@ -739,7 +747,7 @@ mod tests {
     #[test]
     fn ed25519_multikey_decodes_to_the_encoded_key() {
         let key = Ed25519SigningKey::from_bytes(&[7u8; 32]).verifying_key();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(key.as_bytes()).to_string();
+        let multikey = PublicKeyMultibase::from(&key).to_string();
 
         let multibase = PublicKeyMultibase::from_str(&multikey).unwrap();
         let expected_bytes = [&MULTICODEC_ED25519[..], key.as_bytes()].concat();

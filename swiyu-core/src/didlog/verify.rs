@@ -772,9 +772,7 @@ mod tests {
     // optional `expires` is present, the optional `created` is not.
     fn genesis_entry_with_optional_proof_fields() -> (Value, DID) {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-        let multikey =
-            PublicKeyMultibase::from_ed25519_bytes(signing_key.verifying_key().as_bytes())
-                .to_string();
+        let multikey = PublicKeyMultibase::from(&signing_key.verifying_key()).to_string();
         let (mut entry, scid) =
             finish_genesis_entry(unsigned_genesis_entry(&multikey), &signing_key);
         strip_proof_slot(&mut entry);
@@ -953,8 +951,7 @@ mod tests {
     #[test]
     fn proof_by_a_key_outside_the_update_keys_is_rejected() {
         let stranger = SigningKey::from_bytes(&[8u8; 32]);
-        let multikey =
-            PublicKeyMultibase::from_ed25519_bytes(stranger.verifying_key().as_bytes()).to_string();
+        let multikey = PublicKeyMultibase::from(&stranger.verifying_key()).to_string();
         let error = verify_with_proof_field(
             "verificationMethod",
             json!(format!("did:key:{multikey}#{multikey}")),
@@ -1009,9 +1006,7 @@ mod tests {
 
     fn update_key(seed: u8) -> UpdateKey {
         let signing_key = SigningKey::from_bytes(&[seed; 32]);
-        let multikey =
-            PublicKeyMultibase::from_ed25519_bytes(signing_key.verifying_key().as_bytes())
-                .to_string();
+        let multikey = PublicKeyMultibase::from(&signing_key.verifying_key()).to_string();
         UpdateKey {
             signing_key,
             multikey,
