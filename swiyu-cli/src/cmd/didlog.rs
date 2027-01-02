@@ -578,4 +578,25 @@ mod tests {
             Err(LogError::Verification(_))
         ));
     }
+
+    #[test]
+    fn valid_log_of_another_did_is_rejected() {
+        let log = DIDLog::from_str(ROTATED_LOG).unwrap();
+        let did = log.did().unwrap().unwrap();
+        // Differs only in the SCID.
+        let other_did = did.to_string().replacen(
+            did.scid().unwrap(),
+            "Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            1,
+        );
+        let other_did = DID::from_str(&other_did).unwrap();
+
+        assert!(verify_loaded_log(log.clone(), Some(&did)).is_ok());
+        assert!(matches!(
+            verify_loaded_log(log, Some(&other_did)),
+            Err(LogError::Verification(
+                DIDLogVerifyError::DidIdentifierMismatch { .. }
+            ))
+        ));
+    }
 }

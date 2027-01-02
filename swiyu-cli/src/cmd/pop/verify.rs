@@ -399,7 +399,8 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
-    use crate::cmd::did::test_support::deactivate_did;
+    use crate::cmd::did::RotateRole;
+    use crate::cmd::did::test_support::{deactivate_did, rotate_did};
     use crate::cmd::pop::create::{CreatePopArgs, cmd_create_pop};
     use crate::cmd::pop::test_support::did_with_log;
     use crate::crypto::generate_eddsa_key_pair;
@@ -835,5 +836,87 @@ mod tests {
         let mut with_log = args(&jwt);
         with_log.input = Some(log_path);
         cmd_verify_pop(&store, with_log).expect("the log tells which key is current");
+    }
+
+    fn args_with_log(jwt: &str, log_path: &Path) -> VerifyPopArgs {
+        VerifyPopArgs {
+            input: Some(log_path.to_path_buf()),
+            ..args(jwt)
+        }
+    }
+
+    #[test]
+    fn pop_signed_with_a_replaced_authorized_key_is_rejected() {
+        let (_dir, store, entry, log_path) = did_with_log();
+        let jwt = produce_jwt(&store, &entry, None, KeyRole::Authorized, "n", 3600);
+        cmd_verify_pop(&store, args_with_log(&jwt, &log_path)).expect("the key is in use");
+
+        rotate_did(&store, &log_path, vec![RotateRole::Authorized]);
+
+        assert!(matches!(
+            cmd_verify_pop(&store, args_with_log(&jwt, &log_path)),
+            Err(VerifyPopError::MultikeyNotInUpdateKeys { .. })
+        ));
+    }
+
+    #[test]
+    fn pop_signed_with_a_replaced_key_of_the_did_document_is_rejected() {
+        for (role, rotated) in [
+            (KeyRole::Assertion, RotateRole::Assertion),
+            (KeyRole::Authentication, RotateRole::Authentication),
+        ] {
+            let (_dir, store, entry, log_path) = did_with_log();
+            let jwt = produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600);
+            cmd_verify_pop(&store, args(&jwt)).expect("the key is in use");
+
+            rotate_did(&store, &log_path, vec![rotated]);
+
+            assert!(matches!(
+                cmd_verify_pop(&store, args(&jwt)),
+                Err(VerifyPopError::SignatureInvalid)
+            ));
+            // The id of the key is not used again, so the log tells it is gone.
+            assert!(matches!(
+                cmd_verify_pop(&store, args_with_log(&jwt, &log_path)),
+                Err(VerifyPopError::VerificationMethodMissing(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn pop_is_rejected_with_the_log_of_another_did() {
+        let (_dir, store, entry, log_path) = did_with_log();
+        let (_other_dir, _other_store, _other_entry, other_log_path) = did_with_log();
+
+        for role in [KeyRole::Assertion, KeyRole::Authentication] {
+            let jwt = produce_jwt(&store, &entry, Some(&log_path), role, "n", 3600);
+            assert!(matches!(
+                cmd_verify_pop(&store, args_with_log(&jwt, &other_log_path)),
+                Err(VerifyPopError::DidMismatch { .. })
+            ));
+        }
+        let jwt = produce_jwt(&store, &entry, None, KeyRole::Authorized, "n", 3600);
+        assert!(matches!(
+            cmd_verify_pop(&store, args_with_log(&jwt, &other_log_path)),
+            Err(VerifyPopError::MultikeyNotInUpdateKeys { .. })
+        ));
+    }
+
+    // The signature is right, but the log does not list a key with this id.
+    #[test]
+    fn kid_that_is_not_in_the_did_document_is_rejected() {
+        let (_dir, store, entry, log_path) = did_with_log();
+        let signing_key = entry.load_ecdsa(KeyRole::Assertion, None).unwrap();
+        let now = unix_time::now();
+        let payload = json!({
+            "iss": entry.did().to_string(), "iat": now, "exp": now + 3600, "nonce": "n"
+        });
+        let kid = format!("{}#assert-key-99", entry.did());
+        let jwt = SigningKey::EcdsaP256(signing_key).sign_compact(&kid, &payload);
+
+        match cmd_verify_pop(&store, args_with_log(&jwt, &log_path)) {
+            Err(VerifyPopError::VerificationMethodMissing(missing)) => assert_eq!(missing, kid),
+            other => panic!("expected VerificationMethodMissing, got {other:?}"),
+        }
     }
 }
