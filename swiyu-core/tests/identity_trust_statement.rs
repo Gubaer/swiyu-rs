@@ -15,6 +15,7 @@
 
 use std::str::FromStr;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use swiyu_core::DID;
 use swiyu_core::didlog::{DIDLog, IssuerSignatureError, VerifiedDIDLog};
 use swiyu_core::truststatement::{IdentityTrustStatement, RegistryId, ValidityPeriod};
@@ -40,45 +41,45 @@ fn issuer_log() -> VerifiedDIDLog {
 fn real_statement_is_parsed() {
     let statement = statement();
 
-    assert_eq!(statement.envelope.issuer().to_string(), ISSUER);
+    assert_eq!(statement.envelope().issuer().to_string(), ISSUER);
     assert_eq!(
-        statement.envelope.kid.to_string(),
+        statement.envelope().kid().to_string(),
         format!("{ISSUER}#trust-statement-issuer-int-prod-assertion-01")
     );
     assert_eq!(
-        statement.envelope.profile_version,
+        statement.envelope().profile_version(),
         "swiss-profile-trust:1.0.0"
     );
     assert_eq!(
-        statement.sub.to_string(),
+        statement.subject().to_string(),
         "did:webvh:QmdPxnNc9MzGYZ6qcHuvi8YpDVYWW7mmefnCTPcKapNEL5:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5f8a3c95-1772-4ebf-ada0-c88bafb258e1"
     );
     assert_eq!(
-        statement.envelope.jti,
+        statement.envelope().jti(),
         "4c2026fb-954d-4c29-ae02-d030bd35e5e8"
     );
     assert_eq!(
-        statement.envelope.validity,
+        statement.envelope().validity(),
         ValidityPeriod {
             iat: 1796209749,
             nbf: Some(1796209749),
             exp: 1811930949,
         }
     );
-    assert_eq!(statement.entity_name.default, "Beta Credential Service");
-    assert!(statement.entity_name.localized.is_empty());
-    assert!(statement.is_state_actor);
+    assert_eq!(statement.entity_name().default, "Beta Credential Service");
+    assert!(statement.entity_name().localized.is_empty());
+    assert!(statement.is_state_actor());
     assert_eq!(
-        statement.registry_ids,
+        statement.registry_ids(),
         vec![RegistryId {
             type_: "UID".into(),
             value: "CHE-444.796.174".into()
         }]
     );
-    assert_eq!(statement.status.type_(), None);
-    assert_eq!(statement.status.idx(), 23);
+    assert_eq!(statement.status().type_(), None);
+    assert_eq!(statement.status().idx(), 23);
     assert_eq!(
-        statement.status.uri(),
+        statement.status().uri(),
         "https://status-reg.trust-infra.swiyu-int.admin.ch/api/v1/statuslist/68e099e5-9794-48be-af52-24505c4ed830.jwt"
     );
 }
@@ -86,17 +87,28 @@ fn real_statement_is_parsed() {
 #[test]
 fn real_statement_signature_verifies_with_the_issuer_key() {
     statement()
-        .envelope
+        .envelope()
         .verify_signature(&issuer_log())
         .expect("the issuer signed the statement");
 }
 
 #[test]
-fn altered_signing_input_does_not_verify() {
-    let mut envelope = statement().envelope;
-    envelope.signing_input.push('A');
+fn altered_statement_does_not_verify() {
+    let segments: Vec<&str> = STATEMENT.trim().split('.').collect();
+    let [header, payload, signature] = segments[..] else {
+        panic!("the fixture is a compact JWS");
+    };
+    let payload = String::from_utf8(URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+    let altered_payload = payload.replace("Beta Credential Service", "Another Service");
+    let altered_payload = URL_SAFE_NO_PAD.encode(altered_payload);
+
+    let statement: IdentityTrustStatement = format!("{header}.{altered_payload}.{signature}")
+        .parse()
+        .unwrap();
+
+    assert_eq!(statement.entity_name().default, "Another Service");
     assert!(matches!(
-        envelope.verify_signature(&issuer_log()),
+        statement.envelope().verify_signature(&issuer_log()),
         Err(IssuerSignatureError::SignatureMismatch)
     ));
 }

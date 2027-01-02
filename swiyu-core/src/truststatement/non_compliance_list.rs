@@ -16,14 +16,10 @@ pub const NON_COMPLIANCE_TRUST_LIST_TYP: &str = "swiyu-non-compliance-trust-list
 ///
 /// Parsing does not verify the list, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct NonComplianceTrustList {
-    /// The parts all statements have: issuer, validity period and signature.
-    pub envelope: StatementEnvelope,
-    /// The actors on the list. See [`entry_of`][Self::entry_of] to look one up.
-    pub non_compliant_actors: Vec<NonCompliantActor>,
-    /// Where to check whether the statement has been revoked.
-    pub status: StatusListPointer,
+    envelope: StatementEnvelope,
+    non_compliant_actors: Vec<NonCompliantActor>,
+    status: StatusListPointer,
 }
 
 /// An entry of a [`NonComplianceTrustList`].
@@ -40,6 +36,21 @@ pub struct NonCompliantActor {
 }
 
 impl NonComplianceTrustList {
+    /// The parts all statements have: issuer, validity period and signature.
+    pub fn envelope(&self) -> &StatementEnvelope {
+        &self.envelope
+    }
+
+    /// The actors on the list. See [`entry_of`][Self::entry_of] to look one up.
+    pub fn non_compliant_actors(&self) -> &[NonCompliantActor] {
+        &self.non_compliant_actors
+    }
+
+    /// Where to check whether the statement has been revoked.
+    pub fn status(&self) -> &StatusListPointer {
+        &self.status
+    }
+
     /// The entry of `did`; `None` if it is not on the list.
     pub fn entry_of(&self, did: &DID) -> Option<&NonCompliantActor> {
         let did = did.to_string();

@@ -272,8 +272,8 @@ fn verify_one<'s>(
             format!(
                 "purpose {}/{PURPOSE_NAME_MAX_CHARS}, description \
                  {}/{PURPOSE_DESCRIPTION_MAX_CHARS} characters; credential types named",
-                statement.purpose_name.longest_text_chars(),
-                statement.purpose_description.longest_text_chars(),
+                statement.purpose_name().longest_text_chars(),
+                statement.purpose_description().longest_text_chars(),
             ),
         )),
         TrustStatement::VerificationAuthorization(statement) => Some(content_check(
@@ -310,8 +310,8 @@ fn check_compliance(
     context: &mut VerifyContext,
 ) -> Result<Check, VerifyError> {
     let checks = check_envelope(
-        &list.envelope,
-        Some(&list.status),
+        list.envelope(),
+        Some(list.status()),
         trust_issuer,
         now,
         context,
@@ -494,7 +494,7 @@ fn trust_markers(
         match report.statement {
             TrustStatement::Identity(_) => identity.push(report),
             TrustStatement::VerificationQuery(statement) => {
-                if scope.is_none_or(|scope| scope == statement.request.scope) {
+                if scope.is_none_or(|scope| scope == statement.request().scope) {
                     queries.push(report);
                 }
             }
@@ -544,8 +544,8 @@ fn protected_types(
     }
     let checked = fetch_protected_issuance_list(client).and_then(|list| {
         let checks = check_envelope(
-            &list.envelope,
-            Some(&list.status),
+            list.envelope(),
+            Some(list.status()),
             trust_issuer,
             now,
             context,
@@ -553,7 +553,7 @@ fn protected_types(
         Ok((list, checks))
     });
     let problem = match checked {
-        Ok((list, checks)) if checks.passed() => return Some(list.vct_values),
+        Ok((list, checks)) if checks.passed() => return Some(list.vct_values().to_vec()),
         Ok(_) => "it is not valid; see 'swiyu-cli trust protected-issuance'".to_string(),
         Err(error) => error.to_string(),
     };
@@ -569,22 +569,22 @@ fn valid_details(reports: &[&Report<'_>], protected_types: Option<&[String]>) ->
         let statement_details = match report.statement {
             TrustStatement::Identity(_) => Vec::new(),
             TrustStatement::VerificationQuery(statement) => {
-                vec![format!("scope {}", statement.request.scope)]
+                vec![format!("scope {}", statement.request().scope)]
             }
             TrustStatement::VerificationAuthorization(statement) => statement
-                .authorized_fields
+                .authorized_fields()
                 .iter()
                 .map(|field| format!("may request {field}"))
                 .collect(),
             TrustStatement::IssuanceAuthorization(statement) => {
-                let is_protected =
-                    protected_types.is_none_or(|types| types.contains(&statement.vct));
+                let is_protected = protected_types
+                    .is_none_or(|types| types.iter().any(|vct| vct == statement.vct()));
                 let remark = if is_protected {
                     ""
                 } else {
                     " (not a protected type, needs no authorization)"
                 };
-                vec![format!("may issue {}{remark}", statement.vct)]
+                vec![format!("may issue {}{remark}", statement.vct())]
             }
         };
         for detail in statement_details {
@@ -624,11 +624,11 @@ fn print_report(number: usize, report: &Report<'_>) {
     terminal::print_line(&format!(
         "#{number}  {} ({})",
         StatementType::from(statement).title(),
-        statement.envelope().profile_version
+        statement.envelope().profile_version()
     ));
     println!(
         "  iat (issued at):    {}",
-        unix_time::iso8601(statement.envelope().validity.iat)
+        unix_time::iso8601(statement.envelope().validity().iat)
     );
     if report.subject_check.is_none() {
         terminal::print_line(&format!(
@@ -647,14 +647,14 @@ fn print_report(number: usize, report: &Report<'_>) {
         TrustStatement::Identity(statement) => {
             terminal::print_line(&format!(
                 "  entity name:        {}",
-                statement.entity_name.default
+                statement.entity_name().default
             ));
-            for (language_tag, name) in &statement.entity_name.localized {
+            for (language_tag, name) in &statement.entity_name().localized {
                 terminal::print_line(&format!("                      {language_tag}: {name}"));
             }
             println!(
                 "  state actor:        {}",
-                if statement.is_state_actor {
+                if statement.is_state_actor() {
                     "yes"
                 } else {
                     "no"
@@ -665,26 +665,26 @@ fn print_report(number: usize, report: &Report<'_>) {
         TrustStatement::VerificationQuery(statement) => {
             terminal::print_line(&format!(
                 "  purpose:            {}",
-                statement.purpose_name.default
+                statement.purpose_name().default
             ));
             terminal::print_line(&format!(
                 "  scope:              {}",
-                statement.request.scope
+                statement.request().scope
             ));
             ("valid", "invalid")
         }
         TrustStatement::VerificationAuthorization(statement) => {
             terminal::print_line(&format!(
                 "  authorized fields:  {}",
-                statement.authorized_fields.join(", ")
+                statement.authorized_fields().join(", ")
             ));
             ("valid", "invalid")
         }
         TrustStatement::IssuanceAuthorization(statement) => {
-            terminal::print_line(&format!("  may issue:          {}", statement.vct));
+            terminal::print_line(&format!("  may issue:          {}", statement.vct()));
             terminal::print_line(&format!(
                 "  credential name:    {}",
-                statement.vct_name.default
+                statement.vct_name().default
             ));
             ("valid", "invalid")
         }

@@ -28,7 +28,7 @@ fn real_lists_are_parsed() {
         panic!("expected the protected issuance trust list");
     };
     assert_eq!(
-        protected.vct_values,
+        protected.vct_values(),
         [
             "https://trust-reg.trust-infra.swiyu-int.admin.ch/api/v1/vc-schema/betaid-sdjwt",
             "urn:vct:ch.admin.bcs.betaid"
@@ -38,7 +38,7 @@ fn real_lists_are_parsed() {
     let TrustList::NonCompliance(non_compliance) = list(NON_COMPLIANCE) else {
         panic!("expected the non-compliance trust list");
     };
-    assert!(non_compliance.non_compliant_actors.is_empty());
+    assert!(non_compliance.non_compliant_actors().is_empty());
 }
 
 #[test]

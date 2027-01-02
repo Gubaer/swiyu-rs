@@ -18,19 +18,34 @@ pub const PROTECTED_VERIFICATION_AUTHORIZATION_TYP: &str =
 ///
 /// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct ProtectedVerificationAuthorization {
-    /// The parts all statements have: issuer, validity period and signature.
-    pub envelope: StatementEnvelope,
-    /// The DID of the verifier.
-    pub sub: DID,
-    /// The names of the protected fields.
-    pub authorized_fields: Vec<String>,
-    /// Where to check whether the statement has been revoked.
-    pub status: StatusListPointer,
+    envelope: StatementEnvelope,
+    sub: DID,
+    authorized_fields: Vec<String>,
+    status: StatusListPointer,
 }
 
 impl ProtectedVerificationAuthorization {
+    /// The parts all statements have: issuer, validity period and signature.
+    pub fn envelope(&self) -> &StatementEnvelope {
+        &self.envelope
+    }
+
+    /// The DID of the verifier.
+    pub fn subject(&self) -> &DID {
+        &self.sub
+    }
+
+    /// The names of the protected fields.
+    pub fn authorized_fields(&self) -> &[String] {
+        &self.authorized_fields
+    }
+
+    /// Where to check whether the statement has been revoked.
+    pub fn status(&self) -> &StatusListPointer {
+        &self.status
+    }
+
     /// Checks only that the statement names at least one field, as the Trust Protocol requires.
     ///
     /// Does not verify the signature, the issuer, the validity period or the revocation status. A

@@ -124,7 +124,7 @@ pub(crate) fn check_envelope(
     Ok(EnvelopeChecks {
         issuer: issuer_check,
         signature: signature_check,
-        freshness: check_freshness(&envelope.validity, now),
+        freshness: check_freshness(&envelope.validity(), now),
         status: status_check,
     })
 }
@@ -146,7 +146,7 @@ fn verify_signature(
 ) -> Result<Check, TrustError> {
     let issuer = load_issuer_log(envelope.issuer(), &mut context.issuer_logs)?;
     Ok(match envelope.verify_signature(issuer) {
-        Ok(()) => Check::Ok(format!("valid (kid: {})", envelope.kid)),
+        Ok(()) => Check::Ok(format!("valid (kid: {})", envelope.kid())),
         Err(error) => Check::Fail(error.to_string()),
     })
 }
@@ -284,8 +284,10 @@ mod tests {
     };
     use super::*;
     use crate::crypto::generate_ecdsa_key_pair;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use p256::ecdsa::SigningKey;
     use serde_json::{Value, json};
+    use swiyu_core::truststatement::{IDENTITY_TRUST_STATEMENT_TYP, IdentityTrustStatement};
 
     fn window(not_before: Option<u64>, expires: u64) -> ValidityPeriod {
         ValidityPeriod {
@@ -320,10 +322,10 @@ mod tests {
     #[test]
     fn issuer_is_taken_from_the_kid() {
         let statement = statement(json!({}));
-        assert!(check_issuer(&statement.envelope, &did(ISSUER)).passed());
+        assert!(check_issuer(statement.envelope(), &did(ISSUER)).passed());
         assert!(matches!(
             check_issuer(
-                &statement.envelope,
+                statement.envelope(),
                 &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com")
             ),
             Check::Fail(_)
@@ -346,7 +348,7 @@ mod tests {
     #[test]
     fn signature_of_a_wrong_length_fails_the_check() {
         let (_key, mut context) = trusted_issuer();
-        let check = verify_signature(&statement(json!({})).envelope, &mut context).unwrap();
+        let check = verify_signature(statement(json!({})).envelope(), &mut context).unwrap();
         assert_eq!(
             check.message(),
             "signature bytes are not a valid ES256 signature"
@@ -357,10 +359,23 @@ mod tests {
     #[test]
     fn statement_signed_with_a_key_the_issuer_does_not_declare_fails_the_check() {
         let (key, mut context) = trusted_issuer();
-        let mut statement = signed_statement("https://status.example.com", &key);
-        statement.envelope.kid.fragment = "assert-key-02".into();
+        let statement = signed_statement("https://status.example.com", &key);
+        let (_, payload) = statement
+            .envelope()
+            .signing_input()
+            .split_once('.')
+            .unwrap();
+        let payload = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        let header = json!({
+            "typ": IDENTITY_TRUST_STATEMENT_TYP,
+            "profile_version": "swiss-profile-trust:1.0.0",
+            "alg": "ES256",
+            "kid": format!("{ISSUER}#assert-key-02"),
+        });
+        let statement: IdentityTrustStatement =
+            signed_jwt(&header, &payload, &key).parse().unwrap();
 
-        let check = verify_signature(&statement.envelope, &mut context).unwrap();
+        let check = verify_signature(statement.envelope(), &mut context).unwrap();
 
         assert!(matches!(check, Check::Fail(_)), "{check:?}");
     }

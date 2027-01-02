@@ -168,8 +168,8 @@ fn warn_about_same_scope(trust_registry_url: Option<String>, request: &VqpsSubmi
                 let message = format!(
                     "warning: there is already an active vqPS with the scope '{}': {} (expires {})",
                     request.scope,
-                    statement.envelope.jti,
-                    unix_time::iso8601(statement.envelope.validity.exp)
+                    statement.envelope().jti(),
+                    unix_time::iso8601(statement.envelope().validity().exp)
                 );
                 eprintln!("{}", terminal::escape(&message));
             }
@@ -195,7 +195,7 @@ fn find_same_scope(
     for jwt in jwts {
         // A malformed statement does not matter here; `trust lookup` reports it.
         if let Ok(statement) = jwt.parse::<VerificationQueryPublicStatement>()
-            && statement.request.scope == request.scope
+            && statement.request().scope == request.scope
         {
             same_scope.push(statement);
         }
@@ -237,9 +237,9 @@ fn published_jwt<'s>(
                 source,
             })?;
     for (claim, is_equal) in [
-        ("sub", statement.sub == request.sub),
-        ("scope", statement.request.scope == request.scope),
-        ("query", statement.request.query.raw == request.query.raw),
+        ("sub", *statement.subject() == request.sub),
+        ("scope", statement.request().scope == request.scope),
+        ("query", statement.request().query.raw == request.query.raw),
     ] {
         if !is_equal {
             return Err(VqpsError::PublishedContentDiffers {
@@ -377,7 +377,7 @@ mod tests {
         let same_scope = find_same_scope(&client(&server), &request()).unwrap();
 
         assert_eq!(same_scope.len(), 1);
-        assert_eq!(same_scope[0].request.scope, SCOPE);
+        assert_eq!(same_scope[0].request().scope, SCOPE);
     }
 
     // Submits and waits against a registry that answers the status requests with `status_answers`.

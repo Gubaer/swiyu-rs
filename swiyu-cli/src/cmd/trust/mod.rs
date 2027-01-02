@@ -224,7 +224,7 @@ fn parse_statements(
     for (index, jwt) in jwts.iter().enumerate() {
         statements.push(parse_statement(statement_type, index, jwt)?);
     }
-    statements.sort_by_key(|statement| Reverse(statement.envelope().validity.iat));
+    statements.sort_by_key(|statement| Reverse(statement.envelope().validity().iat));
 
     let scopes: Vec<Option<String>> = statements
         .iter()

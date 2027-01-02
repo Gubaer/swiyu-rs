@@ -32,7 +32,7 @@ fn real_verification_authorization_is_parsed() {
         panic!("expected a verification authorization");
     };
     assert_eq!(
-        statement.authorized_fields,
+        statement.authorized_fields(),
         ["personal_administrative_number"]
     );
     assert_eq!(statement.check_content_rules(), Ok(()));
@@ -43,9 +43,9 @@ fn real_issuance_authorization_is_parsed() {
     let TrustStatement::IssuanceAuthorization(statement) = statement(ISSUANCE) else {
         panic!("expected an issuance authorization");
     };
-    assert_eq!(statement.vct, "urn:vct:ch.admin.bcs-intg.betaid");
-    assert_eq!(statement.vct_name.default, "Beta-ID");
-    let reason = statement.reason.as_ref().unwrap();
+    assert_eq!(statement.vct(), "urn:vct:ch.admin.bcs-intg.betaid");
+    assert_eq!(statement.vct_name().default, "Beta-ID");
+    let reason = statement.reason().unwrap();
     assert_eq!(
         reason.localized["en-GB"],
         "Official exhibitor at Beta-ID for testing purposes"

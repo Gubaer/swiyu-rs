@@ -37,6 +37,62 @@ pub enum StatementVerifyError {
     Content(#[from] StatementContentError),
 }
 
+/// A trust statement that passed all checks of [`TrustStatement::verify`], the only way to get one.
+///
+/// Take this type instead of a [`TrustStatement`] in a function that relies on the content: the
+/// compiler then makes sure that the statement was verified.
+///
+/// "Verified" means at the time `now` that was passed to `verify`. The statement can expire or be
+/// revoked later, so verify it again instead of keeping the result for long.
+///
+/// Some things are not checked, for example whether the statement is about the DID you are
+/// interested in. See [`TrustStatement::verify`] for the list, and the [module][super] for an
+/// example.
+#[derive(Debug, Clone)]
+pub struct VerifiedTrustStatement {
+    statement: TrustStatement,
+}
+
+impl VerifiedTrustStatement {
+    /// The statement that was verified.
+    pub fn statement(&self) -> &TrustStatement {
+        &self.statement
+    }
+}
+
+/// A trust list that passed all checks of [`TrustList::verify`], the only way to get one.
+///
+/// Take this type instead of a [`TrustList`] in a function that relies on the content: the
+/// compiler then makes sure that the list was verified.
+///
+/// "Verified" means at the time `now` that was passed to `verify`. The list can expire, be revoked
+/// or be replaced by a newer one later, so fetch and verify it again instead of keeping the result
+/// for long. See [`TrustList::verify`] for what is not checked.
+///
+/// ```
+/// use swiyu_core::DID;
+/// use swiyu_core::truststatement::{TrustList, VerifiedTrustList};
+///
+/// /// `None` if `list` is not the list of bad actors.
+/// fn is_bad_actor(list: &VerifiedTrustList, did: &DID) -> Option<bool> {
+///     match list.list() {
+///         TrustList::NonCompliance(list) => Some(list.entry_of(did).is_some()),
+///         TrustList::ProtectedIssuance(_) => None,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct VerifiedTrustList {
+    list: TrustList,
+}
+
+impl VerifiedTrustList {
+    /// The list that was verified.
+    pub fn list(&self) -> &TrustList {
+        &self.list
+    }
+}
+
 impl StatementEnvelope {
     /// Verifies that `issuer` signed the statement.
     ///
@@ -68,6 +124,8 @@ impl TrustStatement {
     /// Verifies that the statement can be trusted: its issuer and signature, its validity period,
     /// its status, and the rules for its content.
     ///
+    /// Consumes the statement. To show a statement that fails a check, clone it before.
+    ///
     /// - `issuer` is the verified log of the DID **you** trust to issue such statements. Do not
     ///   load the log of the DID that the statement names as its issuer: anyone can create a DID
     ///   and sign statements with it.
@@ -85,19 +143,19 @@ impl TrustStatement {
     ///
     /// Returns a [`StatementVerifyError`] for the first check that fails.
     pub fn verify(
-        &self,
+        self,
         issuer: &VerifiedDIDLog,
         status_list: Option<&VerifiedStatusList>,
         now: u64,
-    ) -> Result<(), StatementVerifyError> {
+    ) -> Result<VerifiedTrustStatement, StatementVerifyError> {
         verify_statement(self.envelope(), self.status(), issuer, status_list, now)?;
-        match self {
+        match &self {
             Self::Identity(_) => {}
             Self::VerificationQuery(statement) => statement.check_content_rules()?,
             Self::VerificationAuthorization(statement) => statement.check_content_rules()?,
             Self::IssuanceAuthorization(statement) => statement.check_content_rules()?,
         }
-        Ok(())
+        Ok(VerifiedTrustStatement { statement: self })
     }
 }
 
@@ -106,24 +164,28 @@ impl TrustList {
     /// status.
     ///
     /// The parameters are the same as for [`TrustStatement::verify`], except that a trust list
-    /// always has a status.
+    /// always has a status. Like that method, it consumes its input.
+    ///
+    /// Not checked: whether the list is the newest one, and whether it is of the type you
+    /// expect.
     ///
     /// # Errors
     ///
     /// Returns a [`StatementVerifyError`] for the first check that fails.
     pub fn verify(
-        &self,
+        self,
         issuer: &VerifiedDIDLog,
         status_list: &VerifiedStatusList,
         now: u64,
-    ) -> Result<(), StatementVerifyError> {
+    ) -> Result<VerifiedTrustList, StatementVerifyError> {
         verify_statement(
             self.envelope(),
             Some(self.status()),
             issuer,
             Some(status_list),
             now,
-        )
+        )?;
+        Ok(VerifiedTrustList { list: self })
     }
 }
 
@@ -206,9 +268,13 @@ mod tests {
     fn valid_statement_passes() {
         let issuer = issuer();
         let list = status_list(&issuer, StatusValue::Valid);
-        identity_statement(&issuer)
+        let verified = identity_statement(&issuer)
             .verify(&issuer, Some(&list), NOW)
             .unwrap();
+        let TrustStatement::Identity(identity) = verified.statement() else {
+            panic!("expected an identity trust statement");
+        };
+        assert_eq!(identity.entity_name().default, "Example AG");
     }
 
     #[test]
@@ -234,12 +300,17 @@ mod tests {
     fn changed_statement_is_rejected() {
         let issuer = issuer();
         let list = status_list(&issuer, StatusValue::Valid);
-        let TrustStatement::Identity(mut statement) = identity_statement(&issuer) else {
-            panic!("expected an identity trust statement");
+        let signed = |entity_name: &str| {
+            let claims = json!({ "entity_name": entity_name, "is_state_actor": false });
+            signed_by(&issuer, IDENTITY_TRUST_STATEMENT_TYP, claims)
         };
-        statement.envelope.signing_input.push('A');
+        let original = signed("Example AG");
+        let other = signed("Another AG");
+        let (_, signature) = original.rsplit_once('.').unwrap();
+        let (changed_content, _) = other.rsplit_once('.').unwrap();
+        let statement: TrustStatement = format!("{changed_content}.{signature}").parse().unwrap();
         assert!(matches!(
-            TrustStatement::Identity(statement).verify(&issuer, Some(&list), NOW),
+            statement.verify(&issuer, Some(&list), NOW),
             Err(StatementVerifyError::Signature(
                 IssuerSignatureError::SignatureMismatch
             ))
@@ -261,13 +332,13 @@ mod tests {
         let issuer = issuer();
         let statement = identity_statement(&issuer);
         assert!(matches!(
-            statement.verify(&issuer, None, NOW),
+            statement.clone().verify(&issuer, None, NOW),
             Err(StatementVerifyError::MissingStatusList)
         ));
         for status in [StatusValue::Revoked, StatusValue::Suspended] {
             let list = status_list(&issuer, status);
             assert!(matches!(
-                statement.verify(&issuer, Some(&list), NOW),
+                statement.clone().verify(&issuer, Some(&list), NOW),
                 Err(StatementVerifyError::NotValid(actual)) if actual == status
             ));
         }
@@ -297,9 +368,11 @@ mod tests {
         let trust_list: TrustList = signed_by(&issuer, NON_COMPLIANCE_TRUST_LIST_TYP, claims)
             .parse()
             .unwrap();
-        trust_list
+        let verified = trust_list
+            .clone()
             .verify(&issuer, &status_list(&issuer, StatusValue::Valid), NOW)
             .unwrap();
+        assert!(matches!(verified.list(), TrustList::NonCompliance(_)));
         assert!(matches!(
             trust_list.verify(&issuer, &status_list(&issuer, StatusValue::Revoked), NOW),
             Err(StatementVerifyError::NotValid(StatusValue::Revoked))

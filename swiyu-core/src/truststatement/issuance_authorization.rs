@@ -22,23 +22,46 @@ pub const ISSUANCE_REASON_MAX_CHARS: usize = 1000;
 ///
 /// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct ProtectedIssuanceAuthorization {
-    /// The parts all statements have: issuer, validity period and signature.
-    pub envelope: StatementEnvelope,
-    /// The DID of the issuer.
-    pub sub: DID,
-    /// The credential type.
-    pub vct: String,
-    /// The name of the credential.
-    pub vct_name: LocalizedText,
-    /// Why the issuer may issue the credential.
-    pub reason: Option<LocalizedText>,
-    /// Where to check whether the statement has been revoked.
-    pub status: StatusListPointer,
+    envelope: StatementEnvelope,
+    sub: DID,
+    vct: String,
+    vct_name: LocalizedText,
+    reason: Option<LocalizedText>,
+    status: StatusListPointer,
 }
 
 impl ProtectedIssuanceAuthorization {
+    /// The parts all statements have: issuer, validity period and signature.
+    pub fn envelope(&self) -> &StatementEnvelope {
+        &self.envelope
+    }
+
+    /// The DID of the issuer.
+    pub fn subject(&self) -> &DID {
+        &self.sub
+    }
+
+    /// The credential type.
+    pub fn vct(&self) -> &str {
+        &self.vct
+    }
+
+    /// The name of the credential.
+    pub fn vct_name(&self) -> &LocalizedText {
+        &self.vct_name
+    }
+
+    /// Why the issuer may issue the credential.
+    pub fn reason(&self) -> Option<&LocalizedText> {
+        self.reason.as_ref()
+    }
+
+    /// Where to check whether the statement has been revoked.
+    pub fn status(&self) -> &StatusListPointer {
+        &self.status
+    }
+
     /// Checks only that `vct_name` and `reason` are not longer than the Trust Protocol allows.
     ///
     /// Does not verify the signature, the issuer, the validity period or the revocation status. A

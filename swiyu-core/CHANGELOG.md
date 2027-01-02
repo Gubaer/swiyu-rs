@@ -4,8 +4,15 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `VerifiedTrustStatement` and `VerifiedTrustList`, the results of `TrustStatement::verify` and `TrustList::verify`. Their methods `statement` and `list` give read access to the content. `VerifiedTrustStatement` is also available at the crate root.
+- `VerifiedStatusList` is also available at the crate root.
+
 ### Changed
 
+- **Breaking:** `TrustStatement::verify` and `TrustList::verify` consume the statement or list and return a `VerifiedTrustStatement` or `VerifiedTrustList` instead of `()`. The checks and errors are the same.
+- **Breaking:** the fields of `StatementEnvelope`, `IdentityTrustStatement`, `VerificationQueryPublicStatement`, `ProtectedVerificationAuthorization`, `ProtectedIssuanceAuthorization`, `NonComplianceTrustList` and `ProtectedIssuanceTrustList` are private, so that a statement cannot be changed between parsing and verifying it. Read them with the methods of the same name; `sub` is now `subject`.
 - **Breaking:** `check_content` of `VerificationQueryPublicStatement`, `ProtectedVerificationAuthorization` and `ProtectedIssuanceAuthorization` is now `check_content_rules`. It checks the rules for the content only, not the signature, the issuer, the validity period or the revocation status.
 
 ## [0.8.0] - 2027-01-01

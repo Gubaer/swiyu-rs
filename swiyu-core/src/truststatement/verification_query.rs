@@ -32,18 +32,12 @@ const REQUEST_TYPE_DCQL: &str = "DCQL";
 ///
 /// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct VerificationQueryPublicStatement {
-    /// The parts all statements have: issuer, validity period and signature.
-    pub envelope: StatementEnvelope,
-    /// The DID of the verifier.
-    pub sub: DID,
-    /// The short name of the purpose the verifier asks for.
-    pub purpose_name: LocalizedText,
-    /// Why the verifier asks.
-    pub purpose_description: LocalizedText,
-    /// What the verifier asks for.
-    pub request: VerificationRequest,
+    envelope: StatementEnvelope,
+    sub: DID,
+    purpose_name: LocalizedText,
+    purpose_description: LocalizedText,
+    request: VerificationRequest,
 }
 
 /// The presentation request a verification query public statement is about.
@@ -148,6 +142,31 @@ impl fmt::Display for ClaimPath {
 }
 
 impl VerificationQueryPublicStatement {
+    /// The parts all statements have: issuer, validity period and signature.
+    pub fn envelope(&self) -> &StatementEnvelope {
+        &self.envelope
+    }
+
+    /// The DID of the verifier.
+    pub fn subject(&self) -> &DID {
+        &self.sub
+    }
+
+    /// The short name of the purpose the verifier asks for.
+    pub fn purpose_name(&self) -> &LocalizedText {
+        &self.purpose_name
+    }
+
+    /// Why the verifier asks.
+    pub fn purpose_description(&self) -> &LocalizedText {
+        &self.purpose_description
+    }
+
+    /// What the verifier asks for.
+    pub fn request(&self) -> &VerificationRequest {
+        &self.request
+    }
+
     /// Checks only the rules of the Trust Protocol for the content: the length of the purpose
     /// texts, that the query asks for a credential, and that every credential query names a
     /// credential type.

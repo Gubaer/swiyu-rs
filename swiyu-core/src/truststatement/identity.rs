@@ -29,21 +29,46 @@ pub struct RegistryId {
 ///
 /// Parsing does not verify the statement, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct IdentityTrustStatement {
+    envelope: StatementEnvelope,
+    sub: DID,
+    entity_name: LocalizedText,
+    is_state_actor: bool,
+    registry_ids: Vec<RegistryId>,
+    status: StatusListPointer,
+}
+
+impl IdentityTrustStatement {
     /// The parts all statements have: issuer, validity period and signature.
-    pub envelope: StatementEnvelope,
+    pub fn envelope(&self) -> &StatementEnvelope {
+        &self.envelope
+    }
+
     /// The DID the statement is about.
-    pub sub: DID,
+    pub fn subject(&self) -> &DID {
+        &self.sub
+    }
+
     /// The name of the entity, from `entity_name` and the `entity_name#<tag>`
     /// claims.
-    pub entity_name: LocalizedText,
+    pub fn entity_name(&self) -> &LocalizedText {
+        &self.entity_name
+    }
+
     /// Whether the subject is a government-approved state actor.
-    pub is_state_actor: bool,
+    pub fn is_state_actor(&self) -> bool {
+        self.is_state_actor
+    }
+
     /// The identifiers of the subject in public registers. Empty if the statement names none.
-    pub registry_ids: Vec<RegistryId>,
+    pub fn registry_ids(&self) -> &[RegistryId] {
+        &self.registry_ids
+    }
+
     /// Where to check whether the statement has been revoked.
-    pub status: StatusListPointer,
+    pub fn status(&self) -> &StatusListPointer {
+        &self.status
+    }
 }
 
 /// Checks the form only. The signature, the issuer, the validity period and the revocation status

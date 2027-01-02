@@ -14,14 +14,27 @@ pub const PROTECTED_ISSUANCE_TRUST_LIST_TYP: &str =
 ///
 /// Parsing does not verify the list, see [`from_str`][Self::from_str].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct ProtectedIssuanceTrustList {
+    envelope: StatementEnvelope,
+    vct_values: Vec<String>,
+    status: StatusListPointer,
+}
+
+impl ProtectedIssuanceTrustList {
     /// The parts all statements have: issuer, validity period and signature.
-    pub envelope: StatementEnvelope,
+    pub fn envelope(&self) -> &StatementEnvelope {
+        &self.envelope
+    }
+
     /// The protected credential types.
-    pub vct_values: Vec<String>,
+    pub fn vct_values(&self) -> &[String] {
+        &self.vct_values
+    }
+
     /// Where to check whether the statement has been revoked.
-    pub status: StatusListPointer,
+    pub fn status(&self) -> &StatusListPointer {
+        &self.status
+    }
 }
 
 /// Checks the form only. The signature, the issuer, the validity period and the revocation status

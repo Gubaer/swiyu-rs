@@ -251,11 +251,13 @@ pub(crate) fn sign(signing_input: &str, key: &SigningKey) -> Vec<u8> {
 }
 
 pub(crate) fn signed_statement(status_list_url: &str, key: &SigningKey) -> IdentityTrustStatement {
-    let mut statement = statement(json!({
+    let overrides = json!({
         "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } }
-    }));
-    statement.envelope.signature = sign(&statement.envelope.signing_input, key);
-    statement
+    });
+    let jwt = build_identity_statement_jwt(SUBJECT, overrides);
+    let (signing_input, _junk_signature) = jwt.rsplit_once('.').unwrap();
+    let signature = URL_SAFE_NO_PAD.encode(sign(signing_input, key));
+    format!("{signing_input}.{signature}").parse().unwrap()
 }
 
 pub(crate) fn status_list_header() -> Value {

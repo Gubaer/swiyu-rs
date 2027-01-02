@@ -56,21 +56,21 @@ pub(crate) fn describe_list(list: &TrustList, checks: &EnvelopeChecks) -> Vec<St
         TrustList::ProtectedIssuance(list) => (
             "Protected issuance trust list",
             "Protected credential types",
-            list.vct_values.len(),
+            list.vct_values().len(),
         ),
         TrustList::NonCompliance(list) => (
             "Non-compliance trust list",
             "Non-compliant actors",
-            list.non_compliant_actors.len(),
+            list.non_compliant_actors().len(),
         ),
     };
     let envelope = list.envelope();
     let mut lines = vec![
-        format!("{title} ({})", envelope.profile_version),
-        field("id (jti):", &envelope.jti),
+        format!("{title} ({})", envelope.profile_version()),
+        field("id (jti):", envelope.jti()),
         field(
             "iat (issued at):",
-            &unix_time::iso8601(envelope.validity.iat),
+            &unix_time::iso8601(envelope.validity().iat),
         ),
     ];
     for (label, check) in checks.labelled() {
@@ -100,12 +100,12 @@ pub(crate) fn describe_list(list: &TrustList, checks: &EnvelopeChecks) -> Vec<St
     }
     match list {
         TrustList::ProtectedIssuance(list) => {
-            for (index, vct) in list.vct_values.iter().enumerate() {
+            for (index, vct) in list.vct_values().iter().enumerate() {
                 lines.push(format!("#{}  {vct}", index + 1));
             }
         }
         TrustList::NonCompliance(list) => {
-            for (index, entry) in list.non_compliant_actors.iter().enumerate() {
+            for (index, entry) in list.non_compliant_actors().iter().enumerate() {
                 if index > 0 {
                     lines.push(String::new());
                 }

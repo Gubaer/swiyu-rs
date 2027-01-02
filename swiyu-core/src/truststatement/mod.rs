@@ -25,14 +25,15 @@
 //! # Trusting a statement
 //!
 //! Parsing checks the form only. Call [`TrustStatement::verify`] or [`TrustList::verify`] before
-//! you rely on the content.
+//! you rely on the content. They return a [`VerifiedTrustStatement`] or a [`VerifiedTrustList`], so
+//! that a function can demand a verified one by its parameter type.
 //!
 //! ```
 //! # use std::error::Error;
 //! #
 //! use swiyu_core::didlog::VerifiedDIDLog;
 //! use swiyu_core::statuslist::VerifiedStatusList;
-//! use swiyu_core::truststatement::TrustStatement;
+//! use swiyu_core::truststatement::{TrustStatement, VerifiedTrustStatement};
 //! use swiyu_core::{DID, DIDLog};
 //!
 //! # fn fetch(_url: &str) -> Result<String, Box<dyn Error>> {
@@ -43,7 +44,7 @@
 //!     jwt: &str,
 //!     trusted_issuer: &DID,
 //!     now: u64,
-//! ) -> Result<TrustStatement, Box<dyn Error>> {
+//! ) -> Result<VerifiedTrustStatement, Box<dyn Error>> {
 //!     // `fetch` stands for your HTTP client.
 //!     let log: DIDLog = fetch(&trusted_issuer.log_url())?.parse()?;
 //!     let issuer: VerifiedDIDLog = log.verify(trusted_issuer)?;
@@ -56,8 +57,15 @@
 //!         }
 //!         None => None,
 //!     };
-//!     statement.verify(&issuer, status_list.as_ref(), now)?;
-//!     Ok(statement)
+//!     Ok(statement.verify(&issuer, status_list.as_ref(), now)?)
+//! }
+//!
+//! // Cannot be called with a statement that nobody verified.
+//! fn entity_name(statement: &VerifiedTrustStatement) -> Option<&str> {
+//!     match statement.statement() {
+//!         TrustStatement::Identity(identity) => Some(&identity.entity_name().default),
+//!         _ => None,
+//!     }
 //! }
 //! #
 //! # fn main() -> Result<(), Box<dyn Error>> {
@@ -68,9 +76,10 @@
 //! # let issuer = jwt.parse::<TrustStatement>()?.envelope().issuer().clone();
 //! # assert!(read_statement(jwt, &issuer, 1_800_000_000).is_err());
 //! #
+//! // A statement can be read without verifying it, e.g. to show it, but not relied on.
 //! let statement: TrustStatement = jwt.parse()?;
 //! if let TrustStatement::Identity(identity) = &statement {
-//!     assert_eq!(identity.entity_name.default, "Beta Credential Service");
+//!     assert_eq!(identity.entity_name().default, "Beta Credential Service");
 //! }
 //! #
 //! #     Ok(())
@@ -102,7 +111,7 @@ pub use verification_query::{
     PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS, VERIFICATION_QUERY_PUBLIC_STATEMENT_TYP,
     VerificationQueryPublicStatement, VerificationRequest,
 };
-pub use verify::StatementVerifyError;
+pub use verify::{StatementVerifyError, VerifiedTrustList, VerifiedTrustStatement};
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -246,20 +255,20 @@ impl TrustStatement {
     /// What the statement has in common with all others: issuer, validity period and signature.
     pub fn envelope(&self) -> &StatementEnvelope {
         match self {
-            Self::Identity(statement) => &statement.envelope,
-            Self::VerificationQuery(statement) => &statement.envelope,
-            Self::VerificationAuthorization(statement) => &statement.envelope,
-            Self::IssuanceAuthorization(statement) => &statement.envelope,
+            Self::Identity(statement) => statement.envelope(),
+            Self::VerificationQuery(statement) => statement.envelope(),
+            Self::VerificationAuthorization(statement) => statement.envelope(),
+            Self::IssuanceAuthorization(statement) => statement.envelope(),
         }
     }
 
     /// The DID the statement is about.
     pub fn subject(&self) -> &DID {
         match self {
-            Self::Identity(statement) => &statement.sub,
-            Self::VerificationQuery(statement) => &statement.sub,
-            Self::VerificationAuthorization(statement) => &statement.sub,
-            Self::IssuanceAuthorization(statement) => &statement.sub,
+            Self::Identity(statement) => statement.subject(),
+            Self::VerificationQuery(statement) => statement.subject(),
+            Self::VerificationAuthorization(statement) => statement.subject(),
+            Self::IssuanceAuthorization(statement) => statement.subject(),
         }
     }
 
@@ -267,17 +276,17 @@ impl TrustStatement {
     /// that cannot be revoked.
     pub fn status(&self) -> Option<&StatusListPointer> {
         match self {
-            Self::Identity(statement) => Some(&statement.status),
+            Self::Identity(statement) => Some(statement.status()),
             Self::VerificationQuery(_) => None,
-            Self::VerificationAuthorization(statement) => Some(&statement.status),
-            Self::IssuanceAuthorization(statement) => Some(&statement.status),
+            Self::VerificationAuthorization(statement) => Some(statement.status()),
+            Self::IssuanceAuthorization(statement) => Some(statement.status()),
         }
     }
 
     /// The OpenID4VP `scope` of a verification query; `None` for other types.
     pub fn scope(&self) -> Option<&str> {
         match self {
-            Self::VerificationQuery(statement) => Some(&statement.request.scope),
+            Self::VerificationQuery(statement) => Some(&statement.request().scope),
             Self::Identity(_)
             | Self::VerificationAuthorization(_)
             | Self::IssuanceAuthorization(_) => None,
@@ -342,16 +351,16 @@ impl TrustList {
     /// What the list has in common with all statements: issuer, validity period and signature.
     pub fn envelope(&self) -> &StatementEnvelope {
         match self {
-            Self::ProtectedIssuance(list) => &list.envelope,
-            Self::NonCompliance(list) => &list.envelope,
+            Self::ProtectedIssuance(list) => list.envelope(),
+            Self::NonCompliance(list) => list.envelope(),
         }
     }
 
     /// Where to check whether the list has been revoked.
     pub fn status(&self) -> &StatusListPointer {
         match self {
-            Self::ProtectedIssuance(list) => &list.status,
-            Self::NonCompliance(list) => &list.status,
+            Self::ProtectedIssuance(list) => list.status(),
+            Self::NonCompliance(list) => list.status(),
         }
     }
 }
@@ -378,24 +387,47 @@ impl FromStr for TrustList {
 /// Parsing checks the form only. See [`TrustStatement::verify`] and
 /// [`TrustList::verify`] for how to verify the whole statement.
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct StatementEnvelope {
-    /// Verification method that signed the statement:
-    /// `<issuer DID>#<key id>`.
-    pub kid: VerificationMethodId,
-    /// The version of the Swiss Profile Trust, e.g. `swiss-profile-trust:1.0.0`.
-    pub profile_version: String,
-    /// Unique id of the statement.
-    pub jti: String,
-    /// When the statement is valid.
-    pub validity: ValidityPeriod,
-    /// `<header>.<payload>` exactly as received: the bytes the issuer signed.
-    pub signing_input: String,
-    /// The raw signature: for ES256 the 64-byte `r || s` form.
-    pub signature: Vec<u8>,
+    kid: VerificationMethodId,
+    profile_version: String,
+    jti: String,
+    validity: ValidityPeriod,
+    signing_input: String,
+    signature: Vec<u8>,
 }
 
 impl StatementEnvelope {
+    /// Verification method that signed the statement:
+    /// `<issuer DID>#<key id>`.
+    pub fn kid(&self) -> &VerificationMethodId {
+        &self.kid
+    }
+
+    /// The version of the Swiss Profile Trust, e.g. `swiss-profile-trust:1.0.0`.
+    pub fn profile_version(&self) -> &str {
+        &self.profile_version
+    }
+
+    /// Unique id of the statement.
+    pub fn jti(&self) -> &str {
+        &self.jti
+    }
+
+    /// When the statement is valid.
+    pub fn validity(&self) -> ValidityPeriod {
+        self.validity
+    }
+
+    /// `<header>.<payload>` exactly as received: the bytes the issuer signed.
+    pub fn signing_input(&self) -> &str {
+        &self.signing_input
+    }
+
+    /// The raw signature: for ES256 the 64-byte `r || s` form.
+    pub fn signature(&self) -> &[u8] {
+        &self.signature
+    }
+
     /// The DID of the issuer: the `kid` without its `#fragment`. A statement
     /// has no `iss` claim.
     pub fn issuer(&self) -> &DID {

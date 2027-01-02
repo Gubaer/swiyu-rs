@@ -146,16 +146,16 @@ fn describe_statement(
     requested_did: &DID,
 ) -> Vec<String> {
     let envelope = statement.envelope();
-    let validity = &envelope.validity;
+    let validity = envelope.validity();
     let subject = statement.subject();
 
     let mut lines = vec![format!(
         "#{number}  {} ({})",
         StatementType::from(statement).title(),
-        envelope.profile_version
+        envelope.profile_version()
     )];
     lines.push(field("issuer:", envelope.issuer()));
-    lines.push(field("signing key:", &envelope.kid));
+    lines.push(field("signing key:", envelope.kid()));
     if subject == requested_did {
         lines.push(field("subject:", subject));
     } else {
@@ -164,7 +164,7 @@ fn describe_statement(
             format!("{subject} (not the requested DID)"),
         ));
     }
-    lines.push(field("id (jti):", &envelope.jti));
+    lines.push(field("id (jti):", envelope.jti()));
     lines.push(field("iat (issued at):", unix_time::iso8601(validity.iat)));
     if let Some(not_before) = validity.nbf {
         lines.push(field("nbf (not before):", unix_time::iso8601(not_before)));
@@ -178,13 +178,13 @@ fn describe_statement(
         TrustStatement::VerificationAuthorization(statement) => {
             lines.push(field(
                 "authorized fields:",
-                statement.authorized_fields.join(", "),
+                statement.authorized_fields().join(", "),
             ));
         }
         TrustStatement::IssuanceAuthorization(statement) => {
-            lines.push(field("may issue:", &statement.vct));
-            lines.extend(describe_text("credential name:", &statement.vct_name));
-            if let Some(reason) = &statement.reason {
+            lines.push(field("may issue:", statement.vct()));
+            lines.extend(describe_text("credential name:", statement.vct_name()));
+            if let Some(reason) = statement.reason() {
                 lines.extend(describe_text("reason:", reason));
             }
         }
@@ -197,14 +197,14 @@ fn describe_statement(
 }
 
 fn describe_identity(statement: &IdentityTrustStatement) -> Vec<String> {
-    let mut lines = describe_text("entity name:", &statement.entity_name);
-    let state_actor = if statement.is_state_actor {
+    let mut lines = describe_text("entity name:", statement.entity_name());
+    let state_actor = if statement.is_state_actor() {
         "yes"
     } else {
         "no"
     };
     lines.push(field("state actor:", state_actor));
-    for (index, registry_id) in statement.registry_ids.iter().enumerate() {
+    for (index, registry_id) in statement.registry_ids().iter().enumerate() {
         let label = if index == 0 { "registry ids:" } else { "" };
         lines.push(field(
             label,
@@ -215,13 +215,13 @@ fn describe_identity(statement: &IdentityTrustStatement) -> Vec<String> {
 }
 
 fn describe_verification_query(statement: &VerificationQueryPublicStatement) -> Vec<String> {
-    let mut lines = describe_text("purpose:", &statement.purpose_name);
+    let mut lines = describe_text("purpose:", statement.purpose_name());
     lines.extend(describe_text(
         "description:",
-        &statement.purpose_description,
+        statement.purpose_description(),
     ));
-    lines.push(field("scope:", &statement.request.scope));
-    for credential in &statement.request.query.credentials {
+    lines.push(field("scope:", &statement.request().scope));
+    for credential in &statement.request().query.credentials {
         lines.extend(describe_credential_query(credential));
     }
     lines
@@ -343,8 +343,8 @@ mod tests {
         let older = build_identity_statement_jwt(SUBJECT, json!({ "iat": 1000u64 }));
         let newer = build_identity_statement_jwt(SUBJECT, json!({ "iat": 2000u64 }));
         let statements = parse_statements(StatementType::Identity, &[older, newer]).unwrap();
-        assert_eq!(statements[0].envelope().validity.iat, 2000);
-        assert_eq!(statements[1].envelope().validity.iat, 1000);
+        assert_eq!(statements[0].envelope().validity().iat, 2000);
+        assert_eq!(statements[1].envelope().validity().iat, 1000);
     }
 
     #[test]
@@ -357,7 +357,7 @@ mod tests {
         let statements = parse_statements(StatementType::VerificationQuery, &jwts).unwrap();
         let order: Vec<(Option<&str>, u64)> = statements
             .iter()
-            .map(|statement| (statement.scope(), statement.envelope().validity.iat))
+            .map(|statement| (statement.scope(), statement.envelope().validity().iat))
             .collect();
         assert_eq!(
             order,

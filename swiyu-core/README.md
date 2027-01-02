@@ -38,7 +38,7 @@ The [documentation](https://docs.rs/swiyu-core) has more examples: creating a DI
 
 ## Parsing is not verification
 
-Parsing a log, a statement or a status list checks its form only. Before you trust the content, verify it with `DIDLog::verify`, `VerifiedStatusList::from_jwt`, `TrustStatement::verify` or `TrustList::verify`.
+Parsing a log, a statement or a status list checks its form only. Before you trust the content, verify it with `DIDLog::verify`, `VerifiedStatusList::from_jwt`, `TrustStatement::verify` or `TrustList::verify`. Each returns a type of its own, such as `VerifiedTrustStatement`, so that the compiler tells verified from unverified content.
 
 ## Status
 

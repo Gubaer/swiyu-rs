@@ -30,23 +30,23 @@ fn real_statement_is_parsed() {
     let statement = statement();
 
     assert_eq!(
-        statement.envelope.kid.to_string(),
+        statement.envelope().kid().to_string(),
         "did:webvh:QmNTHuhETA3u2ypoujoaEMaZGKf5HpPwkV6ktfgzu7JzMp:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:5e5de412-0e7d-4982-a0ed-bd55a0f25a04#public-transparency-issuer-int-prod-assertion-01"
     );
     assert_eq!(
-        statement.sub.to_string(),
+        statement.subject().to_string(),
         "did:webvh:QmQeJSCBwz29MmNSKcXqUiLCWC63wHuAoLEJKReesB2Uk6:identifier-reg.trust-infra.swiyu-int.admin.ch:api:v1:did:a39e0292-5394-459a-80ce-7e73e99f5aac"
     );
-    assert_eq!(statement.purpose_name.default, "Swiss Beta-ID");
+    assert_eq!(statement.purpose_name().default, "Swiss Beta-ID");
     assert_eq!(
-        statement.purpose_description.localized["fr"],
+        statement.purpose_description().localized["fr"],
         "Vérification de Swiss Beta-ID"
     );
     assert_eq!(
-        statement.request.scope,
+        statement.request().scope,
         "dc_5edd87251ab5903ea428437993d49bed"
     );
-    let credential = &statement.request.query.credentials[0];
+    let credential = &statement.request().query.credentials[0];
     assert_eq!(credential.id, "cred_0");
     assert_eq!(
         credential.meta.vct_values,
@@ -66,7 +66,8 @@ fn real_statement_is_parsed() {
 
 #[test]
 fn real_statement_signature_verifies_with_the_issuer_key() {
-    let envelope = statement().envelope;
+    let statement = statement();
+    let envelope = statement.envelope();
     let issuer = DIDLog::from_str(ISSUER_LOG)
         .unwrap()
         .verify(envelope.issuer())

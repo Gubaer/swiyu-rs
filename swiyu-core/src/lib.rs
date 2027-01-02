@@ -21,8 +21,9 @@
 //!
 //! **Parsing is not verification.** Parsing a log, a statement or a status list checks its form
 //! only. Before you trust the content, verify it: with [`DIDLog::verify`],
-//! [`VerifiedStatusList::from_jwt`][statuslist::VerifiedStatusList::from_jwt] and
-//! [`TrustStatement::verify`].
+//! [`VerifiedStatusList::from_jwt`], [`TrustStatement::verify`] or
+//! [`TrustList::verify`][truststatement::TrustList::verify]. Each returns a type of its own, such
+//! as [`VerifiedTrustStatement`], so that the compiler tells verified from unverified content.
 //!
 //! # Supported DIDs
 //!
@@ -89,8 +90,8 @@ pub use did::DID;
 pub use diddoc::DIDDoc;
 pub use didlog::{DIDLog, VerifiedDIDLog};
 pub use key_role::KeyRole;
-pub use statuslist::StatusList;
-pub use truststatement::TrustStatement;
+pub use statuslist::{StatusList, VerifiedStatusList};
+pub use truststatement::{TrustStatement, VerifiedTrustStatement};
 
 pub use ed25519_dalek;
 pub use p256;
