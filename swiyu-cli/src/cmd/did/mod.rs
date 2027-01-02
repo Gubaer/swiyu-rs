@@ -12,6 +12,7 @@ pub use next_keys::NextKeyArgs;
 pub use rotate::{RotateArgs, RotateRole, cmd_rotate};
 pub use spaces::cmd_spaces;
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
@@ -26,13 +27,14 @@ use swiyu_core::didlog::{
 
 use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
-use crate::cmd::file::{self, WriteLogError};
+use crate::cmd::file::{self, OutputError, WriteLogError};
 use crate::crypto::{
     CryptoError, generate_ecdsa_key_pair, generate_eddsa_key_pair, read_private_key_ecdsa,
     read_private_key_eddsa,
 };
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreEntry, KeyStoreError};
 use crate::swiyu::{ConnectIdentifierRegistry, SwiyuError};
+use crate::terminal;
 
 // The SWIYU identifier registry settings are missing. `no_publish_possible`
 // adds the hint that `--no-publish` avoids the registry: true for `did rotate`
@@ -160,7 +162,7 @@ pub enum LogUpdateError {
     #[error(transparent)]
     KeyStore(#[from] KeyStoreError),
     #[error(transparent)]
-    WriteLog(#[from] WriteLogError),
+    WriteLog(#[from] OutputError),
     #[error(
         "DID log saved locally, but registry upload failed: {source} — retry manually with the file at {}", path.display()
     )]
@@ -176,6 +178,14 @@ pub enum LogUpdateError {
         #[source]
         source: SwiyuError,
         path: PathBuf,
+    },
+    #[error(
+        "registry upload of the new log entry failed: {source}; the fallback file could not be written either: {save_error} — the DID log with the new entry was printed instead: save it to a file, one entry per line, and retry manually with this file"
+    )]
+    PublishFailedPrinted {
+        #[source]
+        source: SwiyuError,
+        save_error: WriteLogError,
     },
 }
 
@@ -241,7 +251,7 @@ impl LogUpdate {
 
         // Found only after the next key is saved, an unusable --out would leave a useless key file.
         if let Some(out) = &args.out {
-            file::check_output(out, args.force).map_err(WriteLogError::from)?;
+            file::check_output(out, args.force)?;
         }
 
         let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
@@ -385,10 +395,18 @@ impl LogUpdate {
 
     // Publishes the extended log unless --no-publish was given; returns the
     // URL it is served at. If the upload fails and the log exists nowhere
-    // else, it is saved to a fallback file for a manual retry.
+    // else, it is saved to a fallback file for a manual retry, or printed if that fails too.
     pub(super) fn publish(
         &self,
         connect: ConnectIdentifierRegistry,
+    ) -> Result<Option<String>, LogUpdateError> {
+        self.publish_or_save(connect, &mut io::stdout().lock())
+    }
+
+    fn publish_or_save(
+        &self,
+        connect: ConnectIdentifierRegistry,
+        output: &mut impl Write,
     ) -> Result<Option<String>, LogUpdateError> {
         let Some(target) = &self.publish_target else {
             return Ok(None);
@@ -396,18 +414,34 @@ impl LogUpdate {
         debug!("publishing updated DID log to registry");
         let text = self.text();
         if let Err(source) = target.upload(&text, connect) {
-            return Err(match &self.written_to {
-                Some(path) => LogUpdateError::PublishFailed {
+            if let Some(path) = &self.written_to {
+                return Err(LogUpdateError::PublishFailed {
                     source,
                     path: path.clone(),
+                });
+            }
+            return Err(
+                match file::write_pending_log(&self.fallback_directory, &text) {
+                    Ok(path) => LogUpdateError::PublishFailedPending { source, path },
+                    Err(save_error) => {
+                        print_log(&text, output);
+                        LogUpdateError::PublishFailedPrinted { source, save_error }
+                    }
                 },
-                None => LogUpdateError::PublishFailedPending {
-                    source,
-                    path: file::write_pending_log(&self.fallback_directory, &text)?,
-                },
-            });
+            );
         }
         Ok(Some(self.did().log_url()))
+    }
+}
+
+// The last way to hand over a log that could not be saved, so a closed stdout must not stop it.
+fn print_log(log: &str, output: &mut impl Write) {
+    let log = terminal::escape_lines(log);
+    let printed = output
+        .write_all(log.as_bytes())
+        .and_then(|()| output.flush());
+    if printed.is_err() {
+        eprint!("{log}");
     }
 }
 
@@ -509,5 +543,38 @@ mod tests {
             .verify(update.did())
             .unwrap();
         assert!(log.is_deactivated());
+    }
+
+    #[test]
+    fn log_is_printed_if_neither_the_upload_nor_the_fallback_file_works() {
+        let (_directory, store, log_path) = store_with_did();
+        let server = mock_registry(503);
+        let args = publishing_update_args(&log_path, server.uri());
+        let mut update = LogUpdate::prepare(&store, args).unwrap();
+        update.source_path = None;
+        // A file in place of the directory: nothing can be created in it, not even by root.
+        update.fallback_directory = log_path;
+        let signing_key = update
+            .key_store_entry()
+            .load_eddsa(KeyRole::Authorized, None)
+            .unwrap();
+        update.deactivate(&signing_key).unwrap();
+        update.save().unwrap();
+        let mut output = Vec::new();
+
+        let error = update
+            .publish_or_save(connect_mock, &mut output)
+            .unwrap_err();
+
+        assert!(
+            matches!(error, LogUpdateError::PublishFailedPrinted { .. }),
+            "{error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("503"), "{message}");
+        assert!(message.contains("did-pending-1.jsonl"), "{message}");
+        let printed = String::from_utf8(output).unwrap();
+        assert_eq!(printed, update.text());
+        assert_eq!(printed.lines().count(), 2);
     }
 }

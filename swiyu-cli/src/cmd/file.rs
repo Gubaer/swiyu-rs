@@ -104,7 +104,7 @@ pub(crate) fn write_log(
     source_path: Option<&Path>,
     out: Option<&Path>,
     force: bool,
-) -> Result<Option<PathBuf>, WriteLogError> {
+) -> Result<Option<PathBuf>, OutputError> {
     if let Some(path) = out {
         write_output(content, Some(path), force)?;
         return Ok(Some(path.to_path_buf()));
@@ -129,9 +129,11 @@ pub(crate) fn write_pending_log(directory: &Path, content: &str) -> Result<PathB
         if path.exists() {
             continue;
         }
-        fs::write(&path, content).map_err(|source| OutputError::WriteFile {
-            path: path.clone(),
-            source,
+        atomic_file::write_public(&path, content.as_bytes()).map_err(|source| {
+            OutputError::WriteFile {
+                path: path.clone(),
+                source,
+            }
         })?;
         return Ok(path);
     }

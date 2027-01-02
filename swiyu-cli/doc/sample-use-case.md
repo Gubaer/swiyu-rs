@@ -615,7 +615,7 @@ New versionId: 3-QmV2rKqhcA8Bz6DNw7yFXctFAjybvgudYshkdNbHpvysFF
 Published to registry: https://identifier-reg.trust-infra.swiyu-int.admin.ch/api/v1/did/17d4baef-47ac-4193-913d-f8a36ec901e3/did.jsonl
 ```
 
-As with the rotation, `--did` fetches the published log, appends the new entry signed with the current authorized key, and publishes the result. If the upload fails, `swiyu-cli` saves the log with the deactivation entry as `did-pending-<N>.jsonl` in the current directory and names the file in the error message; `swiyu-cli` has no separate upload command yet, so a retry has to upload that file by hand.
+As with the rotation, `--did` fetches the published log, appends the new entry signed with the current authorized key, and publishes the result. If the upload fails, `swiyu-cli` saves the log with the deactivation entry as `did-pending-<N>.jsonl` in the current directory and names the file in the error message (if that file cannot be written either, it prints the log); `swiyu-cli` has no separate upload command yet, so a retry has to upload that file by hand.
 
 The DID log now has a third entry that deactivates the DID:
 

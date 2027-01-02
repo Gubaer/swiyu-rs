@@ -1,12 +1,14 @@
 //! Safe, owner-only file writes for key files, the token cache and DID logs.
 
-#[cfg(unix)]
-use std::fs::File;
 use std::fs::{self, OpenOptions};
+#[cfg(unix)]
+use std::fs::{File, Permissions};
 use std::io::{self, Write};
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+
+use tempfile::NamedTempFile;
 
 /// Writes `contents` to `path`, replacing any existing file atomically, so a
 /// reader sees either the old or the new contents, never a truncated file. The
@@ -18,12 +20,30 @@ use std::path::Path;
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let directory = parent_directory(path);
     create_directory(directory)?;
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    persist(NamedTempFile::new_in(directory)?, path, contents)
+}
+
+/// Like [`write`], but for contents that are not secret: on Unix a new file gets the usual
+/// permissions (the umask applies) and an existing one keeps its own. The parent directory must
+/// exist.
+pub fn write_public(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(Permissions::from_mode(0o666));
+    let file = builder.tempfile_in(parent_directory(path))?;
+    #[cfg(unix)]
+    if let Ok(existing) = fs::metadata(path) {
+        file.as_file().set_permissions(existing.permissions())?;
+    }
+    persist(file, path, contents)
+}
+
+fn persist(mut file: NamedTempFile, path: &Path, contents: &[u8]) -> io::Result<()> {
     file.write_all(contents)?;
     // Before the rename: otherwise the new name could point to an empty file after a crash.
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
-    sync_directory(directory);
+    sync_directory(parent_directory(path));
     Ok(())
 }
 
@@ -119,8 +139,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn new_file_is_readable_only_by_the_owner() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("key.pem");
         write_new(&path, b"key").unwrap();
@@ -141,8 +159,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn file_is_readable_only_by_its_owner() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("file.txt");
 
@@ -150,5 +166,23 @@ mod tests {
 
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn public_file_has_the_usual_permissions_or_keeps_its_own() {
+        let directory = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let ordinary = directory.path().join("ordinary.txt");
+        fs::write(&ordinary, "").unwrap();
+        let path = directory.path().join("file.txt");
+
+        write_public(&path, b"first").unwrap();
+        assert_eq!(mode(&path), mode(&ordinary));
+
+        fs::set_permissions(&path, Permissions::from_mode(0o640)).unwrap();
+        write_public(&path, b"second").unwrap();
+        assert_eq!(mode(&path), 0o640);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
     }
 }

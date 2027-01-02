@@ -513,6 +513,8 @@ user can retry the upload manually. The key store has already advanced to the ne
 the fallback file is the only record of the new entry's DID-document state outside the
 key store.
 
+If the fallback file cannot be written either, the whole log is printed to stdout, one entry per line, and the error message names both failures. The same applies to `did deactivate`.
+
 #### Out of scope for this version
 
 - **Non-key DID-document updates** (services, additional contexts, etc.) are not supported.
