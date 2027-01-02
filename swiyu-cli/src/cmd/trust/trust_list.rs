@@ -10,6 +10,7 @@ use crate::terminal;
 use crate::unix_time;
 
 use super::checks::{EnvelopeChecks, VerifyContext, check_envelope};
+use super::describe::field;
 use super::{TrustError, TrustListKind};
 
 // The lists are parsed as the requested type, not by `typ`, so that the registry cannot pass off
@@ -70,13 +71,13 @@ pub(crate) fn describe_list(list: &TrustList, checks: &EnvelopeChecks) -> Vec<St
         field("id (jti):", envelope.jti()),
         field(
             "iat (issued at):",
-            &unix_time::iso8601(envelope.validity().iat),
+            unix_time::iso8601(envelope.validity().iat),
         ),
     ];
     for (label, check) in checks.labelled() {
         lines.push(field(
             label,
-            &format!("{} {}", check.marker(), check.message()),
+            format!("{} {}", check.marker(), check.message()),
         ));
     }
 
@@ -127,15 +128,11 @@ pub(crate) fn print_list(list: &TrustList, checks: &EnvelopeChecks) {
     }
 }
 
-fn field(label: &str, value: &str) -> String {
-    format!("  {label:<19} {value}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        ISSUER, NOW, SUBJECT, build_non_compliance_list_jwt, build_protected_issuance_list_jwt,
-        did, serve_status_list, trusted_issuer,
+        ISSUER, NOW, OTHER_SUBJECT, SUBJECT, build_non_compliance_list_jwt,
+        build_protected_issuance_list_jwt, did, serve_status_list, trusted_issuer,
     };
     use super::*;
     use crate::crypto::generate_ecdsa_key_pair;
@@ -151,9 +148,7 @@ mod tests {
     fn listed_actors_follow_the_verdict() {
         let (key, mut context) = trusted_issuer();
         let server = serve_status_list(StatusValue::Valid, &key);
-        let other_actor =
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:other.example.com";
-        let jwt = build_non_compliance_list_jwt(&[SUBJECT, other_actor], &server.uri(), &key);
+        let jwt = build_non_compliance_list_jwt(&[SUBJECT, OTHER_SUBJECT], &server.uri(), &key);
 
         let text = describe(&jwt, &mut context).join("\n");
 
@@ -168,7 +163,7 @@ Non-compliant actors (2)
   reason:             Phishing
   reason (de-CH):     Phishing-Versuche
 
-#2  {other_actor}
+#2  {OTHER_SUBJECT}
   flagged:            2026-12-01T08:00:00Z
   reason:             Phishing
   reason (de-CH):     Phishing-Versuche"

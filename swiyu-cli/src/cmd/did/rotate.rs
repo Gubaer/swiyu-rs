@@ -279,8 +279,9 @@ mod tests {
     use crate::cmd::did::RegistryArgsError;
     use crate::cmd::did::deactivate::{DeactivateArgs, DeactivateError, cmd_deactivate};
     use crate::cmd::did::test_support::{
-        PARTNER_ID, connect_mock, connect_without_credentials, create_did,
-        create_did_with_next_keys, mock_registry, requested_methods, uploaded_log,
+        connect_mock, connect_without_credentials, create_did_with_next_keys, deactivate_did,
+        local_rotate_args, local_update_args, mock_registry, only_entry, publishing_update_args,
+        requested_methods, rotate_did, store_and_log_path, store_with_did, uploaded_log,
     };
     use crate::cmd::didlog::{DIDLogSource, PersistedDIDLog};
     use crate::crypto::{
@@ -294,35 +295,15 @@ mod tests {
     use swiyu_core::didlog::derive_key_hash;
     use tempfile::TempDir;
 
-    fn args_with_rotate(roles: Vec<RotateRole>) -> RotateArgs {
-        RotateArgs {
-            log: LogUpdateArgs {
-                did: None,
-                input: None,
-                out: None,
-                force: false,
-                no_publish: true,
-                partner_id: None,
-                registry_url: None,
-            },
-            rotate: roles,
-            authorized_key: None,
-            authentication_key: None,
-            assertion_key: None,
-            next_keys: NextKeyArgs::default(),
-            end_pre_rotation: false,
-        }
-    }
-
     #[test]
     fn plan_rejects_nothing_to_do() {
-        let args = args_with_rotate(vec![]);
+        let args = local_rotate_args(Path::new("did.jsonl"), vec![]);
         assert!(matches!(plan_rotation(&args), Err(RotateError::NoChange)));
     }
 
     #[test]
     fn plan_rotate_all_sets_all_three_to_generate() {
-        let args = args_with_rotate(vec![RotateRole::All]);
+        let args = local_rotate_args(Path::new("did.jsonl"), vec![RotateRole::All]);
         let plan = plan_rotation(&args).unwrap();
         assert_eq!(plan.authorized, Action::Generate);
         assert_eq!(plan.authentication, Action::Generate);
@@ -331,7 +312,10 @@ mod tests {
 
     #[test]
     fn plan_rotate_individual_roles() {
-        let args = args_with_rotate(vec![RotateRole::Authentication, RotateRole::Assertion]);
+        let args = local_rotate_args(
+            Path::new("did.jsonl"),
+            vec![RotateRole::Authentication, RotateRole::Assertion],
+        );
         let plan = plan_rotation(&args).unwrap();
         assert_eq!(plan.authorized, Action::Keep);
         assert_eq!(plan.authentication, Action::Generate);
@@ -340,7 +324,7 @@ mod tests {
 
     #[test]
     fn plan_rejects_rotate_and_import_for_same_role() {
-        let mut args = args_with_rotate(vec![RotateRole::Authorized]);
+        let mut args = local_rotate_args(Path::new("did.jsonl"), vec![RotateRole::Authorized]);
         args.authorized_key = Some(PathBuf::from("/dev/null"));
         assert!(matches!(
             plan_rotation(&args),
@@ -352,7 +336,7 @@ mod tests {
 
     #[test]
     fn plan_imports_when_only_role_key_supplied() {
-        let mut args = args_with_rotate(vec![]);
+        let mut args = local_rotate_args(Path::new("did.jsonl"), vec![]);
         args.authentication_key = Some(PathBuf::from("/some/path.pem"));
         let plan = plan_rotation(&args).unwrap();
         assert_eq!(plan.authorized, Action::Keep);
@@ -360,12 +344,6 @@ mod tests {
             Action::Import(p) => assert_eq!(p, PathBuf::from("/some/path.pem")),
             other => panic!("expected Import, got {other:?}"),
         }
-    }
-
-    fn rotate_local(store: &KeyStore, log_path: &Path, roles: Vec<RotateRole>) {
-        let mut args = args_with_rotate(roles);
-        args.log.input = Some(log_path.to_path_buf());
-        cmd_rotate(store, args).unwrap();
     }
 
     fn entry_lines(log_path: &Path) -> (String, Vec<Value>) {
@@ -389,13 +367,10 @@ mod tests {
     fn webvh_rotation_counts_up_rotated_key_ids_and_verifies() {
         use swiyu_core::didlog::DIDLog;
 
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
 
-        rotate_local(&store, &log_path, vec![RotateRole::Assertion]);
-        rotate_local(&store, &log_path, vec![RotateRole::All]);
+        rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
+        rotate_did(&store, &log_path, vec![RotateRole::All]);
 
         let (text, entries) = entry_lines(&log_path);
         assert_eq!(entries.len(), 3);
@@ -433,24 +408,12 @@ mod tests {
 
     #[test]
     fn deactivated_did_cannot_be_rotated() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
-        let args = || {
-            let mut args = args_with_rotate(vec![RotateRole::All]);
-            args.log.input = Some(log_path.clone());
-            args
-        };
-        let deactivation = DeactivateArgs {
-            log: args().log,
-            authorized_key: None,
-        };
-        cmd_deactivate(&store, deactivation).unwrap();
+        let (_directory, store, log_path) = store_with_did();
+        deactivate_did(&store, &log_path);
         let before = fs::read_to_string(&log_path).unwrap();
 
         assert!(matches!(
-            cmd_rotate(&store, args()),
+            cmd_rotate(&store, local_rotate_args(&log_path, vec![RotateRole::All])),
             Err(RotateError::Update(LogUpdateError::AlreadyDeactivated))
         ));
         assert_eq!(fs::read_to_string(&log_path).unwrap(), before);
@@ -458,15 +421,11 @@ mod tests {
 
     #[test]
     fn missing_partner_id_leaves_the_log_and_key_store_untouched() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
         let (before, entries) = entry_lines(&log_path);
         let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
 
-        let mut args = args_with_rotate(vec![RotateRole::All]);
-        args.log.input = Some(log_path.to_path_buf());
+        let mut args = local_rotate_args(&log_path, vec![RotateRole::All]);
         args.log.no_publish = false;
         args.log.registry_url = Some("https://identifier-reg.example".into());
 
@@ -483,16 +442,12 @@ mod tests {
 
     #[test]
     fn one_key_for_authentication_and_assertion_is_rejected_and_nothing_is_written() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (directory, store, log_path) = store_with_did();
         let text_before = fs::read_to_string(&log_path).unwrap();
         let key_path = directory.path().join("key.pem");
         write_private_key_ecdsa(&generate_ecdsa_key_pair().0, &key_path).unwrap();
 
-        let mut args = args_with_rotate(vec![]);
-        args.log.input = Some(log_path.clone());
+        let mut args = local_rotate_args(&log_path, vec![]);
         args.authentication_key = Some(key_path.clone());
         args.assertion_key = Some(key_path);
         let error = cmd_rotate(&store, args).unwrap_err();
@@ -502,22 +457,13 @@ mod tests {
             "the authentication key and the assertion key must be different keys"
         );
         assert_eq!(fs::read_to_string(&log_path).unwrap(), text_before);
-        let did = PersistedDIDLog::load(DIDLogSource::File(log_path))
-            .unwrap()
-            .log
-            .unwrap()
-            .did()
-            .clone();
-        let entry = store.lookup(&did).unwrap().unwrap();
+        let entry = only_entry(&store);
         assert_eq!(entry.latest_version().unwrap(), 1);
     }
 
     #[test]
     fn imported_keys_are_stored_and_the_rotated_log_verifies() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (directory, store, log_path) = store_with_did();
         let authorized = generate_eddsa_key_pair().0;
         let authentication = generate_ecdsa_key_pair().0;
         let assertion = generate_ecdsa_key_pair().0;
@@ -528,18 +474,14 @@ mod tests {
         write_private_key_ecdsa(&authentication, &authentication_path).unwrap();
         write_private_key_ecdsa(&assertion, &assertion_path).unwrap();
 
-        let mut args = args_with_rotate(vec![]);
-        args.log.input = Some(log_path.clone());
+        let mut args = local_rotate_args(&log_path, vec![]);
         args.authorized_key = Some(authorized_path);
         args.authentication_key = Some(authentication_path);
         args.assertion_key = Some(assertion_path);
         cmd_rotate(&store, args).unwrap();
 
         // Loading the log verifies it.
-        let log = PersistedDIDLog::load(DIDLogSource::File(log_path))
-            .unwrap()
-            .log
-            .unwrap();
+        let log = PersistedDIDLog::load_verified(DIDLogSource::File(log_path)).unwrap();
         let entry = store.lookup(log.did()).unwrap().unwrap();
         assert_eq!(entry.latest_version().unwrap(), 2);
         let stored_authorized = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
@@ -552,15 +494,11 @@ mod tests {
 
     #[test]
     fn failed_rotation_leaves_the_log_and_key_store_untouched() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (directory, store, log_path) = store_with_did();
         let (before, entries) = entry_lines(&log_path);
         let did = DID::from_str(entries[0]["state"]["id"].as_str().unwrap()).unwrap();
 
-        let mut missing_key_file = args_with_rotate(vec![]);
-        missing_key_file.log.input = Some(log_path.clone());
+        let mut missing_key_file = local_rotate_args(&log_path, vec![]);
         missing_key_file.assertion_key = Some(directory.path().join("missing.pem"));
         assert!(matches!(
             cmd_rotate(&store, missing_key_file),
@@ -572,8 +510,7 @@ mod tests {
 
         let existing_file = directory.path().join("existing.jsonl");
         fs::write(&existing_file, "existing").unwrap();
-        let mut existing_out = args_with_rotate(vec![RotateRole::All]);
-        existing_out.log.input = Some(log_path.clone());
+        let mut existing_out = local_rotate_args(&log_path, vec![RotateRole::All]);
         existing_out.log.out = Some(existing_file.clone());
         assert!(matches!(
             cmd_rotate(&store, existing_out),
@@ -587,20 +524,15 @@ mod tests {
     }
 
     fn publishing_args(log_path: &Path, registry_url: String) -> RotateArgs {
-        let mut args = args_with_rotate(vec![RotateRole::All]);
-        args.log.input = Some(log_path.to_path_buf());
-        args.log.no_publish = false;
-        args.log.partner_id = Some(PARTNER_ID.into());
-        args.log.registry_url = Some(registry_url);
-        args
+        RotateArgs {
+            log: publishing_update_args(log_path, registry_url),
+            ..local_rotate_args(log_path, vec![RotateRole::All])
+        }
     }
 
     #[test]
     fn rotation_uploads_the_whole_log() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
         let server = mock_registry(200);
 
         rotate(
@@ -624,10 +556,7 @@ mod tests {
             connect_mock as ConnectIdentifierRegistry,
             connect_without_credentials,
         ] {
-            let directory = tempfile::tempdir().unwrap();
-            let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-            let log_path = directory.path().join("did.jsonl");
-            create_did(&store, &log_path);
+            let (_directory, store, log_path) = store_with_did();
             let server = mock_registry(503);
 
             match rotate(&store, publishing_args(&log_path, server.uri()), connect) {
@@ -639,7 +568,7 @@ mod tests {
 
             assert_eq!(entry_lines(&log_path).1.len(), 2);
             // Only works if the key store holds the keys of the rotated log.
-            rotate_local(&store, &log_path, vec![RotateRole::All]);
+            rotate_did(&store, &log_path, vec![RotateRole::All]);
             PersistedDIDLog::load(DIDLogSource::File(log_path)).unwrap();
         }
     }
@@ -653,11 +582,11 @@ mod tests {
 
     impl PreRotationDid {
         fn create() -> Self {
-            let directory = tempfile::tempdir().unwrap();
+            let (directory, store, log_path) = store_and_log_path();
             let did = Self {
-                store: KeyStore::open_or_create(&directory.path().join("keys")).unwrap(),
-                log_path: directory.path().join("did.jsonl"),
                 directory,
+                store,
+                log_path,
             };
             create_did_with_next_keys(&did.store, &did.log_path, did.next_keys(1));
             did
@@ -676,16 +605,10 @@ mod tests {
 
         // Uses the prepared key `number` and prepares the one after it.
         fn rotate_args(&self, number: u32, roles: Vec<RotateRole>) -> RotateArgs {
-            let mut args = args_with_rotate(roles);
-            args.log.input = Some(self.log_path.clone());
+            let mut args = local_rotate_args(&self.log_path, roles);
             args.authorized_key = Some(self.next_key_path(number));
             args.next_keys = self.next_keys(number + 1);
             args
-        }
-
-        fn key_store_entry(&self) -> KeyStoreEntry {
-            let hash = &self.store.list().unwrap()[0].hash;
-            self.store.lookup_by_hash(hash).unwrap().unwrap()
         }
 
         // The log, after checking that it verifies.
@@ -709,7 +632,7 @@ mod tests {
         let did = PreRotationDid::create();
         let server = mock_registry(200);
         let mut rotation = did.rotate_args(1, vec![RotateRole::Assertion]);
-        rotation.log = publishing_args(&did.log_path, server.uri()).log;
+        rotation.log = publishing_update_args(&did.log_path, server.uri());
         rotate(&did.store, rotation, connect_mock).unwrap();
         // No role has to be rotated in addition.
         cmd_rotate(&did.store, did.rotate_args(2, vec![])).unwrap();
@@ -735,7 +658,7 @@ mod tests {
         );
 
         let mut deactivation = DeactivateArgs {
-            log: did.rotate_args(3, vec![]).log,
+            log: local_update_args(&did.log_path),
             authorized_key: None,
         };
         assert!(matches!(
@@ -743,7 +666,7 @@ mod tests {
             Err(DeactivateError::Update(LogUpdateError::PreparedKeyMissing))
         ));
         deactivation = DeactivateArgs {
-            log: did.rotate_args(3, vec![]).log,
+            log: local_update_args(&did.log_path),
             authorized_key: Some(did.next_key_path(3)),
         };
         cmd_deactivate(&did.store, deactivation).unwrap();
@@ -766,7 +689,7 @@ mod tests {
         let did = PreRotationDid::create();
         cmd_rotate(&did.store, did.rotate_args(1, vec![])).unwrap();
         assert_eq!(
-            did.key_store_entry()
+            only_entry(&did.store)
                 .load_eddsa(KeyRole::Authorized, None)
                 .unwrap(),
             read_private_key_eddsa(&did.next_key_path(1)).unwrap()
@@ -808,13 +731,12 @@ mod tests {
 
     #[test]
     fn pre_rotation_can_be_switched_on_and_ended() {
-        let directory = tempfile::tempdir().unwrap();
+        let (directory, store, log_path) = store_with_did();
         let did = PreRotationDid {
-            store: KeyStore::open_or_create(&directory.path().join("keys")).unwrap(),
-            log_path: directory.path().join("did.jsonl"),
             directory,
+            store,
+            log_path,
         };
-        create_did(&did.store, &did.log_path);
 
         let mut switch_on = did.rotate_args(0, vec![]);
         switch_on.authorized_key = None;
@@ -824,7 +746,7 @@ mod tests {
         end.end_pre_rotation = true;
         cmd_rotate(&did.store, end).unwrap();
         // The key store has the key that signs the next ordinary rotation.
-        rotate_local(&did.store, &did.log_path, vec![RotateRole::All]);
+        rotate_did(&did.store, &did.log_path, vec![RotateRole::All]);
 
         let entries = did.entries();
         assert_eq!(
@@ -876,7 +798,7 @@ mod tests {
         ));
 
         let deactivation = DeactivateArgs {
-            log: did.rotate_args(1, vec![]).log,
+            log: local_update_args(&did.log_path),
             authorized_key: Some(wrong_key),
         };
         assert!(matches!(
@@ -888,8 +810,7 @@ mod tests {
 
         // Neither the key that becomes the authorized key now nor an earlier one can be the next.
         let prepared = read_private_key_eddsa(&did.next_key_path(1)).unwrap();
-        let current = did
-            .key_store_entry()
+        let current = only_entry(&did.store)
             .load_eddsa(KeyRole::Authorized, None)
             .unwrap();
         for used_key in [prepared, current] {
@@ -925,27 +846,20 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&did.log_path).unwrap(), before);
         assert!(!did.next_key_path(2).exists());
-        assert_eq!(did.key_store_entry().latest_version().unwrap(), 1);
+        assert_eq!(only_entry(&did.store).latest_version().unwrap(), 1);
     }
 
     #[test]
     fn pre_rotation_flags_are_refused_for_a_did_without_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
-        let args = || {
-            let mut args = args_with_rotate(vec![]);
-            args.log.input = Some(log_path.clone());
-            args.end_pre_rotation = true;
-            args
-        };
+        let (directory, store, log_path) = store_with_did();
+        let mut args = local_rotate_args(&log_path, vec![]);
+        args.end_pre_rotation = true;
         assert!(matches!(
-            cmd_rotate(&store, args()),
+            cmd_rotate(&store, args),
             Err(RotateError::PreRotationNotActive)
         ));
         let deactivation = DeactivateArgs {
-            log: args().log,
+            log: local_update_args(&log_path),
             authorized_key: Some(directory.path().join("key.pem")),
         };
         assert!(matches!(
@@ -958,16 +872,12 @@ mod tests {
     // A key store that is behind the log signs with a key the log does not accept.
     #[test]
     fn rotation_that_would_not_verify_is_not_written() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        create_did(&store, &log_path);
+        let (_directory, store, log_path) = store_with_did();
         let genesis = fs::read_to_string(&log_path).unwrap();
-        rotate_local(&store, &log_path, vec![RotateRole::Authorized]);
+        rotate_did(&store, &log_path, vec![RotateRole::Authorized]);
         fs::write(&log_path, &genesis).unwrap();
 
-        let mut args = args_with_rotate(vec![RotateRole::All]);
-        args.log.input = Some(log_path.clone());
+        let args = local_rotate_args(&log_path, vec![RotateRole::All]);
         assert!(matches!(
             cmd_rotate(&store, args),
             Err(RotateError::Update(LogUpdateError::InvalidEntry(_)))

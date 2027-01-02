@@ -130,8 +130,6 @@ pub enum LogUpdateError {
     RegistryArgs(#[from] RegistryArgsError),
     #[error(transparent)]
     Load(#[from] LogError),
-    #[error("DID log is empty — nothing to update")]
-    EmptyLog,
     #[error(
         "the DID uses key pre-rotation: pass the prepared private key with --authorized-key (a key generated now would not match the published hash)"
     )]
@@ -238,7 +236,7 @@ impl LogUpdate {
         }
 
         let loaded = PersistedDIDLog::load(DIDLogSource::from_args(store, args.did, args.input)?)?;
-        let log = loaded.log.ok_or(LogUpdateError::EmptyLog)?;
+        let log = loaded.log.ok_or(LogError::Empty)?;
         let did = log.did();
         if log.is_deactivated() {
             return Err(LogUpdateError::AlreadyDeactivated);
@@ -405,29 +403,10 @@ impl LogUpdate {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::create_did;
+    use super::test_support::{local_update_args, store_and_log_path, store_with_did};
     use super::*;
     use std::fs;
     use std::str::FromStr;
-
-    fn store_and_log_path() -> (tempfile::TempDir, KeyStore, PathBuf) {
-        let directory = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&directory.path().join("keys")).unwrap();
-        let log_path = directory.path().join("did.jsonl");
-        (directory, store, log_path)
-    }
-
-    fn local_args(log_path: &Path) -> LogUpdateArgs {
-        LogUpdateArgs {
-            did: None,
-            input: Some(log_path.to_path_buf()),
-            out: None,
-            force: false,
-            no_publish: true,
-            partner_id: None,
-            registry_url: None,
-        }
-    }
 
     #[test]
     fn update_that_would_be_discarded_is_refused() {
@@ -440,7 +419,7 @@ mod tests {
                 .unwrap(),
             ),
             input: None,
-            ..local_args(&log_path)
+            ..local_update_args(&log_path)
         };
         assert!(matches!(
             LogUpdate::prepare(&store, args),
@@ -454,7 +433,7 @@ mod tests {
         let args = LogUpdateArgs {
             no_publish: false,
             partner_id: Some("partner".into()),
-            ..local_args(&log_path)
+            ..local_update_args(&log_path)
         };
         assert!(matches!(
             LogUpdate::prepare(&store, args),
@@ -471,18 +450,17 @@ mod tests {
         let (_directory, store, log_path) = store_and_log_path();
         fs::write(&log_path, "").unwrap();
         assert!(matches!(
-            LogUpdate::prepare(&store, local_args(&log_path)),
-            Err(LogUpdateError::EmptyLog)
+            LogUpdate::prepare(&store, local_update_args(&log_path)),
+            Err(LogUpdateError::Load(LogError::Empty))
         ));
     }
 
     #[test]
     fn log_of_a_did_without_keys_cannot_be_updated() {
-        let (directory, store, log_path) = store_and_log_path();
-        create_did(&store, &log_path);
+        let (directory, _store, log_path) = store_with_did();
         let other_store = KeyStore::open_or_create(&directory.path().join("other")).unwrap();
         assert!(matches!(
-            LogUpdate::prepare(&other_store, local_args(&log_path)),
+            LogUpdate::prepare(&other_store, local_update_args(&log_path)),
             Err(LogUpdateError::KeyStoreMiss(_))
         ));
     }

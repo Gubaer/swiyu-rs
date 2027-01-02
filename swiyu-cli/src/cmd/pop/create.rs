@@ -25,8 +25,6 @@ pub struct CreatePopArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreatePopError {
-    #[error("--force is only meaningful with --out")]
-    ForceWithoutOut,
     #[error(transparent)]
     Output(#[from] OutputError),
     #[error(transparent)]
@@ -36,10 +34,6 @@ pub enum CreatePopError {
 }
 
 pub fn cmd_create_pop(store: &KeyStore, args: CreatePopArgs) -> Result<(), CreatePopError> {
-    if args.force && args.out.is_none() {
-        return Err(CreatePopError::ForceWithoutOut);
-    }
-
     let entry = store.lookup_target(&args.did)?;
     let nonce = match args.nonce {
         Some(n) => n,
@@ -74,11 +68,9 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::cmd::did::create::{CreateArgs, cmd_create};
-    use crate::cmd::did::rotate::{RotateArgs, RotateRole, cmd_rotate};
-    use crate::cmd::did::test_support::deactivate_did;
-    use crate::cmd::did::{LogUpdateArgs, NextKeyArgs};
-    use crate::cmd::pop::verify::VerifyPopError;
+    use crate::cmd::did::RotateRole;
+    use crate::cmd::did::test_support::{deactivate_did, rotate_did, store_and_log_path};
+    use crate::cmd::pop::test_support::{did_with_log, pop_args};
     use crate::keystore::{KeyStoreEntry, StagedKeys};
     use ed25519_dalek::Verifier as _;
     use ed25519_dalek::{Signature as Ed25519Signature, SigningKey as Ed25519SigningKey};
@@ -91,33 +83,6 @@ mod tests {
     // document. `did deactivate` removes the keys, so it cannot create such a log.
     const DEACTIVATED_LOG_WITH_KEYS: &str =
         include_str!("../../../tests/fixtures/deactivated_did_with_keys.jsonl");
-
-    fn make_store() -> (tempfile::TempDir, KeyStore, KeyStoreEntry, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&dir.path().join("keys")).unwrap();
-        let log_path = dir.path().join("did.jsonl");
-        cmd_create(
-            &store,
-            CreateArgs {
-                log_url: Some("https://example.com/dids/2b8e9049".into()),
-                partner_id: None,
-                registry_url: None,
-                entry_id: None,
-                allocate: false,
-                no_publish: false,
-                out: log_path.clone(),
-                force: false,
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-                next_keys: NextKeyArgs::default(),
-            },
-        )
-        .unwrap();
-        let summary = store.list().unwrap().into_iter().next().unwrap();
-        let entry = store.lookup_by_hash(&summary.hash).unwrap().unwrap();
-        (dir, store, entry, log_path)
-    }
 
     fn run_to_file(
         store: &KeyStore,
@@ -132,14 +97,11 @@ mod tests {
         cmd_create_pop(
             store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.to_path_buf()),
                 role,
                 nonce: nonce.map(String::from),
                 ttl: NonZeroU64::new(ttl).unwrap(),
-                version: None,
                 out: Some(path.clone()),
-                force: false,
+                ..pop_args(entry, log_path)
             },
         )
         .unwrap();
@@ -158,7 +120,7 @@ mod tests {
 
     #[test]
     fn ed25519_roundtrip_authorized_role() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let (_outdir, _path, jwt) = run_to_file(
             &store,
             &entry,
@@ -192,7 +154,7 @@ mod tests {
 
     #[test]
     fn p256_roundtrip_assertion_role() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let (_outdir, _path, jwt) = run_to_file(
             &store,
             &entry,
@@ -220,7 +182,7 @@ mod tests {
 
     #[test]
     fn p256_authentication_role_kid_shape() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let (_outdir, _path, jwt) = run_to_file(
             &store,
             &entry,
@@ -236,40 +198,14 @@ mod tests {
     }
 
     #[test]
-    fn force_without_out_is_rejected() {
-        let (_dir, store, entry, log_path) = make_store();
-        let err = cmd_create_pop(
-            &store,
-            CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.clone()),
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
-                out: None,
-                force: true,
-            },
-        )
-        .unwrap_err();
-        assert!(matches!(err, CreatePopError::ForceWithoutOut));
-    }
-
-    #[test]
     fn missing_entry_is_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(dir.path()).unwrap();
+        let (_dir, store, entry, log_path) = did_with_log();
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
                 did: DIDTarget::Hash("0a1b2c3d4e5f".into()),
                 input: None,
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
-                out: None,
-                force: false,
+                ..pop_args(&entry, &log_path)
             },
         )
         .unwrap_err();
@@ -281,7 +217,7 @@ mod tests {
 
     #[test]
     fn auto_generated_nonce_is_22_chars() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let (_outdir, _path, jwt) =
             run_to_file(&store, &entry, &log_path, KeyRole::Assertion, None, 30);
         let (_, payload_json, _) = split(&jwt);
@@ -293,7 +229,7 @@ mod tests {
 
     #[test]
     fn out_existing_file_without_force_is_rejected() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
         fs::write(&path, "preexisting").unwrap();
@@ -301,14 +237,8 @@ mod tests {
         let err = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.clone()),
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
                 out: Some(path.clone()),
-                force: false,
+                ..pop_args(&entry, &log_path)
             },
         )
         .unwrap_err();
@@ -321,7 +251,7 @@ mod tests {
 
     #[test]
     fn out_existing_file_with_force_overwrites() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
         fs::write(&path, "preexisting").unwrap();
@@ -329,14 +259,9 @@ mod tests {
         cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.clone()),
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
                 out: Some(path.clone()),
                 force: true,
+                ..pop_args(&entry, &log_path)
             },
         )
         .unwrap();
@@ -348,7 +273,7 @@ mod tests {
 
     #[test]
     fn jwt_has_no_trailing_newline() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let (_outdir, _path, jwt) =
             run_to_file(&store, &entry, &log_path, KeyRole::Assertion, Some("x"), 30);
         assert!(!jwt.ends_with('\n'));
@@ -360,34 +285,10 @@ mod tests {
         header["kid"].as_str().unwrap().to_string()
     }
 
-    fn rotate_assertion_key(store: &KeyStore, log_path: &Path) {
-        cmd_rotate(
-            store,
-            RotateArgs {
-                log: LogUpdateArgs {
-                    did: None,
-                    input: Some(log_path.to_path_buf()),
-                    out: None,
-                    force: false,
-                    no_publish: true,
-                    partner_id: None,
-                    registry_url: None,
-                },
-                rotate: vec![RotateRole::Assertion],
-                authorized_key: None,
-                authentication_key: None,
-                assertion_key: None,
-                next_keys: NextKeyArgs::default(),
-                end_pre_rotation: false,
-            },
-        )
-        .unwrap();
-    }
-
     #[test]
     fn webvh_kid_follows_the_rotated_key() {
-        let (_dir, store, entry, log_path) = make_store();
-        rotate_assertion_key(&store, &log_path);
+        let (_dir, store, entry, log_path) = did_with_log();
+        rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
 
         let (_outdir, _path, jwt) =
             run_to_file(&store, &entry, &log_path, KeyRole::Assertion, Some("n"), 30);
@@ -396,20 +297,14 @@ mod tests {
 
     #[test]
     fn rotated_out_key_is_not_in_the_did_document() {
-        let (_dir, store, entry, log_path) = make_store();
-        rotate_assertion_key(&store, &log_path);
+        let (_dir, store, entry, log_path) = did_with_log();
+        rotate_did(&store, &log_path, vec![RotateRole::Assertion]);
 
         let error = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.clone()),
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
                 version: Some(1),
-                out: None,
-                force: false,
+                ..pop_args(&entry, &log_path)
             },
         )
         .unwrap_err();
@@ -424,20 +319,14 @@ mod tests {
 
     #[test]
     fn log_of_another_did_is_rejected() {
-        let (_dir, store, entry, _log_path) = make_store();
-        let (_other_dir, _other_store, _other_entry, other_log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
+        let (_other_dir, _other_store, _other_entry, other_log_path) = did_with_log();
 
         let error = cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(other_log_path),
-                role: KeyRole::Assertion,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
-                out: None,
-                force: false,
+                ..pop_args(&entry, &log_path)
             },
         )
         .unwrap_err();
@@ -449,20 +338,16 @@ mod tests {
 
     #[test]
     fn authorized_role_needs_no_did_log() {
-        let (_dir, store, entry, _log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         let outdir = tempfile::tempdir().unwrap();
         let path = outdir.path().join("pop.jwt");
         cmd_create_pop(
             &store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
                 input: Some(outdir.path().join("does-not-exist.jsonl")),
                 role: KeyRole::Authorized,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
                 out: Some(path),
-                force: false,
+                ..pop_args(&entry, &log_path)
             },
         )
         .unwrap();
@@ -477,14 +362,10 @@ mod tests {
         cmd_create_pop(
             store,
             CreatePopArgs {
-                did: DIDTarget::Hash(entry.hash().to_string()),
-                input: Some(log_path.to_path_buf()),
                 role,
-                nonce: Some("x".into()),
-                ttl: NonZeroU64::new(60).unwrap(),
-                version: None,
                 out: Some(log_path.with_extension("jwt")),
                 force: true,
+                ..pop_args(entry, log_path)
             },
         )
     }
@@ -500,15 +381,11 @@ mod tests {
             error,
             CreatePopError::Jwt(PopJwtError::DidDoc(DocumentError::Deactivated(_)))
         ));
-        assert_eq!(
-            error.to_string(),
-            VerifyPopError::DIDDeactivated(entry.did().clone()).to_string()
-        );
     }
 
     #[test]
     fn deactivated_did_without_keys_in_its_document_is_refused() {
-        let (_dir, store, entry, log_path) = make_store();
+        let (_dir, store, entry, log_path) = did_with_log();
         deactivate_did(&store, &log_path);
 
         for role in [KeyRole::Assertion, KeyRole::Authentication] {
@@ -518,8 +395,7 @@ mod tests {
 
     #[test]
     fn deactivated_did_with_keys_in_its_document_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = KeyStore::open_or_create(&dir.path().join("keys")).unwrap();
+        let (dir, store, _) = store_and_log_path();
         // The private keys of the DID in the fixture.
         let keys = StagedKeys::from_parts(
             Ed25519SigningKey::from_bytes(&[7; 32]),

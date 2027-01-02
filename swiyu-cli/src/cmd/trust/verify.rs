@@ -19,6 +19,7 @@ use crate::terminal;
 use crate::unix_time;
 
 use super::checks::{Check, EnvelopeChecks, VerifyContext, check_envelope};
+use super::describe::{describe_content, field};
 use super::trust_list::{
     check_list, fetch_non_compliance_list, fetch_protected_issuance_list, print_list,
 };
@@ -110,7 +111,7 @@ fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError
     let did_status_check = if statements.is_empty() {
         None
     } else {
-        let subject_log = PersistedDIDLog::load(DIDLogSource::Did(did.clone()));
+        let subject_log = PersistedDIDLog::load_verified(DIDLogSource::Did(did.clone()));
         Some(check_did_status(did, subject_log)?)
     };
 
@@ -342,14 +343,11 @@ fn check_compliance(
 // that could not be fetched says nothing about it, so that is an error instead of a verdict.
 fn check_did_status(
     subject: &DID,
-    subject_log: Result<PersistedDIDLog, LogError>,
+    subject_log: Result<VerifiedDIDLog, LogError>,
 ) -> Result<Check, VerifyError> {
     match subject_log {
-        Ok(persisted) => Ok(match &persisted.log {
-            Some(log) => did_status(log),
-            None => Check::Fail("the DID log is empty".into()),
-        }),
-        Err(error @ (LogError::LogParse(_) | LogError::Verification(_))) => {
+        Ok(log) => Ok(did_status(&log)),
+        Err(error @ (LogError::Empty | LogError::LogParse(_) | LogError::Verification(_))) => {
             Ok(Check::Fail(error.to_string()))
         }
         Err(source) => Err(VerifyError::SubjectResolution {
@@ -624,90 +622,58 @@ fn print_sections(reports: &[Report<'_>]) {
     }
 }
 
-fn print_report(number: usize, report: &Report<'_>) {
+// Returns separate lines, so that a line break in a claim cannot pass for a new line.
+fn describe_report(number: usize, report: &Report<'_>) -> Vec<String> {
     let statement = report.statement;
-    terminal::print_line(&format!(
-        "#{number}  {} ({})",
-        StatementType::from(statement).title(),
-        statement.envelope().profile_version()
-    ));
-    println!(
-        "  iat (issued at):    {}",
-        unix_time::iso8601(statement.envelope().validity().iat)
-    );
+    let statement_type = StatementType::from(statement);
+    let envelope = statement.envelope();
+    let mut lines = vec![
+        format!(
+            "#{number}  {} ({})",
+            statement_type.title(),
+            envelope.profile_version()
+        ),
+        field(
+            "iat (issued at):",
+            unix_time::iso8601(envelope.validity().iat),
+        ),
+    ];
     if report.subject_check.is_none() {
-        terminal::print_line(&format!(
-            "  subject:            {} (not checked without --did)",
-            statement.subject()
+        lines.push(field(
+            "subject:",
+            format!("{} (not checked without --did)", statement.subject()),
         ));
     }
     for (label, check) in report.checks() {
-        terminal::print_line(&format!(
-            "  {label:<19} {} {}",
-            check.marker(),
-            check.message()
+        lines.push(field(
+            label,
+            format!("{} {}", check.marker(), check.message()),
         ));
     }
-    let (positive, negative) = match statement {
-        TrustStatement::Identity(statement) => {
-            terminal::print_line(&format!(
-                "  entity name:        {}",
-                statement.entity_name().default
-            ));
-            for (language_tag, name) in &statement.entity_name().localized {
-                terminal::print_line(&format!("                      {language_tag}: {name}"));
-            }
-            println!(
-                "  state actor:        {}",
-                if statement.is_state_actor() {
-                    "yes"
-                } else {
-                    "no"
-                }
-            );
-            ("trusted", "untrusted")
-        }
-        TrustStatement::VerificationQuery(statement) => {
-            terminal::print_line(&format!(
-                "  purpose:            {}",
-                statement.purpose_name().default
-            ));
-            terminal::print_line(&format!(
-                "  scope:              {}",
-                statement.request().scope
-            ));
-            ("valid", "invalid")
-        }
-        TrustStatement::VerificationAuthorization(statement) => {
-            terminal::print_line(&format!(
-                "  authorized fields:  {}",
-                statement.authorized_fields().join(", ")
-            ));
-            ("valid", "invalid")
-        }
-        TrustStatement::IssuanceAuthorization(statement) => {
-            terminal::print_line(&format!("  may issue:          {}", statement.vct()));
-            terminal::print_line(&format!(
-                "  credential name:    {}",
-                statement.vct_name().default
-            ));
-            ("valid", "invalid")
-        }
+    lines.extend(describe_content(statement));
+    let verdict = match (statement_type, report.passed()) {
+        (StatementType::Identity, true) => "[ok]    trusted",
+        (StatementType::Identity, false) => "[fail]  untrusted",
+        (_, true) => "[ok]    valid",
+        (_, false) => "[fail]  invalid",
     };
-    if report.passed() {
-        println!("  verdict:            [ok]    {positive}");
-    } else {
-        println!("  verdict:            [fail]  {negative}");
+    lines.push(field("verdict:", verdict));
+    lines
+}
+
+fn print_report(number: usize, report: &Report<'_>) {
+    for line in describe_report(number, report) {
+        terminal::print_line(&line);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        ISSUER, NOW, SUBJECT, build_identity_statement_jwt, build_issuance_authorization_jwt,
-        build_non_compliance_list_jwt, build_verification_authorization_jwt,
-        build_verification_query_jwt, did, issuer_update_key, serve, serve_status_list,
-        signed_statement, statement, trusted_issuer,
+        ISSUER, NOW, OTHER_ISSUER, OTHER_SUBJECT, SUBJECT, build_identity_statement_jwt,
+        build_issuance_authorization_jwt, build_non_compliance_list_jwt,
+        build_verification_authorization_jwt, build_verification_query_jwt, did, issuer_update_key,
+        serve, serve_status_list, signed_statement, statement, trusted_issuer,
     };
     use super::*;
     use crate::cmd::http::FetchError;
@@ -778,13 +744,9 @@ mod tests {
 
     #[test]
     fn did_status_fails_for_an_empty_log() {
-        let empty = PersistedDIDLog {
-            raw_lines: vec![],
-            log: None,
-            source_path: None,
-        };
-        let check = check_did_status(&did(SUBJECT), Ok(empty)).unwrap();
+        let check = check_did_status(&did(SUBJECT), Err(LogError::Empty)).unwrap();
         assert!(!check.passed());
+        assert_eq!(check.message(), "the DID log is empty");
     }
 
     #[test]
@@ -792,10 +754,7 @@ mod tests {
         let statement = TrustStatement::Identity(statement(json!({})));
         assert!(check_subject(&statement, &did(SUBJECT)).passed());
         assert!(matches!(
-            check_subject(
-                &statement,
-                &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com")
-            ),
+            check_subject(&statement, &did(OTHER_SUBJECT)),
             Check::Fail(_)
         ));
     }
@@ -808,7 +767,7 @@ mod tests {
         let mut context = VerifyContext::new(Client::new());
         let report = verify_one(
             &statement,
-            &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com"),
+            &did(OTHER_ISSUER),
             Some(&did(SUBJECT)),
             1_800_000_000,
             &mut context,
@@ -936,8 +895,7 @@ mod tests {
     #[test]
     fn subject_is_only_checked_against_an_expected_did() {
         let (key, mut context) = trusted_issuer();
-        let other = "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
-        let statement = verification_query(json!({ "sub": other }), &key);
+        let statement = verification_query(json!({ "sub": OTHER_SUBJECT }), &key);
 
         assert!(!verify(&statement, &mut context).unwrap().passed());
         let report = verify_one(&statement, &did(ISSUER), None, NOW, &mut context).unwrap();
@@ -1010,6 +968,42 @@ mod tests {
 
         assert!(report.envelope_checks.signature.passed());
         assert!(!report.passed());
+    }
+
+    #[test]
+    fn a_report_shows_the_checks_the_whole_content_and_the_verdict() {
+        let (key, mut context) = trusted_issuer();
+        let statement = verification_query(json!({}), &key);
+
+        let report = verify_one(&statement, &did(ISSUER), None, NOW, &mut context).unwrap();
+        let text = describe_report(1, &report).join("\n");
+
+        assert!(
+            text.starts_with(
+                "#1  verification query public statement (swiss-profile-trust:1.0.0)\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "\n  subject:            {SUBJECT} (not checked without --did)\n"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n  issuer:             [ok]   matches expected issuer\n"),
+            "{text}"
+        );
+        let expected = "
+  purpose:            Age check
+                      de-CH: Alterskontrolle
+  description:        We check that you are over 18.
+  scope:              age
+  credential:         eid (dc+sd-jwt)
+                      types: urn:vct:example, example-sdjwt
+                      claims: age_over_18, address.town
+  verdict:            [ok]    valid";
+        assert!(text.ends_with(expected), "{text}");
     }
 
     fn marker_lines(
@@ -1091,14 +1085,8 @@ mod tests {
             check_compliance(&did(SUBJECT), &list, &did(ISSUER), NOW, &mut context).unwrap()
         };
 
-        assert!(
-            check(&["did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com"])
-                .passed()
-        );
-        let listed = check(&[
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com",
-            SUBJECT,
-        ]);
+        assert!(check(&[OTHER_SUBJECT]).passed());
+        let listed = check(&[OTHER_SUBJECT, SUBJECT]);
         assert!(!listed.passed());
         assert_eq!(
             listed.message(),
@@ -1133,9 +1121,7 @@ mod tests {
             "https://status.example.com/1.jwt",
             &key,
         ));
-        args.trust_issuer = Some(did(
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
-        ));
+        args.trust_issuer = Some(did(OTHER_ISSUER));
         assert!(matches!(
             verify_jwt(args.jwt.as_deref().unwrap(), Some(&did(SUBJECT)), &args),
             Err(TrustError::ListHasNoSubject)
@@ -1208,9 +1194,7 @@ mod tests {
     // The statements name another issuer than expected, so nothing is fetched.
     #[test]
     fn a_jwt_needs_only_the_issuer_of_its_type() {
-        let other_issuer = Some(did(
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
-        ));
+        let other_issuer = Some(did(OTHER_ISSUER));
         let query = build_verification_query_jwt("age", json!({}), &generate_ecdsa_key_pair().0);
         let identity = build_identity_statement_jwt(SUBJECT, json!({}));
         let args = |jwt: &str, trust_issuer, transparency_issuer| VerifyArgs {
@@ -1248,9 +1232,7 @@ mod tests {
         let mut args = verify_args();
         args.did = None;
         args.jwt_file = Some(path.clone());
-        args.transparency_issuer = Some(did(
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
-        ));
+        args.transparency_issuer = Some(did(OTHER_ISSUER));
         let jwt = build_verification_query_jwt("age", json!({}), &generate_ecdsa_key_pair().0);
         fs::write(&path, format!("{jwt}\n")).unwrap();
 

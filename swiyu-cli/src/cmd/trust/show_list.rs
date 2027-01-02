@@ -116,7 +116,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::super::test_support::{
-        ISSUER_KEY_ID, build_non_compliance_list_jwt, build_protected_issuance_list_jwt, did,
+        ISSUER_KEY_ID, OTHER_ISSUER, build_non_compliance_list_jwt,
+        build_protected_issuance_list_jwt, did,
     };
     use super::super::verify::{VerifyArgs, VerifyOutcome, cmd_verify};
     use super::*;
@@ -231,9 +232,7 @@ mod tests {
                     jwt_file: Some(path),
                     scope: None,
                     trust_registry_url: None,
-                    trust_issuer: Some(did(
-                        "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com",
-                    )),
+                    trust_issuer: Some(did(OTHER_ISSUER)),
                     transparency_issuer: None,
                 },
             );

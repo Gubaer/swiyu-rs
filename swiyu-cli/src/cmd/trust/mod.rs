@@ -1,4 +1,5 @@
 mod checks;
+mod describe;
 pub mod lookup;
 pub mod onboard;
 pub mod show_list;
@@ -75,8 +76,6 @@ pub enum TrustError {
         #[source]
         source: Box<LogError>,
     },
-    #[error("the DID log of issuer '{0}' is empty")]
-    IssuerLogEmpty(Box<DID>),
     #[error("the DID of issuer '{0}' is deactivated; its keys are no longer valid")]
     IssuerDeactivated(Box<DID>),
     #[error("status list at '{url}' is malformed: registry returned 404")]

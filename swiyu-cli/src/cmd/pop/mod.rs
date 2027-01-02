@@ -1,4 +1,6 @@
 pub mod create;
+#[cfg(test)]
+mod test_support;
 pub mod verify;
 
 pub use create::{CreatePopArgs, cmd_create_pop};
@@ -33,8 +35,6 @@ pub enum PopJwtError {
     },
     #[error("the DID log belongs to {log_did}, not to {did}")]
     DidMismatch { did: Box<DID>, log_did: Box<DID> },
-    #[error("the DID log is empty")]
-    EmptyLog,
     #[error("the DID log's DID is invalid: {0}")]
     Did(#[from] DIDError),
     #[error(transparent)]
@@ -90,11 +90,11 @@ fn resolve_role(
     let signing_key = entry.load_ecdsa(role, version)?;
 
     let did = entry.did();
-    let loaded = match input {
-        Some(path) => PersistedDIDLog::load(DIDLogSource::File(path.to_path_buf()))?,
-        None => PersistedDIDLog::load(DIDLogSource::Did(did.clone()))?,
+    let source = match input {
+        Some(path) => DIDLogSource::File(path.to_path_buf()),
+        None => DIDLogSource::Did(did.clone()),
     };
-    let log = loaded.log.ok_or(PopJwtError::EmptyLog)?;
+    let log = PersistedDIDLog::load_verified(source)?;
     if log.did() != did {
         return Err(PopJwtError::DidMismatch {
             did: Box::new(did.clone()),

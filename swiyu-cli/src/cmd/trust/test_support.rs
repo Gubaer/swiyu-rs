@@ -20,6 +20,11 @@ use crate::cmd::block_on;
 
 pub(crate) const SUBJECT: &str =
     "did:webvh:QmSubjectxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
+// Differ from `SUBJECT` and `ISSUER` only in the SCID.
+pub(crate) const OTHER_SUBJECT: &str =
+    "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:actor.example.com";
+pub(crate) const OTHER_ISSUER: &str =
+    "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com";
 pub(crate) const ISSUER: &str =
     "did:webvh:QmUDAWNjsG9ZPLYqcqScPJR3q6jcFXcw7pAEi9yFefRKB4:trust.example.com";
 // The DID log of `ISSUER`, with the keys that `issuer_update_key` and `trusted_issuer` return.
@@ -34,15 +39,36 @@ pub(crate) fn did(text: &str) -> DID {
     DID::from_str(text).unwrap()
 }
 
-// Builds an identity trust statement (Trust Protocol 2.0) about `subject`, issued by `ISSUER`.
-// `payload_overrides` replace or add payload claims. The signature segment is junk.
-pub(crate) fn build_identity_statement_jwt(subject: &str, payload_overrides: Value) -> String {
+// Signs a statement or trust list as `ISSUER`.
+fn sign_statement(typ: &str, payload: &Value, key: &SigningKey) -> String {
     let header = json!({
-        "typ": "swiyu-identity-trust-statement+jwt",
+        "typ": typ,
         "profile_version": "swiss-profile-trust:1.0.0",
         "alg": "ES256",
         "kid": ISSUER_KEY_ID,
     });
+    signed_jwt(&header, payload, key)
+}
+
+// Replaces or adds payload claims.
+fn apply_overrides(payload: &mut Value, overrides: &Value) {
+    for (claim, value) in overrides.as_object().unwrap() {
+        payload[claim] = value.clone();
+    }
+}
+
+// Builds an identity trust statement (Trust Protocol 2.0) about `subject`, issued by `ISSUER`.
+// The signature does not verify, because another key made it.
+pub(crate) fn build_identity_statement_jwt(subject: &str, payload_overrides: Value) -> String {
+    let other_key = SigningKey::from_slice(&[9; 32]).unwrap();
+    signed_identity_statement_jwt(subject, payload_overrides, &other_key)
+}
+
+fn signed_identity_statement_jwt(
+    subject: &str,
+    payload_overrides: Value,
+    key: &SigningKey,
+) -> String {
     let mut payload = json!({
         "sub": subject,
         "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
@@ -57,15 +83,8 @@ pub(crate) fn build_identity_statement_jwt(subject: &str, payload_overrides: Val
         "entity_name": "Example AG",
         "is_state_actor": false,
     });
-    if let Some(overrides) = payload_overrides.as_object() {
-        for (claim, value) in overrides {
-            payload[claim] = value.clone();
-        }
-    }
-    let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
-    let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
-    let signature_b64 = URL_SAFE_NO_PAD.encode(b"junk-signature-not-verified");
-    format!("{header_b64}.{payload_b64}.{signature_b64}")
+    apply_overrides(&mut payload, &payload_overrides);
+    sign_statement("swiyu-identity-trust-statement+jwt", &payload, key)
 }
 
 // Builds a verification query public statement about `SUBJECT`, issued by `ISSUER` and signed with
@@ -75,12 +94,6 @@ pub(crate) fn build_verification_query_jwt(
     payload_overrides: Value,
     key: &SigningKey,
 ) -> String {
-    let header = json!({
-        "typ": "swiyu-verification-query-public-statement+jwt",
-        "profile_version": "swiss-profile-trust:1.0.0",
-        "alg": "ES256",
-        "kid": ISSUER_KEY_ID,
-    });
     let mut payload = json!({
         "sub": SUBJECT,
         "jti": "ec2e8970-f646-4e43-9978-9834a2bd9587",
@@ -103,12 +116,12 @@ pub(crate) fn build_verification_query_jwt(
             }
         }
     });
-    if let Some(overrides) = payload_overrides.as_object() {
-        for (claim, value) in overrides {
-            payload[claim] = value.clone();
-        }
-    }
-    signed_jwt(&header, &payload, key)
+    apply_overrides(&mut payload, &payload_overrides);
+    sign_statement(
+        "swiyu-verification-query-public-statement+jwt",
+        &payload,
+        key,
+    )
 }
 
 // Builds a protected verification authorization about `SUBJECT`, issued by `ISSUER` and signed with
@@ -201,12 +214,6 @@ fn build_statement_jwt(
     status_list_url: &str,
     key: &SigningKey,
 ) -> String {
-    let header = json!({
-        "typ": typ,
-        "profile_version": "swiss-profile-trust:1.0.0",
-        "alg": "ES256",
-        "kid": ISSUER_KEY_ID,
-    });
     let mut payload = json!({
         "sub": SUBJECT,
         "jti": "be671e25-444c-4dc1-8875-a52ffbdfc65e",
@@ -219,7 +226,7 @@ fn build_statement_jwt(
     if !has_subject {
         payload.as_object_mut().unwrap().remove("sub");
     }
-    signed_jwt(&header, &payload, key)
+    sign_statement(typ, &payload, key)
 }
 
 pub(crate) fn statement(payload_overrides: Value) -> IdentityTrustStatement {
@@ -245,19 +252,13 @@ pub(crate) fn trusted_issuer() -> (SigningKey, VerifyContext) {
     (SigningKey::from_slice(&[2; 32]).unwrap(), context)
 }
 
-pub(crate) fn sign(signing_input: &str, key: &SigningKey) -> Vec<u8> {
-    let signature: Signature = key.sign(signing_input.as_bytes());
-    signature.to_bytes().to_vec()
-}
-
 pub(crate) fn signed_statement(status_list_url: &str, key: &SigningKey) -> IdentityTrustStatement {
     let overrides = json!({
         "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } }
     });
-    let jwt = build_identity_statement_jwt(SUBJECT, overrides);
-    let (signing_input, _junk_signature) = jwt.rsplit_once('.').unwrap();
-    let signature = URL_SAFE_NO_PAD.encode(sign(signing_input, key));
-    format!("{signing_input}.{signature}").parse().unwrap()
+    signed_identity_statement_jwt(SUBJECT, overrides, key)
+        .parse()
+        .unwrap()
 }
 
 pub(crate) fn status_list_header() -> Value {
@@ -281,8 +282,11 @@ pub(crate) fn signed_jwt(header: &Value, payload: &Value, key: &SigningKey) -> S
         URL_SAFE_NO_PAD.encode(header.to_string()),
         URL_SAFE_NO_PAD.encode(payload.to_string())
     );
-    let signature = URL_SAFE_NO_PAD.encode(sign(&signing_input, key));
-    format!("{signing_input}.{signature}")
+    let signature: Signature = key.sign(signing_input.as_bytes());
+    format!(
+        "{signing_input}.{}",
+        URL_SAFE_NO_PAD.encode(signature.to_bytes())
+    )
 }
 
 // Serves a status list signed with `key`. It is issued for the URL of the server, which is only

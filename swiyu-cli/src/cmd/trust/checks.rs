@@ -202,13 +202,12 @@ fn load_issuer_log<'a>(
     cache: &'a mut HashMap<DID, VerifiedDIDLog>,
 ) -> Result<&'a VerifiedDIDLog, TrustError> {
     if !cache.contains_key(issuer) {
-        let log = PersistedDIDLog::load(DIDLogSource::Did(issuer.clone()))
-            .map_err(|source| TrustError::IssuerResolution {
+        let log = PersistedDIDLog::load_verified(DIDLogSource::Did(issuer.clone())).map_err(
+            |source| TrustError::IssuerResolution {
                 issuer: Box::new(issuer.clone()),
                 source: Box::new(source),
-            })?
-            .log
-            .ok_or_else(|| TrustError::IssuerLogEmpty(Box::new(issuer.clone())))?;
+            },
+        )?;
         check_issuer_document(&log)?;
         cache.insert(issuer.clone(), log);
     }
@@ -279,8 +278,9 @@ fn status_list_error(url: &str, error: StatusListJwtError) -> TrustError {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        ISSUER, NOW, did, issuer_update_key, signed_jwt, signed_statement, statement,
-        status_list_header, status_list_payload, trusted_issuer,
+        ISSUER, NOW, OTHER_ISSUER, SUBJECT, build_identity_statement_jwt, did, issuer_update_key,
+        signed_jwt, signed_statement, statement, status_list_header, status_list_payload,
+        trusted_issuer,
     };
     use super::*;
     use crate::crypto::generate_ecdsa_key_pair;
@@ -324,10 +324,7 @@ mod tests {
         let statement = statement(json!({}));
         assert!(check_issuer(statement.envelope(), &did(ISSUER)).passed());
         assert!(matches!(
-            check_issuer(
-                statement.envelope(),
-                &did("did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com")
-            ),
+            check_issuer(statement.envelope(), &did(OTHER_ISSUER)),
             Check::Fail(_)
         ));
     }
@@ -348,7 +345,12 @@ mod tests {
     #[test]
     fn signature_of_a_wrong_length_fails_the_check() {
         let (_key, mut context) = trusted_issuer();
-        let check = verify_signature(statement(json!({})).envelope(), &mut context).unwrap();
+        let jwt = build_identity_statement_jwt(SUBJECT, json!({}));
+        let (signing_input, _signature) = jwt.rsplit_once('.').unwrap();
+        let too_short = URL_SAFE_NO_PAD.encode([1; 63]);
+        let statement: IdentityTrustStatement =
+            format!("{signing_input}.{too_short}").parse().unwrap();
+        let check = verify_signature(statement.envelope(), &mut context).unwrap();
         assert_eq!(
             check.message(),
             "signature bytes are not a valid ES256 signature"
@@ -402,8 +404,6 @@ mod tests {
             "status list signature verification failed"
         );
 
-        let other_issuer =
-            "did:webvh:Qmotherxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com";
         for (field, value, message) in [
             (
                 "typ",
@@ -429,9 +429,9 @@ mod tests {
             ),
             (
                 "kid",
-                json!(format!("{other_issuer}#assert-key-01")),
+                json!(format!("{OTHER_ISSUER}#assert-key-01")),
                 format!(
-                    "status list at 'url' is malformed: kid's DID '{other_issuer}' \
+                    "status list at 'url' is malformed: kid's DID '{OTHER_ISSUER}' \
                      does not match expected issuer '{ISSUER}'"
                 ),
             ),
