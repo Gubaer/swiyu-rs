@@ -80,8 +80,7 @@ fn resolve_role(
 ) -> Result<(String, SigningKey), PopJwtError> {
     let Some(relationship) = role.relationship() else {
         let signing_key = entry.load_eddsa(role, version)?;
-        let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
+        let multikey = PublicKeyMultibase::from(&signing_key.verifying_key()).to_string();
         return Ok((
             KeyId::DidKey(multikey).to_string(),
             SigningKey::Ed25519(signing_key),

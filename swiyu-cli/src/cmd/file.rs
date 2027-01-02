@@ -9,6 +9,21 @@ use crate::terminal;
 const MAX_PENDING_INDEX: u32 = 9999;
 
 #[derive(Debug, thiserror::Error)]
+#[error("cannot read '{}': {source}", path.display())]
+pub struct InputError {
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+}
+
+pub(crate) fn read_input(path: &Path) -> Result<String, InputError> {
+    fs::read_to_string(path).map_err(|source| InputError {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum OutputError {
     #[error("file '{}' already exists; pass --force to overwrite", path.display())]
     FileExists { path: PathBuf },

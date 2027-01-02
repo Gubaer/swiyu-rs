@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
-use super::{LogUpdate, LogUpdateArgs, LogUpdateError};
-use crate::crypto::{CryptoError, read_private_key_eddsa};
+use super::{KeyImportError, LogUpdate, LogUpdateArgs, LogUpdateError, new_eddsa_key};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
 
@@ -13,8 +12,8 @@ pub struct DeactivateArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeactivateError {
-    #[error("--authorized-key: {0}")]
-    AuthorizedKey(#[source] CryptoError),
+    #[error(transparent)]
+    KeyImport(#[from] KeyImportError),
     #[error(
         "--authorized-key is only for a DID with key pre-rotation, which this DID does not use"
     )]
@@ -37,7 +36,7 @@ fn deactivate(
     let mut update = LogUpdate::prepare(store, args.log)?;
     let signing_key = match (&args.authorized_key, update.is_pre_rotation_active()) {
         (Some(path), true) => {
-            let key = read_private_key_eddsa(path).map_err(DeactivateError::AuthorizedKey)?;
+            let key = new_eddsa_key(KeyRole::Authorized, Some(path))?;
             update.check_prepared_key(&key)?;
             key
         }

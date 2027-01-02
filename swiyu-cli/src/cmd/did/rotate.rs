@@ -7,8 +7,10 @@ use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::KeyRotation;
 
 use super::next_keys::NextKeyError;
-use super::{LogUpdate, LogUpdateArgs, LogUpdateError, NextKeyArgs, new_ecdsa_key, new_eddsa_key};
-use crate::crypto::CryptoError;
+use super::{
+    KeyImportError, LogUpdate, LogUpdateArgs, LogUpdateError, NextKeyArgs, new_ecdsa_key,
+    new_eddsa_key,
+};
 use crate::keystore::{KeyRole, KeyStore, KeyStoreEntry, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, ConnectIdentifierRegistry};
 
@@ -51,12 +53,8 @@ pub enum RotateError {
     NextKey(#[from] NextKeyError),
     #[error("--role {role} and --{role}-key are mutually exclusive")]
     ConflictingRotation { role: KeyRole },
-    #[error("--{role}-key: {source}")]
-    KeyImport {
-        role: KeyRole,
-        #[source]
-        source: CryptoError,
-    },
+    #[error(transparent)]
+    KeyImport(#[from] KeyImportError),
     #[error(transparent)]
     Update(#[from] LogUpdateError),
     #[error(transparent)]
@@ -91,15 +89,11 @@ fn rotate(
 
     // --- previous authorized key (signs the new entry, unless pre-rotation is active) ---
     let prev_authorized = key_store_entry.load_eddsa(KeyRole::Authorized, Some(prev_version))?;
-    let prev_authorized_multikey =
-        PublicKeyMultibase::from_ed25519_bytes(prev_authorized.verifying_key().as_bytes())
-            .to_string();
 
     // --- stage new key set ---
     let staged = stage_keys(key_store_entry, prev_version, &plan)?;
-    let new_authorized_multikey =
-        PublicKeyMultibase::from_ed25519_bytes(staged.authorized_key_bytes()).to_string();
-    let authorized_rotated = prev_authorized_multikey != new_authorized_multikey;
+    let new_authorized = staged.authorized_public_key();
+    let authorized_rotated = prev_authorized.verifying_key() != new_authorized;
     debug!("authorized rotated: {}", authorized_rotated);
     if pre_rotation_active {
         update.check_prepared_key(staged.authorized_signing())?;
@@ -107,7 +101,7 @@ fn rotate(
 
     // --- keys for the entry after this one ---
     let mut used_multikeys = update.used_multikeys();
-    used_multikeys.push(new_authorized_multikey.clone());
+    used_multikeys.push(PublicKeyMultibase::from(&new_authorized).to_string());
     let next_keys = args.next_keys.prepare(&used_multikeys, update.out())?;
 
     // --- entry ---
@@ -115,7 +109,7 @@ fn rotate(
         authentication_key: (plan.authentication != Action::Keep)
             .then(|| staged.authentication_public_key()),
         assertion_key: (plan.assertion != Action::Keep).then(|| staged.assertion_public_key()),
-        update_key: authorized_rotated.then(|| staged.authorized_signing().verifying_key()),
+        update_key: authorized_rotated.then_some(new_authorized),
         next_update_keys: (pre_rotation_active || !args.next_keys.is_empty())
             .then(|| next_keys.public_keys().to_vec()),
     };
@@ -180,91 +174,62 @@ struct Plan {
 }
 
 fn plan_rotation(args: &RotateArgs) -> Result<Plan, RotateError> {
-    let mut auth = Action::Keep;
-    let mut authn = Action::Keep;
-    let mut assert = Action::Keep;
+    let generate =
+        |role: RotateRole| args.rotate.contains(&role) || args.rotate.contains(&RotateRole::All);
+    let plan = Plan {
+        authorized: planned_action(
+            KeyRole::Authorized,
+            generate(RotateRole::Authorized),
+            args.authorized_key.as_ref(),
+        )?,
+        authentication: planned_action(
+            KeyRole::Authentication,
+            generate(RotateRole::Authentication),
+            args.authentication_key.as_ref(),
+        )?,
+        assertion: planned_action(
+            KeyRole::Assertion,
+            generate(RotateRole::Assertion),
+            args.assertion_key.as_ref(),
+        )?,
+    };
 
-    for role in &args.rotate {
-        match role {
-            RotateRole::Authorized => auth = Action::Generate,
-            RotateRole::Authentication => authn = Action::Generate,
-            RotateRole::Assertion => assert = Action::Generate,
-            RotateRole::All => {
-                auth = Action::Generate;
-                authn = Action::Generate;
-                assert = Action::Generate;
-            }
-        }
-    }
-
-    if let Some(path) = &args.authorized_key {
-        if matches!(auth, Action::Generate) {
-            return Err(RotateError::ConflictingRotation {
-                role: KeyRole::Authorized,
-            });
-        }
-        auth = Action::Import(path.clone());
-    }
-    if let Some(path) = &args.authentication_key {
-        if matches!(authn, Action::Generate) {
-            return Err(RotateError::ConflictingRotation {
-                role: KeyRole::Authentication,
-            });
-        }
-        authn = Action::Import(path.clone());
-    }
-    if let Some(path) = &args.assertion_key {
-        if matches!(assert, Action::Generate) {
-            return Err(RotateError::ConflictingRotation {
-                role: KeyRole::Assertion,
-            });
-        }
-        assert = Action::Import(path.clone());
-    }
-
-    if matches!(auth, Action::Keep)
-        && matches!(authn, Action::Keep)
-        && matches!(assert, Action::Keep)
+    if plan.authorized == Action::Keep
+        && plan.authentication == Action::Keep
+        && plan.assertion == Action::Keep
         && args.next_keys.is_empty()
         && !args.end_pre_rotation
     {
         return Err(RotateError::NoChange);
     }
+    Ok(plan)
+}
 
-    Ok(Plan {
-        authorized: auth,
-        authentication: authn,
-        assertion: assert,
-    })
+fn planned_action(
+    role: KeyRole,
+    generate: bool,
+    key_file: Option<&PathBuf>,
+) -> Result<Action, RotateError> {
+    match (generate, key_file) {
+        (true, Some(_)) => Err(RotateError::ConflictingRotation { role }),
+        (true, None) => Ok(Action::Generate),
+        (false, Some(path)) => Ok(Action::Import(path.clone())),
+        (false, None) => Ok(Action::Keep),
+    }
 }
 
 fn stage_keys(entry: &KeyStoreEntry, version: u32, plan: &Plan) -> Result<StagedKeys, RotateError> {
     let authorized = match &plan.authorized {
         Action::Keep => entry.load_eddsa(KeyRole::Authorized, Some(version))?,
-        action => new_eddsa_key(KeyRole::Authorized, action.pem_file()).map_err(|source| {
-            RotateError::KeyImport {
-                role: KeyRole::Authorized,
-                source,
-            }
-        })?,
+        action => new_eddsa_key(KeyRole::Authorized, action.pem_file())?,
     };
     let authentication = match &plan.authentication {
         Action::Keep => entry.load_ecdsa(KeyRole::Authentication, Some(version))?,
-        action => new_ecdsa_key(KeyRole::Authentication, action.pem_file()).map_err(|source| {
-            RotateError::KeyImport {
-                role: KeyRole::Authentication,
-                source,
-            }
-        })?,
+        action => new_ecdsa_key(KeyRole::Authentication, action.pem_file())?,
     };
     let assertion = match &plan.assertion {
         Action::Keep => entry.load_ecdsa(KeyRole::Assertion, Some(version))?,
-        action => new_ecdsa_key(KeyRole::Assertion, action.pem_file()).map_err(|source| {
-            RotateError::KeyImport {
-                role: KeyRole::Assertion,
-                source,
-            }
-        })?,
+        action => new_ecdsa_key(KeyRole::Assertion, action.pem_file())?,
     };
     Ok(StagedKeys::from_parts(
         authorized,
@@ -502,10 +467,10 @@ mod tests {
         missing_key_file.assertion_key = Some(directory.path().join("missing.pem"));
         assert!(matches!(
             cmd_rotate(&store, missing_key_file),
-            Err(RotateError::KeyImport {
+            Err(RotateError::KeyImport(KeyImportError {
                 role: KeyRole::Assertion,
                 ..
-            })
+            }))
         ));
 
         let existing_file = directory.path().join("existing.jsonl");
@@ -624,7 +589,7 @@ mod tests {
 
     fn multikey(path: &Path) -> String {
         let key = read_private_key_eddsa(path).unwrap();
-        PublicKeyMultibase::from_ed25519_bytes(key.verifying_key().as_bytes()).to_string()
+        PublicKeyMultibase::from(&key.verifying_key()).to_string()
     }
 
     #[test]

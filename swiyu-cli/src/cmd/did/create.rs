@@ -12,11 +12,11 @@ use swiyu_registries::{AccessToken, IdentifierRegistryClient, RegistryError};
 
 use super::next_keys::NextKeyError;
 use super::{
-    NextKeyArgs, RegistryArgsError, new_ecdsa_key, new_eddsa_key, require_registry_credentials,
+    KeyImportError, NextKeyArgs, RegistryArgsError, new_ecdsa_key, new_eddsa_key,
+    require_registry_credentials,
 };
 use crate::cmd::block_on;
 use crate::cmd::file::{self, OutputError};
-use crate::crypto::CryptoError;
 use crate::keystore::{KeyRole, KeyStore, KeyStoreError, StagedKeys};
 use crate::swiyu::{self, ConnectIdentifierRegistry, SwiyuError};
 
@@ -41,12 +41,8 @@ pub struct CreateArgs {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
-    #[error("--authorized-key: {0}")]
-    AuthorizedKey(#[source] CryptoError),
-    #[error("--authentication-key: {0}")]
-    AuthenticationKey(#[source] CryptoError),
-    #[error("--assertion-key: {0}")]
-    AssertionKey(#[source] CryptoError),
+    #[error(transparent)]
+    KeyImport(#[from] KeyImportError),
     #[error("--authentication-key and --assertion-key must differ")]
     IdenticalKeys,
     #[error(transparent)]
@@ -111,8 +107,7 @@ fn create(
     // against the business partner's DID quota and cannot be undone.
     file::check_output(&args.out, args.force)?;
     let staged = prepare_keys(&args)?;
-    let authorized_multikey =
-        PublicKeyMultibase::from_ed25519_bytes(staged.authorized_key_bytes()).to_string();
+    let authorized_multikey = PublicKeyMultibase::from(&staged.authorized_public_key()).to_string();
     debug!("authorized multikey: {}", authorized_multikey);
     let next_keys = args
         .next_keys
@@ -268,13 +263,10 @@ fn choose_identifier_entry(
 }
 
 fn prepare_keys(args: &CreateArgs) -> Result<StagedKeys, CreateError> {
-    let authorized_signing = new_eddsa_key(KeyRole::Authorized, args.authorized_key.as_deref())
-        .map_err(CreateError::AuthorizedKey)?;
+    let authorized_signing = new_eddsa_key(KeyRole::Authorized, args.authorized_key.as_deref())?;
     let authentication_signing =
-        new_ecdsa_key(KeyRole::Authentication, args.authentication_key.as_deref())
-            .map_err(CreateError::AuthenticationKey)?;
-    let assertion_signing = new_ecdsa_key(KeyRole::Assertion, args.assertion_key.as_deref())
-        .map_err(CreateError::AssertionKey)?;
+        new_ecdsa_key(KeyRole::Authentication, args.authentication_key.as_deref())?;
+    let assertion_signing = new_ecdsa_key(KeyRole::Assertion, args.assertion_key.as_deref())?;
 
     // authentication and assertion must be different keys
     if args.authentication_key.is_some()
@@ -341,7 +333,16 @@ mod tests {
 
         let error = cmd_create(&store, args).unwrap_err();
 
-        assert!(matches!(error, CreateError::AuthorizedKey(_)), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                CreateError::KeyImport(KeyImportError {
+                    role: KeyRole::Authorized,
+                    ..
+                })
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

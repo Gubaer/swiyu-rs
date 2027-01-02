@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 
 use super::OAuth2Error;
 use super::credentials::ClientCredentials;
+use crate::cmd::http::body_excerpt;
 
 const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -62,7 +63,7 @@ pub(super) async fn refresh_token_grant(
     }
     Err(OAuth2Error::ServerError {
         status: status.as_u16(),
-        body,
+        body: body_excerpt(&body),
     })
 }
 
@@ -103,7 +104,7 @@ impl FromStr for GrantResponse {
 
 fn format_oauth_error(status: u16, body: &str) -> String {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return format!("HTTP {status}: {body}");
+        return format!("HTTP {status}: {}", body_excerpt(body));
     };
     let kind = value
         .get("error")
@@ -193,7 +194,7 @@ mod tests {
     async fn server_error_is_reported_with_status() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(503))
+            .respond_with(ResponseTemplate::new(503).set_body_string("a".repeat(1000)))
             .mount(&server)
             .await;
 
@@ -203,7 +204,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             error,
-            OAuth2Error::ServerError { status: 503, .. }
+            OAuth2Error::ServerError { status: 503, body } if body == "a".repeat(200)
         ));
     }
 
@@ -272,8 +273,11 @@ mod tests {
     }
 
     #[test]
-    fn format_oauth_error_falls_back_to_raw_body() {
+    fn format_oauth_error_falls_back_to_the_start_of_the_body() {
         let message = format_oauth_error(403, "not json at all");
         assert_eq!(message, "HTTP 403: not json at all");
+
+        let message = format_oauth_error(403, &"a".repeat(1000));
+        assert_eq!(message, format!("HTTP 403: {}", "a".repeat(200)));
     }
 }

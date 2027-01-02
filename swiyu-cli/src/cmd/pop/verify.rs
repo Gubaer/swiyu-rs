@@ -1,4 +1,3 @@
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -13,6 +12,7 @@ use swiyu_core::didlog::{DocumentError, VerifiedDIDLog};
 use swiyu_core::jws::{CompactJws, CompactJwsError, JwsVerifyError, SUPPORTED_ALGS, VerifyingKey};
 
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::file::{self, InputError};
 use crate::keystore::{DIDTarget, KeyRole, KeyStore, KeyStoreError};
 use crate::terminal;
 use crate::unix_time;
@@ -84,12 +84,8 @@ pub enum VerifyPopError {
     },
     #[error("no key store entry for '{0}'")]
     NotFound(DID),
-    #[error("cannot read JWT from '{}': {source}", path.display())]
-    ReadJwt {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Input(#[from] InputError),
     #[error(transparent)]
     Did(#[from] DIDError),
     #[error(transparent)]
@@ -121,13 +117,7 @@ impl From<JwsVerifyError> for VerifyPopError {
 pub fn cmd_verify_pop(store: &KeyStore, args: VerifyPopArgs) -> Result<(), VerifyPopError> {
     let jwt_text = match (&args.jwt, &args.jwt_file) {
         (Some(jwt), _) => jwt.trim().to_string(),
-        (_, Some(p)) => fs::read_to_string(p)
-            .map_err(|source| VerifyPopError::ReadJwt {
-                path: p.clone(),
-                source,
-            })?
-            .trim()
-            .to_string(),
+        (_, Some(path)) => file::read_input(path)?.trim().to_string(),
         (None, None) => return Err(VerifyPopError::NoJwt),
     };
 
@@ -406,6 +396,7 @@ mod tests {
     use p256::ecdsa::Signature as EcdsaSignature;
     use p256::ecdsa::signature::Signer as _;
     use serde_json::json;
+    use std::fs;
     use std::path::Path;
     use swiyu_core::jws::SigningKey;
 
@@ -483,8 +474,7 @@ mod tests {
     fn ed25519_did_key_with_input_iss_must_match_log_did() {
         let (_dir, store, entry, log_path) = did_with_log();
         let signing_key = entry.load_eddsa(KeyRole::Authorized, None).unwrap();
-        let pub_bytes = signing_key.verifying_key().to_bytes();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
+        let multikey = PublicKeyMultibase::from(&signing_key.verifying_key()).to_string();
         let kid = KeyId::DidKey(multikey).to_string();
         let now = unix_time::now();
         let payload = json!({
@@ -509,8 +499,7 @@ mod tests {
         // Generate an unrelated keypair, sign manually, present a kid built from
         // the unrelated multikey.
         let (other_key, _) = generate_eddsa_key_pair();
-        let pub_bytes = other_key.verifying_key().to_bytes();
-        let multikey = PublicKeyMultibase::from_ed25519_bytes(&pub_bytes).to_string();
+        let multikey = PublicKeyMultibase::from(&other_key.verifying_key()).to_string();
         let kid = KeyId::DidKey(multikey).to_string();
 
         // We need a separate keystore for the verifier: it must not see the

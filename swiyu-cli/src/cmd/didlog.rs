@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -9,7 +8,7 @@ use tracing::debug;
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::didlog::{DIDLog, DIDLogEntry, DIDLogError, DIDLogVerifyError, VerifiedDIDLog};
 
-use crate::cmd::file::{self, OutputError};
+use crate::cmd::file::{self, InputError, OutputError};
 use crate::cmd::http::{self, FetchError, FetchOutcome};
 use crate::keystore::{DIDTarget, KeyStore, KeyStoreError};
 
@@ -23,12 +22,8 @@ pub enum LogError {
     DidMissing,
     #[error("the DID log is empty")]
     Empty,
-    #[error("cannot read '{}': {source}", path.display())]
-    ReadInput {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Input(#[from] InputError),
     #[error(transparent)]
     Output(#[from] OutputError),
     #[error("write to stdout failed: {0}")]
@@ -142,10 +137,7 @@ impl PersistedDIDLog {
             }
             DIDLogSource::File(path) => {
                 debug!("reading DID log from {}", path.display());
-                let text = fs::read_to_string(&path).map_err(|source| LogError::ReadInput {
-                    path: path.clone(),
-                    source,
-                })?;
+                let text = file::read_input(&path)?;
                 (text, Some(path), None)
             }
         };
@@ -385,6 +377,7 @@ impl PersistedDIDLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn parse_selector_latest() {
@@ -545,8 +538,14 @@ mod tests {
         let (directory, _store, _) = store_and_log();
         let missing = directory.path().join("missing.jsonl");
         match PersistedDIDLog::load(DIDLogSource::File(missing.clone())) {
-            Err(LogError::ReadInput { path, .. }) => assert_eq!(path, missing),
-            _ => panic!("expected ReadInput"),
+            Err(LogError::Input(error)) => {
+                let message = error.to_string();
+                assert!(
+                    message.contains(&missing.display().to_string()),
+                    "{message}"
+                );
+            }
+            _ => panic!("expected Input"),
         }
     }
 

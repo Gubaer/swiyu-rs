@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 
 use clap::ValueEnum;
@@ -13,6 +12,7 @@ use swiyu_registries::trust::StatementFilter;
 
 use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
+use crate::cmd::file;
 use crate::cmd::http;
 use crate::keystore::{DIDTarget, KeyStore};
 use crate::terminal;
@@ -69,13 +69,7 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     };
     let jwt = match (&args.jwt, &args.jwt_file) {
         (Some(jwt), _) => Some(jwt.clone()),
-        (None, Some(path)) => {
-            let text = fs::read_to_string(path).map_err(|source| TrustError::ReadJwt {
-                path: path.clone(),
-                source,
-            })?;
-            Some(text)
-        }
+        (None, Some(path)) => Some(file::read_input(path)?),
         (None, None) => None,
     };
     match (jwt, did) {
@@ -681,6 +675,7 @@ mod tests {
     use p256::ecdsa::SigningKey;
     use reqwest::blocking::Client;
     use serde_json::json;
+    use std::fs;
     use swiyu_core::didlog::DIDLogVerifyError;
     use swiyu_core::statuslist::StatusValue;
     use swiyu_registries::RegistryError;
@@ -1240,7 +1235,7 @@ mod tests {
 
         let mut args = verify_args();
         args.jwt_file = Some(directory.path().join("missing.jwt"));
-        assert!(matches!(run(args), Err(TrustError::ReadJwt { .. })));
+        assert!(matches!(run(args), Err(TrustError::Input(_))));
     }
 
     #[test]

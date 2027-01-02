@@ -29,7 +29,7 @@ use tracing::debug;
 use ed25519_dalek::SigningKey as Ed25519SigningKey;
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use p256::ecdsa::{SigningKey as EcdsaSigningKey, VerifyingKey as EcdsaVerifyingKey};
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::atomic_file;
 use crate::crypto::{
@@ -37,6 +37,9 @@ use crate::crypto::{
     parse_private_key_eddsa, write_private_key_ecdsa, write_private_key_eddsa,
     write_public_key_ecdsa, write_public_key_eddsa,
 };
+
+// Holds the DID of an entry, in the directory of the entry.
+const DID_FILE: &str = "did.txt";
 
 #[derive(Debug, Error)]
 pub enum KeyStoreError {
@@ -115,9 +118,9 @@ impl StagedKeys {
         &self.authorized_signing
     }
 
-    /// Raw 32-byte Ed25519 public key for the `authorized` role (signs DID log entries).
-    pub fn authorized_key_bytes(&self) -> &[u8; 32] {
-        self.authorized_verifying.as_bytes()
+    /// The `authorized` public key. It signs DID log entries.
+    pub fn authorized_public_key(&self) -> Ed25519VerifyingKey {
+        self.authorized_verifying
     }
 
     /// The `authentication` public key.
@@ -167,18 +170,9 @@ impl KeyStoreEntry {
     /// The highest snapshot version number present on disk (corresponds to the sequence number
     /// prefix of the `versionId` in the DID log).
     pub fn latest_version(&self) -> KeyStoreResult<u32> {
-        fs::read_dir(&self.entry_dir)?
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let name = e.file_name();
-                let s = name.to_str()?;
-                if s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()) {
-                    s.parse::<u32>().ok()
-                } else {
-                    None
-                }
-            })
-            .max()
+        self.all_versions()?
+            .last()
+            .copied()
             .ok_or_else(|| KeyStoreError::NotFound(self.hash.clone()))
     }
 
@@ -205,11 +199,7 @@ impl KeyStoreEntry {
 
     /// Returns the PEM content of the public key for `role` at `version` (latest if `None`).
     pub fn public_key_pem(&self, role: KeyRole, version: Option<u32>) -> KeyStoreResult<String> {
-        let path = self.key_path(self.resolve_version(version)?, role, false);
-        if !path.exists() {
-            return Err(KeyStoreError::NotFound(self.hash.clone()));
-        }
-        Ok(fs::read_to_string(path)?)
+        Ok(self.read_pem(role, version, false)?.to_string())
     }
 
     /// Copies the public key for `role` at `version` (latest if `None`) to `dest` in PEM format.
@@ -232,11 +222,7 @@ impl KeyStoreEntry {
         version: Option<u32>,
         dest: &Path,
     ) -> KeyStoreResult<()> {
-        let path = self.key_path(self.resolve_version(version)?, role, true);
-        if !path.exists() {
-            return Err(KeyStoreError::NotFound(self.hash.clone()));
-        }
-        let pem = zeroize::Zeroizing::new(fs::read_to_string(path)?);
+        let pem = self.read_pem(role, version, true)?;
         atomic_file::write(dest, pem.as_bytes())?;
         Ok(())
     }
@@ -247,11 +233,7 @@ impl KeyStoreEntry {
         role: KeyRole,
         version: Option<u32>,
     ) -> KeyStoreResult<Ed25519SigningKey> {
-        let path = self.key_path(self.resolve_version(version)?, role, true);
-        if !path.exists() {
-            return Err(KeyStoreError::NotFound(self.hash.clone()));
-        }
-        let pem = zeroize::Zeroizing::new(fs::read_to_string(path)?);
+        let pem = self.read_pem(role, version, true)?;
         Ok(parse_private_key_eddsa(&pem)?)
     }
 
@@ -261,11 +243,7 @@ impl KeyStoreEntry {
         role: KeyRole,
         version: Option<u32>,
     ) -> KeyStoreResult<EcdsaSigningKey> {
-        let path = self.key_path(self.resolve_version(version)?, role, true);
-        if !path.exists() {
-            return Err(KeyStoreError::NotFound(self.hash.clone()));
-        }
-        let pem = zeroize::Zeroizing::new(fs::read_to_string(path)?);
+        let pem = self.read_pem(role, version, true)?;
         Ok(parse_private_key_ecdsa(&pem)?)
     }
 
@@ -311,6 +289,19 @@ impl KeyStoreEntry {
             self.snapshot_dir(version).display()
         );
         Ok(())
+    }
+
+    fn read_pem(
+        &self,
+        role: KeyRole,
+        version: Option<u32>,
+        private: bool,
+    ) -> KeyStoreResult<Zeroizing<String>> {
+        let path = self.key_path(self.resolve_version(version)?, role, private);
+        if !path.exists() {
+            return Err(KeyStoreError::NotFound(self.hash.clone()));
+        }
+        Ok(Zeroizing::new(fs::read_to_string(path)?))
     }
 
     fn resolve_version(&self, version: Option<u32>) -> KeyStoreResult<u32> {
@@ -398,7 +389,7 @@ impl KeyStore {
             entry_dir,
         };
         entry.write_snapshot(1, staged)?;
-        atomic_file::write(&entry.entry_dir.join("did.txt"), did_str.as_bytes())?;
+        atomic_file::write(&entry.entry_dir.join(DID_FILE), did_str.as_bytes())?;
         Ok(entry)
     }
 
@@ -420,7 +411,7 @@ impl KeyStore {
             return Ok(None);
         }
 
-        let stored = fs::read_to_string(entry_dir.join("did.txt"))?
+        let stored = fs::read_to_string(entry_dir.join(DID_FILE))?
             .trim()
             .to_string();
         if stored != did_str {
@@ -444,7 +435,7 @@ impl KeyStore {
             return Ok(None);
         }
 
-        let stored = fs::read_to_string(entry_dir.join("did.txt"))?;
+        let stored = fs::read_to_string(entry_dir.join(DID_FILE))?;
         let did = DID::from_str(stored.trim()).map_err(|source| KeyStoreError::InvalidDid {
             hash: hash.to_string(),
             source,
@@ -507,7 +498,7 @@ impl KeyStore {
                     return None;
                 }
                 let hash = e.file_name().to_string_lossy().into_owned();
-                let did = fs::read_to_string(e.path().join("did.txt"))
+                let did = fs::read_to_string(e.path().join(DID_FILE))
                     .ok()?
                     .trim()
                     .to_string();
@@ -604,7 +595,7 @@ mod tests {
         assert!(snapshot.join("authentication-public.pem").exists());
         assert!(snapshot.join("assertion-private.pem").exists());
         assert!(snapshot.join("assertion-public.pem").exists());
-        assert!(store.root.join(entry.hash()).join("did.txt").exists());
+        assert!(store.root.join(entry.hash()).join(DID_FILE).exists());
     }
 
     #[test]
@@ -646,7 +637,7 @@ mod tests {
     fn lookup_by_hash_rejects_an_entry_without_a_valid_did() {
         let (_dir, store) = temp_store();
         let created = store.commit(StagedKeys::generate(), &test_did()).unwrap();
-        fs::write(store.root.join(created.hash()).join("did.txt"), "not a DID").unwrap();
+        fs::write(store.root.join(created.hash()).join(DID_FILE), "not a DID").unwrap();
         let error = store.lookup_by_hash(created.hash()).unwrap_err();
         assert!(matches!(error, KeyStoreError::InvalidDid { .. }), "{error}");
     }

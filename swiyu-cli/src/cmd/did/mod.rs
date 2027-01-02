@@ -74,15 +74,24 @@ fn require_registry_credentials(
     Ok((partner_id, registry_url))
 }
 
+// The file given with `--<role>-key` does not hold a usable key.
+#[derive(Debug, thiserror::Error)]
+#[error("--{role}-key: {source}")]
+pub struct KeyImportError {
+    role: KeyRole,
+    #[source]
+    source: CryptoError,
+}
+
 // A new Ed25519 key for `role`: read from `pem_file`, or generated if none is given.
 pub(super) fn new_eddsa_key(
     role: KeyRole,
     pem_file: Option<&Path>,
-) -> Result<Ed25519SigningKey, CryptoError> {
+) -> Result<Ed25519SigningKey, KeyImportError> {
     match pem_file {
         Some(path) => {
             debug!("importing {role} Ed25519 key from {}", path.display());
-            read_private_key_eddsa(path)
+            read_private_key_eddsa(path).map_err(|source| KeyImportError { role, source })
         }
         None => {
             debug!("generating {role} Ed25519 key pair");
@@ -95,11 +104,11 @@ pub(super) fn new_eddsa_key(
 pub(super) fn new_ecdsa_key(
     role: KeyRole,
     pem_file: Option<&Path>,
-) -> Result<EcdsaSigningKey, CryptoError> {
+) -> Result<EcdsaSigningKey, KeyImportError> {
     match pem_file {
         Some(path) => {
             debug!("importing {role} P-256 key from {}", path.display());
-            read_private_key_ecdsa(path)
+            read_private_key_ecdsa(path).map_err(|source| KeyImportError { role, source })
         }
         None => {
             debug!("generating {role} P-256 key pair");
@@ -308,8 +317,7 @@ impl LogUpdate {
 
     // With key pre-rotation, the next entry must announce a key the log has committed to.
     pub(super) fn check_prepared_key(&self, key: &Ed25519SigningKey) -> Result<(), LogUpdateError> {
-        let multikey =
-            PublicKeyMultibase::from_ed25519_bytes(key.verifying_key().as_bytes()).to_string();
+        let multikey = PublicKeyMultibase::from(&key.verifying_key()).to_string();
         let hashes = self.log.next_key_hashes();
         if !hashes.contains(&derive_key_hash(&multikey)) {
             return Err(LogUpdateError::PreparedKeyNotCommitted {

@@ -262,6 +262,22 @@ struct IdentifierRegistryArgs {
     registry_url: Option<String>,
 }
 
+/// Shared `--trust-registry-url` option for the subcommands that read the public trust registry.
+#[derive(Args)]
+struct TrustRegistryArgs {
+    /// Base URL of the SWIYU trust registry.
+    #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
+    trust_registry_url: Option<String>,
+}
+
+/// Shared `--trust-registry-api-url` option for the subcommands that use the authenticated API.
+#[derive(Args)]
+struct TrustRegistryApiArgs {
+    /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
+    #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
+    trust_registry_api_url: Option<String>,
+}
+
 /// Shared `--did` / `--input` mutex pair for subcommands that load a DID log,
 /// either by resolving a DID over HTTPS or by reading a local JSONL file.
 #[derive(Args)]
@@ -342,9 +358,8 @@ enum TrustCommand {
         /// Also look up statements that are not active anymore, e.g. expired ones.
         #[arg(long)]
         include_inactive: bool,
-        /// Base URL of the SWIYU trust registry.
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-        trust_registry_url: Option<String>,
+        #[command(flatten)]
+        registry: TrustRegistryArgs,
         /// Print the statements as received instead of a human-readable summary: a JSON object with
         /// one array of JWTs per statement type.
         #[arg(long)]
@@ -367,9 +382,8 @@ enum TrustCommand {
         /// trust marker Transparent Verification.
         #[arg(long, conflicts_with_all = ["jwt", "jwt_file"])]
         scope: Option<String>,
-        /// Base URL of the SWIYU trust registry.
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-        trust_registry_url: Option<String>,
+        #[command(flatten)]
+        registry: TrustRegistryArgs,
         /// DID of the SWIYU trust statement issuer. Every statement except the verification query
         /// public statements must be signed by it (the DID in its `kid`), and so must the status
         /// list the statement points to.
@@ -392,9 +406,8 @@ enum TrustCommand {
     /// a proof of possession per DID with its assertion key, and submit them all in one request.
     /// The application itself is still submitted in the portal.
     Onboard {
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
         /// Validity of each proof of possession in seconds. The Trust Registry expects 24 hours.
         #[arg(long, default_value = "86400")]
         ttl: NonZeroU64,
@@ -412,9 +425,8 @@ enum TrustCommand {
 
 #[derive(Args)]
 struct TrustListOptions {
-    /// Base URL of the SWIYU trust registry.
-    #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
-    trust_registry_url: Option<String>,
+    #[command(flatten)]
+    registry: TrustRegistryArgs,
     /// DID of the SWIYU trust statement issuer, which must have signed the list. Not needed with
     /// --json or --jwt.
     #[arg(long, env = "SWIYU_TRUST_ISSUER_DID")]
@@ -472,9 +484,8 @@ enum VqpsCommand {
         /// Check the input file and print the request, but do not submit it.
         #[arg(long)]
         dry_run: bool,
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
         /// Base URL of the public SWIYU trust registry, to warn about an active vqPS with the same
         /// scope.
         #[arg(long, env = "SWIYU_TRUST_REGISTRY_URL", value_parser = parse_https_url)]
@@ -497,15 +508,13 @@ enum VqpsCommand {
         /// Allow `--out` to overwrite an existing file.
         #[arg(long, requires = "out")]
         force: bool,
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
     },
     /// List all submissions of the business partner, the last updated first.
     Submissions {
-        /// Base URL of the authenticated SWIYU trust registry API (not the public trust registry).
-        #[arg(long, env = "SWIYU_TRUST_REGISTRY_API_URL", value_parser = parse_https_url)]
-        trust_registry_api_url: Option<String>,
+        #[command(flatten)]
+        api: TrustRegistryApiArgs,
     },
 }
 
@@ -819,7 +828,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 statement_types,
                 scope,
                 include_inactive,
-                trust_registry_url,
+                registry: TrustRegistryArgs { trust_registry_url },
                 raw,
             } => match cmd::trust::lookup::cmd_lookup(
                 &store,
@@ -844,7 +853,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 jwt,
                 jwt_file,
                 scope,
-                trust_registry_url,
+                registry: TrustRegistryArgs { trust_registry_url },
                 trust_issuer,
                 transparency_issuer,
             } => match cmd::trust::verify::cmd_verify(
@@ -873,7 +882,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 run_show_list(TrustListKind::ProtectedIssuance, options)
             }
             TrustCommand::Onboard {
-                trust_registry_api_url,
+                api:
+                    TrustRegistryApiArgs {
+                        trust_registry_api_url,
+                    },
                 ttl,
                 dry_run,
             } => cmd::trust::onboard::cmd_onboard(
@@ -894,7 +906,7 @@ fn run_show_list(kind: TrustListKind, options: TrustListOptions) -> Result<(), B
     let output = options.output();
     match show_list::cmd_show_list(ShowListArgs {
         kind,
-        trust_registry_url: options.trust_registry_url,
+        trust_registry_url: options.registry.trust_registry_url,
         trust_issuer: options.trust_issuer,
         output,
     }) {
@@ -916,7 +928,9 @@ fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
             no_wait,
             wait_timeout,
             dry_run,
-            trust_registry_api_url,
+            api: TrustRegistryApiArgs {
+                trust_registry_api_url,
+            },
             trust_registry_url,
         } => vqps::submit::cmd_submit(
             store,
@@ -937,7 +951,9 @@ fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
             wait_timeout,
             out,
             force,
-            trust_registry_api_url,
+            api: TrustRegistryApiArgs {
+                trust_registry_api_url,
+            },
         } => vqps::status::cmd_status(vqps::status::StatusArgs {
             id,
             wait_timeout: if wait { Some(wait_timeout) } else { None },
@@ -946,7 +962,9 @@ fn run_vqps(store: &KeyStore, command: VqpsCommand) -> Result<(), VqpsError> {
             trust_registry_api_url,
         }),
         VqpsCommand::Submissions {
-            trust_registry_api_url,
+            api: TrustRegistryApiArgs {
+                trust_registry_api_url,
+            },
         } => vqps::status::cmd_submissions(trust_registry_api_url),
     }
 }

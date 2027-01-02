@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::io::{self, Read};
 
 use reqwest::blocking::Client;
@@ -7,8 +8,7 @@ use reqwest::blocking::Client;
 // from streaming the process to death.
 const MAX_BYTES: usize = 1024 * 1024;
 
-// Long HTML error pages would make the error message unreadable.
-const FETCH_BODY_SNIPPET: usize = 200;
+const ERROR_BODY_EXCERPT_CHARS: usize = 200;
 
 // Whether `NotFound` is an error is the caller's call: the trust registry treats
 // it as "no statements", the DID-log fetcher as an error.
@@ -19,9 +19,9 @@ pub(crate) enum FetchOutcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
-    #[error("cannot set up the HTTP client: {0}")]
+    #[error("cannot set up the HTTP client: {}", with_root_cause(.0))]
     Client(#[source] reqwest::Error),
-    #[error("cannot fetch '{url}': {source}")]
+    #[error("cannot fetch '{url}': {}", with_root_cause(source))]
     Http {
         url: String,
         #[source]
@@ -45,8 +45,27 @@ pub enum FetchError {
     },
 }
 
+// The message of a `reqwest::Error` leaves out the cause, such as a refused connection.
+pub(crate) fn with_root_cause(error: &reqwest::Error) -> String {
+    let Some(mut cause) = error.source() else {
+        return error.to_string();
+    };
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    format!("{error}: {cause}")
+}
+
+// The start of an error body, for an error message. A long HTML page would make it unreadable.
+pub(crate) fn body_excerpt(body: &str) -> String {
+    body.chars().take(ERROR_BODY_EXCERPT_CHARS).collect()
+}
+
 // A client that refuses plain HTTP, also as the target of a redirect. Signatures do not protect
 // against a network attacker who replays an older DID log or status list.
+//
+// It follows redirects, unlike the clients that send tokens: these requests carry no secret, and
+// the signature of the content is checked wherever it comes from.
 pub(crate) fn https_client() -> Result<Client, FetchError> {
     Client::builder()
         .https_only(true)
@@ -57,7 +76,8 @@ pub(crate) fn https_client() -> Result<Client, FetchError> {
 pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, FetchError> {
     let response = client.get(url).send().map_err(|e| FetchError::Http {
         url: url.to_string(),
-        source: e,
+        // The message names the URL already.
+        source: e.without_url(),
     })?;
 
     let status = response.status();
@@ -68,16 +88,12 @@ pub(crate) fn fetch_text(client: &Client, url: &str) -> Result<FetchOutcome, Fet
         // A character has at most four bytes. Without a readable body, the status is enough.
         let mut body = Vec::new();
         let _ = response
-            .take(4 * FETCH_BODY_SNIPPET as u64)
+            .take(4 * ERROR_BODY_EXCERPT_CHARS as u64)
             .read_to_end(&mut body);
-        let snippet = String::from_utf8_lossy(&body)
-            .chars()
-            .take(FETCH_BODY_SNIPPET)
-            .collect();
         return Err(FetchError::HttpStatus {
             url: url.to_string(),
             status: status.as_u16(),
-            body: snippet,
+            body: body_excerpt(&String::from_utf8_lossy(&body)),
         });
     }
 
@@ -133,6 +149,18 @@ mod tests {
     }
 
     #[test]
+    fn transport_error_names_the_url_once_and_the_root_cause() {
+        // Nothing listens on port 1.
+        let url = "http://127.0.0.1:1";
+        let Err(error) = fetch_text(&Client::new(), url) else {
+            panic!("expected an error");
+        };
+        let message = error.to_string();
+        assert_eq!(message.matches(url).count(), 1, "{message}");
+        assert!(message.contains("refused"), "{message}");
+    }
+
+    #[test]
     fn body_up_to_the_limit_is_returned() {
         let body = "a".repeat(MAX_BYTES);
         let server = serve(ResponseTemplate::new(200).set_body_string(body.clone()));
@@ -167,7 +195,7 @@ mod tests {
         match fetch_text(&Client::new(), &server.uri()) {
             Err(FetchError::HttpStatus { status, body, .. }) => {
                 assert_eq!(status, 503);
-                assert_eq!(body, "ä".repeat(FETCH_BODY_SNIPPET));
+                assert_eq!(body, "ä".repeat(ERROR_BODY_EXCERPT_CHARS));
             }
             _ => panic!("expected HttpStatus"),
         }

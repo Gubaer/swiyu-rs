@@ -4,7 +4,6 @@
 pub mod status;
 pub mod submit;
 
-use std::io;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +14,7 @@ use swiyu_registries::trust::{VqpsPublicationResult, VqpsSubmission};
 use swiyu_registries::{AccessToken, RegistryError, TrustRegistryApiClient};
 
 use crate::cmd::block_on;
-use crate::cmd::file::OutputError;
+use crate::cmd::file::{InputError, OutputError};
 use crate::keystore::KeyStoreError;
 use crate::swiyu::SwiyuError;
 use crate::terminal;
@@ -24,14 +23,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum VqpsError {
-    #[error("--trust-registry-api-url or SWIYU_TRUST_REGISTRY_API_URL is required")]
-    ApiUrlMissing,
-    #[error("cannot read '{}': {source}", path.display())]
-    ReadInput {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Input(#[from] InputError),
     #[error("'{}' is not the content of a vqPS: {source}", path.display())]
     ParseInput {
         path: PathBuf,
