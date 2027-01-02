@@ -1,6 +1,6 @@
 [package]
 name = "swiyu-registries"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 rust-version = "1.89"
 description = "Async HTTP clients for the registries of SWIYU, the trust infrastructure of the Swiss e-ID: publish and fetch DID logs and trust statements"
@@ -12,7 +12,7 @@ categories = ["api-bindings", "authentication"]
 exclude = ["/specs"]
 
 [dependencies]
-swiyu-core = { version = "0.9.0", path = "../swiyu-core" }
+swiyu-core = { version = "0.9.1", path = "../swiyu-core" }
 reqwest = { version = "0.13.5", features = ["json", "query", "rustls"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

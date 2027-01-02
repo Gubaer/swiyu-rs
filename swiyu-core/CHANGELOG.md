@@ -2,7 +2,7 @@
 
 All notable changes to `swiyu-core` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.1] - 2027-01-02
 
 ### Added
 
@@ -19,6 +19,10 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 ### Fixed
 
 - `DIDLog::verify` returns an error instead of panicking for a number that has no canonical JSON form. Such numbers can only occur if the feature `arbitrary_precision` of `serde_json` is enabled.
+
+### Security
+
+- `DIDLog::verify` rejects a key or signature in a proof that is longer than an Ed25519 key or signature can be, before decoding it. Decoding takes quadratic time, so a DID log of 1 MiB could keep a CPU core busy for minutes. Anyone who can supply a log, or change one on the way to the verifier, could do this without a key; it was not possible to make a forged log pass. Version 0.9.0 is affected, and at least 0.3.1 has the same code; the versions in between were not checked. The limit for `PublicKeyMultibase` above closes the same gap for keys in DID documents.
 
 ## [0.9.0] - 2027-01-02
 
@@ -77,5 +81,6 @@ The changes are relative to 0.7.0. Both versions are only available from the Git
 - **Breaking:** the aliases `DIDResult`, `DIDDocResult` and `DIDLogResult`.
 - **Breaking:** `ed25519_verifying_key_to_multikey`. Use `PublicKeyMultibase::from_ed25519_bytes`.
 
+[0.9.1]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-core-v0.9.1/swiyu-core
 [0.9.0]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-core-v0.9.0/swiyu-core
 [0.8.0]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-core-v0.8.0/swiyu-core

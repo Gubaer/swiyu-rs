@@ -2,14 +2,16 @@
 
 All notable changes to `swiyu-registries` are listed here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.1] - 2027-01-02
 
 ### Changed
 
 - `IdentifierRegistryClient::allocate_identifier_entry` sends `Accept: application/json`, like the other methods that read JSON.
+- Requires `swiyu-core` 0.9.1, which fixes a security issue in the verification of DID logs.
 
 ### Fixed
 
+- The highest possible page number in a response no longer overflows.
 - The documentation of `IdentifierRegistryClient::allocate_identifier_entry` names the error `RegistryError::ResponseTooLarge`.
 
 ## [0.7.0] - 2027-01-02
@@ -51,4 +53,5 @@ The changes are relative to 0.6.0, which was only available from the Git reposit
 - **Breaking:** the module `status` with the `StatusRegistryClient`.
 - **Breaking:** `common::read_text`.
 
+[0.7.1]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-registries-v0.7.1/swiyu-registries
 [0.7.0]: https://github.com/Gubaer/swiyu-rs/tree/swiyu-registries-v0.7.0/swiyu-registries
