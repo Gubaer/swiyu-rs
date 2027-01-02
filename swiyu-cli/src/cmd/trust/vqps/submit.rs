@@ -222,7 +222,8 @@ fn submit(
     Ok(submission)
 }
 
-// Returns the published statement after checking that it says what was submitted.
+// Returns the published statement after checking that it says what was submitted. Other purpose
+// texts only cause a warning.
 fn published_jwt<'s>(
     submission: &'s VqpsSubmission,
     request: &VqpsSubmissionRequest,
@@ -248,7 +249,30 @@ fn published_jwt<'s>(
             });
         }
     }
+    for claim in changed_purpose_texts(&statement, request) {
+        let message = format!(
+            "warning: submission {}: the {claim} of the published statement is not the submitted one",
+            submission.id
+        );
+        eprintln!("{}", terminal::escape(&message));
+    }
     Ok(&result.jwt)
+}
+
+// The purpose texts are shown to the holder, so the verifier should know if the registry changed
+// them.
+fn changed_purpose_texts(
+    statement: &VerificationQueryPublicStatement,
+    request: &VqpsSubmissionRequest,
+) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    if *statement.purpose_name() != request.purpose_name {
+        changed.push("purpose_name");
+    }
+    if *statement.purpose_description() != request.purpose_description {
+        changed.push("purpose_description");
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -462,6 +486,28 @@ mod tests {
                 other => panic!("expected PublishedContentDiffers, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn changed_purpose_texts_are_named() {
+        let changed = |overrides: Value| {
+            let statement = statement_jwt(SCOPE, overrides).parse().unwrap();
+            changed_purpose_texts(&statement, &request())
+        };
+        let submitted = json!({
+            "purpose_name": "Age check",
+            "purpose_name#de-CH": "Alterskontrolle",
+            "purpose_description": "We check that you are over 18.",
+        });
+        assert!(changed(submitted.clone()).is_empty());
+
+        let mut other_translation = submitted.clone();
+        other_translation["purpose_name#de-CH"] = json!("Andere Kontrolle");
+        assert_eq!(changed(other_translation), ["purpose_name"]);
+
+        let mut other_description = submitted;
+        other_description["purpose_description"] = json!("We check something else.");
+        assert_eq!(changed(other_description), ["purpose_description"]);
     }
 
     #[test]

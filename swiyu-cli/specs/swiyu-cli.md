@@ -1594,7 +1594,7 @@ What `trust vqps submit` does:
 2. Looks for active vqPS of the DID with the same scope and warns about each on stderr. It submits nevertheless: the registry allows several, and replacing one is a good reason to submit again.
 3. `POST <api-url>/api/v1/trust/vqps-submissions` with `waitForPublication: false`, and prints the submission id. If the registry waited itself, a timeout would leave the user without the id.
 4. Asks for the status with `GET <api-url>/api/v1/trust/vqps-submissions/<id>` every 2 seconds until it is no longer `ACCEPTED` or `--wait-timeout` has passed. Network failures, 429 and 5xx only cause a warning and another try.
-5. Checks that `sub`, `scope` and `query` of the published vqPS are the submitted ones, and writes the JWT. The signature is not checked; `trust verify --jwt-file` does that.
+5. Checks that `sub`, `scope` and `query` of the published vqPS are the submitted ones, and writes the JWT. If `purpose_name` or `purpose_description` differ in any language, it only warns on stderr. The signature is not checked; `trust verify --jwt-file` does that.
 
 ```
 Submitted vqPS for did:webvh:QmdPxn…
