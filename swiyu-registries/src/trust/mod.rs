@@ -134,6 +134,8 @@ pub use vqps_submission::{VqpsPublicationResult, VqpsSubmission, VqpsSubmissionR
 
 use crate::common::{RegistryError, default_http_client, parse_base_url, parse_https_base_url};
 
+const USER_AGENT: &str = concat!("swiyu-trust-registry-client/", env!("CARGO_PKG_VERSION"));
+
 /// A client for the public part of the Trust Registry: the published statements and trust lists.
 ///
 /// For onboarding and submissions, use [`TrustRegistryApiClient`].
@@ -159,10 +161,7 @@ impl TrustRegistryClient {
     /// - [`RegistryError::Transport`] if the HTTP client cannot be set up.
     pub fn new(base_url: &str) -> Result<Self, RegistryError> {
         let base_url = parse_https_base_url(base_url)?;
-        let http = default_http_client(concat!(
-            "swiyu-trust-registry-client/",
-            env!("CARGO_PKG_VERSION")
-        ))?;
+        let http = default_http_client(USER_AGENT)?;
         Ok(Self { base_url, http })
     }
 
@@ -211,10 +210,7 @@ impl TrustRegistryApiClient {
     /// - [`RegistryError::Transport`] if the HTTP client cannot be set up.
     pub fn new(base_url: &str) -> Result<Self, RegistryError> {
         let base_url = parse_https_base_url(base_url)?;
-        let http = default_http_client(concat!(
-            "swiyu-trust-registry-client/",
-            env!("CARGO_PKG_VERSION")
-        ))?;
+        let http = default_http_client(USER_AGENT)?;
         Ok(Self { base_url, http })
     }
 

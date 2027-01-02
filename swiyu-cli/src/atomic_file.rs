@@ -27,7 +27,8 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn parent_directory(path: &Path) -> &Path {
+/// The directory that contains `path`: `.` for a file name without a directory.
+pub fn parent_directory(path: &Path) -> &Path {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),

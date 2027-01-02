@@ -508,35 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_invalid_domain_empty_segment() {
-        assert_eq!(
-            DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example..com")
-                .unwrap_err(),
-            DIDError::InvalidDomain
-        );
-    }
-
-    #[test]
-    fn parse_invalid_domain_trailing_dot() {
-        assert_eq!(
-            DID::from_str("did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com.")
-                .unwrap_err(),
-            DIDError::InvalidDomain
-        );
-    }
-
-    #[test]
-    fn parse_invalid_path_empty_segment() {
-        assert_eq!(
-            DID::from_str(
-                "did:webvh:QmAbc123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com:dids::issuer"
-            )
-            .unwrap_err(),
-            DIDError::InvalidPath
-        );
-    }
-
-    #[test]
     fn domains_are_accepted_or_rejected() {
         let longest_label = "a".repeat(63);
         // Four labels of 61 characters and their dots are 248 characters long.
@@ -565,6 +536,8 @@ mod tests {
             "127%2E0%2E0%2E1",
             "[::1]",
             "ex%61mple.com",
+            "example..com",
+            "example.com.",
             "user@example.com",
             "exam_ple.com",
             "-a.example.com",
@@ -600,8 +573,31 @@ mod tests {
             );
         }
         for path in [
-            "", "a:", ".", "..", "a:..:b", "%2E", "%2e.", "a%2Fb", "a%5cb", "a%00", "%20a", "a%0A",
-            "a/b", "a?b", "a#b", "a b", "a~b", "用", "%", "%4", "%4g", "%+1", "%FF",
+            "",
+            "a:",
+            ":bad",
+            "dids::issuer",
+            ".",
+            "..",
+            "a:..:b",
+            "%2E",
+            "%2e.",
+            "a%2Fb",
+            "a%5cb",
+            "a%00",
+            "%20a",
+            "a%0A",
+            "a/b",
+            "a?b",
+            "a#b",
+            "a b",
+            "a~b",
+            "用",
+            "%",
+            "%4",
+            "%4g",
+            "%+1",
+            "%FF",
         ] {
             assert_eq!(
                 DID::try_new(None, "example.com".into(), Some(path.into())),
@@ -625,22 +621,6 @@ mod tests {
         ] {
             assert_eq!(DID::from_str(did).unwrap().log_url(), url);
         }
-    }
-
-    #[test]
-    fn new_invalid_domain() {
-        assert_eq!(
-            DID::try_new(None, "example..com".into(), None).unwrap_err(),
-            DIDError::InvalidDomain
-        );
-    }
-
-    #[test]
-    fn new_invalid_path() {
-        assert_eq!(
-            DID::try_new(None, "example.com".into(), Some(":bad".into())).unwrap_err(),
-            DIDError::InvalidPath
-        );
     }
 
     #[test]

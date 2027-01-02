@@ -115,20 +115,12 @@ impl IdentifierRegistryClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PARTNER, identifier_client, token};
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const PARTNER: &str = "4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef";
     const ENDPOINT: &str =
         "/api/v1/identifier/business-entities/4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef/identifier/";
-
-    fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
-    }
-
-    fn token() -> AccessToken {
-        AccessToken::new("test-token".to_string())
-    }
 
     #[test]
     fn creation_order_puts_the_oldest_first_and_entries_without_timestamp_last() {
@@ -191,7 +183,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let entries = client(&server)
+        let entries = identifier_client(&server)
             .list_identifier_entries(&token(), PARTNER)
             .await
             .unwrap();
@@ -230,7 +222,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let entries = client(&server)
+        let entries = identifier_client(&server)
             .list_identifier_entries(&token(), PARTNER)
             .await
             .unwrap();
@@ -250,7 +242,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let entries = client(&server)
+        let entries = identifier_client(&server)
             .list_identifier_entries(&token(), PARTNER)
             .await
             .unwrap();
@@ -266,7 +258,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
+        let error = identifier_client(&server)
             .list_identifier_entries(&token(), PARTNER)
             .await
             .unwrap_err();
@@ -285,7 +277,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
+        let error = identifier_client(&server)
             .list_identifier_entries(&token(), PARTNER)
             .await
             .unwrap_err();

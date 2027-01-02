@@ -5,6 +5,7 @@ mod terminal;
 mod unix_time;
 
 use std::error::Error;
+use std::fmt::Display;
 use std::num::{NonZeroU64, ParseIntError};
 use std::path::PathBuf;
 use std::process;
@@ -593,9 +594,13 @@ fn main() {
     }
 
     if let Err(e) = run(cli) {
-        eprintln!("error: {}", terminal::escape(&e.to_string()));
+        print_error(&e);
         process::exit(1);
     }
+}
+
+fn print_error(error: &dyn Display) {
+    eprintln!("error: {}", terminal::escape(&error.to_string()));
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
@@ -844,7 +849,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 Ok(cmd::trust::lookup::LookupOutcome::Found) => Ok(()),
                 Ok(cmd::trust::lookup::LookupOutcome::NoStatements) => process::exit(1),
                 Err(e) => {
-                    eprintln!("error: {}", terminal::escape(&e.to_string()));
+                    print_error(&e);
                     process::exit(2);
                 }
             },
@@ -871,7 +876,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 Ok(cmd::trust::verify::VerifyOutcome::Trusted) => Ok(()),
                 Ok(cmd::trust::verify::VerifyOutcome::Untrusted) => process::exit(1),
                 Err(e) => {
-                    eprintln!("error: {}", terminal::escape(&e.to_string()));
+                    print_error(&e);
                     process::exit(2);
                 }
             },
@@ -913,7 +918,7 @@ fn run_show_list(kind: TrustListKind, options: TrustListOptions) -> Result<(), B
         Ok(ShowListOutcome::Valid | ShowListOutcome::Fetched) => Ok(()),
         Ok(ShowListOutcome::Invalid) => process::exit(1),
         Err(e) => {
-            eprintln!("error: {}", terminal::escape(&e.to_string()));
+            print_error(&e);
             process::exit(2);
         }
     }

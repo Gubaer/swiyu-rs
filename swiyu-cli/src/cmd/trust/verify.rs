@@ -207,10 +207,7 @@ fn verify_jwt(
 }
 
 fn verify_list(list: &TrustList, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError> {
-    let trust_issuer = args
-        .trust_issuer
-        .as_ref()
-        .ok_or(TrustError::TrustIssuerMissing)?;
+    let trust_issuer = args.expected_issuer(StatementType::Identity)?;
     let mut context = VerifyContext::new(http::https_client()?);
     let checks = check_list(list, trust_issuer, unix_time::now(), &mut context)?;
 

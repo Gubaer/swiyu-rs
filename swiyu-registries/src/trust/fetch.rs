@@ -186,6 +186,16 @@ mod tests {
         SUBJECT.parse().unwrap()
     }
 
+    async fn fetch_active(server: &MockServer) -> Result<Vec<String>, RegistryError> {
+        client(server)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
+            .await
+    }
+
     fn page(statements: &[&str], number: u32, total_pages: u32) -> serde_json::Value {
         json!({
             "content": statements,
@@ -214,14 +224,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_page(&server, "0", page(&["jwt-one", "jwt-two"], 0, 1)).await;
 
-        let statements = client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap();
+        let statements = fetch_active(&server).await.unwrap();
         assert_eq!(statements, vec!["jwt-one", "jwt-two"]);
     }
 
@@ -231,14 +234,7 @@ mod tests {
         mount_page(&server, "0", page(&["jwt-one"], 0, 2)).await;
         mount_page(&server, "1", page(&["jwt-two"], 1, 2)).await;
 
-        let statements = client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap();
+        let statements = fetch_active(&server).await.unwrap();
         assert_eq!(statements, vec!["jwt-one", "jwt-two"]);
     }
 
@@ -342,14 +338,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_page(&server, "0", page(&[], 0, 0)).await;
 
-        let statements = client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap();
+        let statements = fetch_active(&server).await.unwrap();
         assert!(statements.is_empty());
     }
 
@@ -363,14 +352,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap_err();
+        let error = fetch_active(&server).await.unwrap_err();
         assert!(matches!(
             error,
             RegistryError::HttpStatus { status: 404, .. }
@@ -386,14 +368,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap_err();
+        let error = fetch_active(&server).await.unwrap_err();
         assert!(matches!(error, RegistryError::Json { .. }));
         assert!(!error.is_retryable());
     }
@@ -407,14 +382,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap_err();
+        let error = fetch_active(&server).await.unwrap_err();
         assert!(matches!(
             error,
             RegistryError::HttpStatus { status: 503, .. }
@@ -427,14 +395,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_page(&server, "0", page(&[], 0, 0)).await;
 
-        client(&server)
-            .fetch_statements(
-                SubjectStatementType::Identity,
-                &subject(),
-                StatementFilter::ActiveOnly,
-            )
-            .await
-            .unwrap();
+        fetch_active(&server).await.unwrap();
 
         let received = server
             .received_requests()

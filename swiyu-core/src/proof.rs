@@ -303,7 +303,7 @@ mod tests {
 
         let proof = DataIntegrityProof::sign(&signer, &document, fixture_config());
 
-        let signature = decode_base58btc(&proof.proof_value).unwrap();
+        let signature = decode_base58btc(&proof.proof_value, 89).unwrap();
         let signature_arr: [u8; 64] = signature.try_into().unwrap();
         let hash_data = proof.config.signing_input(&document);
         signer
@@ -324,7 +324,7 @@ mod tests {
         ));
         assert_eq!(value["type"], "DataIntegrityProof");
         let proof_value = value["proofValue"].as_str().unwrap();
-        assert_eq!(decode_base58btc(proof_value).unwrap(), signature);
+        assert_eq!(decode_base58btc(proof_value, 89).unwrap(), signature);
     }
 
     #[test]

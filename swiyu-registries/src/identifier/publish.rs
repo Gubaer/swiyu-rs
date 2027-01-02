@@ -63,21 +63,13 @@ impl IdentifierRegistryClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PARTNER, identifier_client, token};
     use wiremock::matchers::{body_string, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const PARTNER: &str = "4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef";
     const ENTRY_ID: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
     const ENDPOINT: &str = "/api/v1/identifier/business-entities/4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef/identifier-entries/fce949f2-32c4-4915-8b60-0ee2f705231d";
     const LOG: &str = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"}}"#;
-
-    fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
-    }
-
-    fn token() -> AccessToken {
-        AccessToken::new("test-token".to_string())
-    }
 
     #[tokio::test]
     async fn happy_path_sends_put_with_body_and_headers() {
@@ -92,7 +84,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        client(&server)
+        identifier_client(&server)
             .publish_log(&token(), PARTNER, ENTRY_ID, LOG)
             .await
             .unwrap();
@@ -103,7 +95,7 @@ mod tests {
         let server = MockServer::start().await;
 
         for (partner_id, entry_id) in [("../x", ENTRY_ID), (PARTNER, "x?y")] {
-            let error = client(&server)
+            let error = identifier_client(&server)
                 .publish_log(&token(), partner_id, entry_id, LOG)
                 .await
                 .unwrap_err();
@@ -122,7 +114,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .publish_log(&token(), PARTNER, ENTRY_ID, LOG)
             .await
             .unwrap_err();
@@ -145,7 +137,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .publish_log(&token(), PARTNER, ENTRY_ID, LOG)
             .await
             .unwrap_err();

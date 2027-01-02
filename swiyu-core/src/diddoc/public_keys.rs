@@ -607,8 +607,7 @@ impl TryFrom<&Value> for PublicKeyJwk {
 
 const MULTICODEC_ED25519: [u8; 2] = [0xed, 0x01];
 
-// `z` and the 11188 base58 characters that 8192 bytes can need. Decoding base58 takes quadratic
-// time: minutes for a key as long as the largest accepted DID log. RSA and ML-DSA keys are shorter.
+// `z` and the 11188 base58 characters that 8192 bytes can need. RSA and ML-DSA keys are shorter.
 const MAX_MULTIBASE_KEY_LENGTH: usize = 11_189;
 
 /// Public key encoded as a multibase string. Only base58btc encoding (prefix `z`) is supported,
@@ -669,13 +668,7 @@ impl FromStr for PublicKeyMultibase {
     type Err = DIDDocError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s.len() > MAX_MULTIBASE_KEY_LENGTH {
-            return Err(DIDDocError::InvalidFormat(format!(
-                "multibase key has {} characters, at most {MAX_MULTIBASE_KEY_LENGTH} are supported",
-                s.len()
-            )));
-        }
-        let key = decode_base58btc(s).map_err(DIDDocError::Multibase)?;
+        let key = decode_base58btc(s, MAX_MULTIBASE_KEY_LENGTH).map_err(DIDDocError::Multibase)?;
         Ok(Self { key })
     }
 }
@@ -832,7 +825,7 @@ mod tests {
         let text = format!("z{}0", "2".repeat(12_000));
         assert!(matches!(
             PublicKeyMultibase::from_str(&text),
-            Err(DIDDocError::InvalidFormat(_))
+            Err(DIDDocError::Multibase(MultibaseError::TooLong { .. }))
         ));
     }
 

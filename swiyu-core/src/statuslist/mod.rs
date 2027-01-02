@@ -406,33 +406,8 @@ impl StatusList {
     /// Returns [`StatusListError::IdxOutOfRange`] if the list has no such slot. Do not treat the
     /// credential as valid in this case.
     pub fn value_at(&self, idx: u64) -> Result<StatusValue, StatusListError> {
-        let raw = match self.bits {
-            1 => {
-                let byte_idx = (idx / 8) as usize;
-                let bit_idx = (idx % 8) as u8;
-                let byte = self
-                    .bytes
-                    .get(byte_idx)
-                    .ok_or(StatusListError::IdxOutOfRange {
-                        idx,
-                        slots: self.len(),
-                    })?;
-                (byte >> bit_idx) & 1
-            }
-            2 => {
-                let byte_idx = (idx / 4) as usize;
-                let shift = ((idx % 4) * 2) as u8;
-                let byte = self
-                    .bytes
-                    .get(byte_idx)
-                    .ok_or(StatusListError::IdxOutOfRange {
-                        idx,
-                        slots: self.len(),
-                    })?;
-                (byte >> shift) & 0b11
-            }
-            other => return Err(StatusListError::UnsupportedBits(other)),
-        };
+        let (byte_index, shift) = self.slot_position(idx)?;
+        let raw = (self.bytes[byte_index] >> shift) & self.slot_mask();
         Ok(StatusValue::from_raw(raw, self.bits))
     }
 
@@ -445,29 +420,26 @@ impl StatusList {
     /// [`Suspended`][StatusValue::Suspended] in a 1-bit list.
     pub fn set_at(&mut self, idx: u64, value: StatusValue) -> Result<(), StatusListError> {
         let raw = value.to_raw(self.bits)?;
-        let slots = self.len();
-        match self.bits {
-            1 => {
-                let byte_idx = (idx / 8) as usize;
-                let bit = (idx % 8) as u8;
-                let byte = self
-                    .bytes
-                    .get_mut(byte_idx)
-                    .ok_or(StatusListError::IdxOutOfRange { idx, slots })?;
-                *byte = (*byte & !(1 << bit)) | ((raw & 1) << bit);
-            }
-            2 => {
-                let byte_idx = (idx / 4) as usize;
-                let shift = ((idx % 4) * 2) as u8;
-                let byte = self
-                    .bytes
-                    .get_mut(byte_idx)
-                    .ok_or(StatusListError::IdxOutOfRange { idx, slots })?;
-                *byte = (*byte & !(0b11 << shift)) | ((raw & 0b11) << shift);
-            }
-            other => return Err(StatusListError::UnsupportedBits(other)),
-        }
+        let mask = self.slot_mask();
+        let (byte_index, shift) = self.slot_position(idx)?;
+        let byte = &mut self.bytes[byte_index];
+        *byte = (*byte & !(mask << shift)) | (raw << shift);
         Ok(())
+    }
+
+    // The index of the byte with the slot at `idx`, and how far the slot is from its lowest bit.
+    fn slot_position(&self, idx: u64) -> Result<(usize, u8), StatusListError> {
+        let slots = self.len();
+        if idx >= slots {
+            return Err(StatusListError::IdxOutOfRange { idx, slots });
+        }
+        let slots_per_byte = (8 / self.bits) as u64;
+        let slot_in_byte = (idx % slots_per_byte) as u8;
+        Ok(((idx / slots_per_byte) as usize, slot_in_byte * self.bits))
+    }
+
+    fn slot_mask(&self) -> u8 {
+        (1 << self.bits) - 1
     }
 }
 
