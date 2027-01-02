@@ -63,8 +63,9 @@ pub fn derive_key_hash(multikey: &str) -> String {
 fn hash_log_entry(value: &Value) -> String {
     // serde_jcs fails only on non-finite numbers, non-UTF-8 keys, or number
     // strings that don't parse as f64. A serde_json::Value can hold none of
-    // these unless serde_json's `arbitrary_precision` feature is enabled
-    // somewhere in the build, which it is not. So expect() is fine.
+    // these unless an application enables serde_json's `arbitrary_precision`
+    // feature. For that case, `DIDLog::verify` checks a received entry before
+    // it is hashed. So expect() is fine.
     let jcs = serde_jcs::to_vec(value).expect("JSON value is serialisable to JCS");
     base58btc_multihash(&jcs)
 }

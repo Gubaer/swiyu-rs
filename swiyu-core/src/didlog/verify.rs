@@ -407,6 +407,13 @@ fn verify_entry(
 ) -> Result<(), DIDLogVerifyError> {
     use DIDLogVerifyError::*;
 
+    // The hash functions below panic without a canonical form. An application can enable the
+    // feature `arbitrary_precision` of serde_json, which accepts numbers that have none.
+    serde_jcs::to_vec(&Value::from(entry.clone())).map_err(|source| MalformedEntry {
+        entry: entry_index,
+        message: format!("it has no canonical JSON form: {source}"),
+    })?;
+
     let actual_did = entry
         .state()
         .get("id")
@@ -1367,6 +1374,25 @@ mod tests {
                     })
                 ),
                 "{witness}: {result:?}"
+            );
+        }
+    }
+
+    // Without the feature `arbitrary_precision` of serde_json, such a number is already a parse
+    // error. To test the check in `verify`, run this with
+    // `--features serde_json/arbitrary_precision`.
+    #[test]
+    fn number_without_canonical_form_is_an_error() {
+        for field in [r#""state":{"#, r#""proof":[{"#] {
+            let text = VALID_LOG.replacen(field, &format!(r#"{field}"number":1e999,"#), 1);
+            assert_ne!(text, VALID_LOG);
+            let Ok(log) = DIDLog::from_str(&text) else {
+                continue;
+            };
+            let error = log.verify(&valid_did()).unwrap_err();
+            assert!(
+                matches!(error, DIDLogVerifyError::MalformedEntry { entry: 0, .. }),
+                "got {error:?}"
             );
         }
     }

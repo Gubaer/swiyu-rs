@@ -214,6 +214,7 @@ pub(crate) fn string_field(
 /// Follows the hashing algorithm defined in the
 /// [VC Data Integrity EdDSA Cryptosuites](https://www.w3.org/TR/vc-di-eddsa/) specification.
 pub fn eddsa_jcs_2022_hash(document: &Value, proof_config: &Value) -> [u8; 64] {
+    // A received log entry is checked by `DIDLog::verify` before it gets here.
     let proof_bytes = serde_jcs::to_vec(proof_config).expect("proof config is serialisable");
     let doc_bytes = serde_jcs::to_vec(document).expect("document is serialisable");
     let proof_hash = Code::Sha2_256.digest(&proof_bytes);

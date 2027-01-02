@@ -15,6 +15,10 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 - Parsing a `PublicKeyMultibase` rejects a text of more than 11189 characters. A key of up to 8192 bytes never needs more.
 - A `publicKeyMultibase` that is not a string is a `DIDDocError::InvalidFieldType` instead of a `DIDDocError::MissingField`.
 
+### Fixed
+
+- `DIDLog::verify` returns an error instead of panicking for a number that has no canonical JSON form. Such numbers can only occur if the feature `arbitrary_precision` of `serde_json` is enabled.
+
 ## [0.9.0] - 2027-01-02
 
 ### Added
