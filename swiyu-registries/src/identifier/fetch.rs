@@ -3,7 +3,7 @@ use tracing::field;
 
 use swiyu_core::did::DID;
 
-use crate::common::{RegistryError, ensure_success, read_text};
+use crate::common::{RegistryError, read_text, send_request};
 use crate::identifier::IdentifierRegistryClient;
 
 impl IdentifierRegistryClient {
@@ -26,13 +26,8 @@ impl IdentifierRegistryClient {
     async fn fetch_log_at_url(&self, url: &str) -> Result<String, RegistryError> {
         let span = tracing::debug_span!("fetch_log", url = url, status = field::Empty);
         async move {
-            let response = self
-                .http
-                .get(url)
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            let response = ensure_success(response).await?;
+            let request = self.http.get(url);
+            let response = send_request(request).await?;
 
             read_text(response).await
         }

@@ -1,7 +1,7 @@
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, check_id, ensure_success};
+use crate::common::{AccessToken, RegistryError, check_id, send_request};
 use crate::identifier::IdentifierRegistryClient;
 
 impl IdentifierRegistryClient {
@@ -45,16 +45,13 @@ impl IdentifierRegistryClient {
                 entry_id,
             );
 
-            let response = self
+            let request = self
                 .http
                 .put(&endpoint)
                 .bearer_auth(token.as_str())
                 .header("Content-Type", "application/jsonl+json")
-                .body(log.to_string())
-                .send()
-                .await
-                .map_err(RegistryError::Transport)?;
-            ensure_success(response).await?;
+                .body(log.to_string());
+            send_request(request).await?;
 
             Ok(())
         }
