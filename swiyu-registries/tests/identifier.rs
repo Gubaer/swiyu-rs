@@ -4,18 +4,18 @@
 //! these tests exist to catch breakage in the public re-exports and
 //! the surface a downstream consumer would actually use.
 
-use swiyu_registries::common::AccessToken;
-use swiyu_registries::identifier::IdentifierRegistryClient;
+use swiyu_registries::{AccessToken, IdentifierRegistryClient};
 use wiremock::matchers::{body_string, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const PARTNER: &str = "4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef";
-const IDENTIFIER: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
+const ENTRY_ID: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
 const TOKEN: &str = "test-token";
 
 async fn fixture() -> (MockServer, IdentifierRegistryClient) {
     let server = MockServer::start().await;
-    let client = IdentifierRegistryClient::with_http(server.uri(), reqwest::Client::new());
+    let client =
+        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap();
     (server, client)
 }
 
@@ -24,10 +24,10 @@ fn token() -> AccessToken {
 }
 
 #[tokio::test]
-async fn allocate_did_returns_allocation() {
+async fn allocate_identifier_entry_returns_allocation() {
     let (server, client) = fixture().await;
     let registry_url =
-        format!("https://identifier-reg.swiyu.admin.ch/api/v1/did/{IDENTIFIER}/did.jsonl");
+        format!("https://identifier-reg.swiyu.admin.ch/api/v1/did/{ENTRY_ID}/did.jsonl");
 
     Mock::given(method("POST"))
         .and(path(format!(
@@ -40,29 +40,32 @@ async fn allocate_did_returns_allocation() {
         .mount(&server)
         .await;
 
-    let allocation = client.allocate_did(&token(), PARTNER).await.unwrap();
-    assert_eq!(allocation.url, registry_url);
-    assert_eq!(allocation.identifier, IDENTIFIER);
+    let allocation = client
+        .allocate_identifier_entry(&token(), PARTNER)
+        .await
+        .unwrap();
+    assert_eq!(allocation.identifier_registry_url, registry_url);
+    assert_eq!(allocation.id, ENTRY_ID);
 }
 
 #[tokio::test]
-async fn publish_log_entry_succeeds() {
+async fn publish_log_succeeds() {
     let (server, client) = fixture().await;
-    let entry = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"}}"#;
+    let log = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"}}"#;
 
     Mock::given(method("PUT"))
         .and(path(format!(
-            "/api/v1/identifier/business-entities/{PARTNER}/identifier-entries/{IDENTIFIER}"
+            "/api/v1/identifier/business-entities/{PARTNER}/identifier-entries/{ENTRY_ID}"
         )))
         .and(header("Authorization", format!("Bearer {TOKEN}").as_str()))
         .and(header("Content-Type", "application/jsonl+json"))
-        .and(body_string(entry))
+        .and(body_string(log))
         .respond_with(ResponseTemplate::new(204))
         .mount(&server)
         .await;
 
     client
-        .publish_log_entry(&token(), PARTNER, IDENTIFIER, entry)
+        .publish_log(&token(), PARTNER, ENTRY_ID, log)
         .await
         .unwrap();
 }

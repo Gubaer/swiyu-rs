@@ -3,7 +3,7 @@
 
 use swiyu_core::did::DID;
 use swiyu_core::truststatement::{NonComplianceTrustList, ProtectedIssuanceTrustList, TrustList};
-use swiyu_registries::trust::TrustRegistryClient;
+use swiyu_registries::TrustRegistryClient;
 
 use crate::cmd::block_on;
 use crate::terminal;

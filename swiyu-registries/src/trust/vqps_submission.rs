@@ -7,9 +7,10 @@ use tracing::field;
 use tracing::{Instrument, Span};
 
 use crate::common::{
-    AccessToken, ListPage, RegistryError, ensure_success, fetch_all_pages, read_json, read_text,
+    AccessToken, ListPage, RegistryError, check_id, ensure_success, fetch_all_pages,
+    http_status_error, read_json, read_text,
 };
-use crate::trust::TrustRegistryClient;
+use crate::trust::TrustRegistryApiClient;
 
 const VQPS_SUBMISSIONS_PATH: &str = "/api/v1/trust/vqps-submissions";
 
@@ -17,26 +18,70 @@ const STATUS_ACCEPTED: &str = "ACCEPTED";
 const STATUS_PUBLICATION_SUCCEEDED: &str = "PUBLICATION_SUCCEEDED";
 const STATUS_PUBLICATION_FAILED: &str = "PUBLICATION_FAILED";
 
-/// The content of a verification query public statement (vqPS) to publish. The
-/// registry signs it on the verifier's behalf.
+/// The content of a verification query public statement (vqPS) to publish.
+///
+/// It is not checked before it is sent. To check the rules for the content first, use
+/// [`VerificationQueryPublicStatement::check_draft`][check].
+///
+/// [check]: swiyu_core::truststatement::VerificationQueryPublicStatement::check_draft
+///
+/// # Examples
+///
+/// ```
+/// # use std::error::Error;
+/// #
+/// use serde_json::json;
+/// use swiyu_registries::trust::VqpsSubmissionRequest;
+///
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// # let did = "did:webvh:QmeRNdoyWo1JGLpEMBBog8w6ge9DwhifotUfyP9vGG2mV9:example.com";
+/// let request = VqpsSubmissionRequest {
+///     subject: did.parse()?,
+///     purpose_name: serde_json::from_value(json!({
+///         "default": "Age check",
+///         "de-CH": "Alterskontrolle",
+///     }))?,
+///     purpose_description: serde_json::from_value(json!({
+///         "default": "We check that you are at least 18 years old.",
+///     }))?,
+///     scope: "com.example.age_check".to_string(),
+///     query: json!({
+///         "credentials": [{
+///             "id": "id-card",
+///             "format": "dc+sd-jwt",
+///             "meta": { "vct_values": ["urn:example:id-card"] },
+///             "claims": [{ "path": ["age_over_18"] }],
+///         }],
+///     })
+///     .try_into()?,
+/// };
+/// #
+/// #     Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VqpsSubmissionRequest {
     /// The DID of the verifier.
-    pub sub: DID,
+    pub subject: DID,
+    /// What the data is requested for, in a few words.
     pub purpose_name: LocalizedText,
+    /// What the data is requested for, in detail.
     pub purpose_description: LocalizedText,
     /// The OpenID4VP `scope` by which presentation requests refer to the query.
     pub scope: String,
+    /// The data the verifier asks for.
     pub query: DcqlQuery,
 }
 
-/// The request body. It asks the registry not to wait for the publication: if
-/// that takes too long, the registry answers without the submission id.
+/// The request body that [`submit_vqps`][TrustRegistryApiClient::submit_vqps] sends, for example to
+/// show it before submitting.
 impl From<&VqpsSubmissionRequest> for Value {
     fn from(request: &VqpsSubmissionRequest) -> Self {
+        // Asks the registry not to wait for the publication: if that takes too long, the registry
+        // answers without the submission id.
         json!({
             "waitForPublication": false,
-            "sub": request.sub.to_string(),
+            "sub": request.subject.to_string(),
             "purpose_name": Value::from(&request.purpose_name),
             "purpose_description": Value::from(&request.purpose_description),
             "scope": request.scope,
@@ -45,62 +90,75 @@ impl From<&VqpsSubmissionRequest> for Value {
     }
 }
 
+/// A vqPS that was submitted for publication, and how far the publication is.
+///
+/// See the [module][crate::trust#publish-a-verification-query-public-statement] for an example.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct VqpsSubmission {
+    /// The id, for [`fetch_vqps_submission`][TrustRegistryApiClient::fetch_vqps_submission].
     pub id: String,
+    /// The version of the submission.
     pub version: u64,
-    /// `ACCEPTED`, then `PUBLICATION_SUCCEEDED` or `PUBLICATION_FAILED`. Kept as
-    /// a string so an unknown status does not break the call.
+    /// The status, as sent by the registry. Known values: `ACCEPTED`, then `PUBLICATION_SUCCEEDED`
+    /// or `PUBLICATION_FAILED`.
     pub status: String,
-    /// Only present once the statement is published.
+    /// The statement, `None` before it is published.
     pub publication_result: Option<VqpsPublicationResult>,
-    /// Only present if the publication failed.
+    /// Why the publication failed, `None` if it did not.
     pub publication_failure_reason: Option<String>,
+    /// When the submission was created, as ISO 8601 timestamp.
     pub created_at: String,
+    /// When the submission last changed, as ISO 8601 timestamp.
     pub updated_at: String,
 }
 
+/// A published vqPS.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct VqpsPublicationResult {
-    /// The id of the published statement.
+    /// The id of the statement.
     pub jti: String,
-    /// The signed statement.
+    /// The statement, as JWT signed by the registry. It is **not verified**.
     pub jwt: String,
+    /// When the statement expires, as ISO 8601 timestamp.
     pub expires_at: String,
 }
 
 impl VqpsSubmission {
-    /// Whether the submission still waits for its publication.
+    /// Whether the statement still waits for its publication.
     pub fn is_pending(&self) -> bool {
         self.status == STATUS_ACCEPTED
     }
 
+    /// Whether the statement is published.
     pub fn is_published(&self) -> bool {
         self.status == STATUS_PUBLICATION_SUCCEEDED
     }
 
+    /// Whether the publication failed.
     pub fn is_failed(&self) -> bool {
         self.status == STATUS_PUBLICATION_FAILED
     }
 }
 
-impl TrustRegistryClient {
-    /// Submits a vqPS for publication and returns without waiting for the
-    /// publication; follow it with
+impl TrustRegistryApiClient {
+    /// Submits a vqPS. The registry signs and publishes it later; follow that with
     /// [`fetch_vqps_submission`][Self::fetch_vqps_submission].
     ///
-    /// **Not idempotent**: every call publishes another statement, also if one
-    /// with the same scope exists. A statement cannot be revoked. After
-    /// [`RegistryError::Transport`] or a 5xx, the submission may exist; see
-    /// [`fetch_vqps_submissions`][Self::fetch_vqps_submissions].
+    /// **Not idempotent**: every call publishes another statement, also if there is one with the
+    /// same scope, and a statement cannot be revoked. After any error other than
+    /// [`RegistryError::HttpStatus`] with a 4xx status, the submission may exist; look for it with
+    /// [`fetch_vqps_submissions`][Self::fetch_vqps_submissions] before you try again.
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response, except a 422
-    ///   that carries the failed submission.
-    /// - [`RegistryError::Json`] if the body is not a submission.
+    /// # Errors
+    ///
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if the response exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not a submission.
     pub async fn submit_vqps(
         &self,
         token: &AccessToken,
@@ -125,8 +183,13 @@ impl TrustRegistryClient {
 
     /// Fetches one submission of the business partner. Idempotent.
     ///
-    /// Errors: as [`submit_vqps`][Self::submit_vqps]; an unknown `id` is a
-    /// [`RegistryError::HttpStatus`].
+    /// # Errors
+    ///
+    /// - [`RegistryError::InvalidId`] if `id` contains characters that an id cannot have.
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if the response exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not a submission.
     pub async fn fetch_vqps_submission(
         &self,
         token: &AccessToken,
@@ -134,6 +197,7 @@ impl TrustRegistryClient {
     ) -> Result<VqpsSubmission, RegistryError> {
         let span = tracing::debug_span!("fetch_vqps_submission", id, status = field::Empty);
         async move {
+            check_id("vqPS submission id", id)?;
             let response = self
                 .http
                 .get(format!("{}/{id}", self.vqps_submissions_url()))
@@ -148,15 +212,15 @@ impl TrustRegistryClient {
         .await
     }
 
-    /// Fetches all submissions of the business partner, the last updated first,
-    /// following the registry's pagination. Idempotent.
+    /// Fetches all submissions of the business partner, the last updated first. Idempotent.
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Json`] if a page is not a list of submissions.
-    /// - [`RegistryError::TooManyPages`] if the registry reports more than
-    ///   50 pages.
+    /// # Errors
+    ///
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if a page exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not a list of submissions.
+    /// - [`RegistryError::TooManyPages`] if the registry reports more than 50 pages.
     pub async fn fetch_vqps_submissions(
         &self,
         token: &AccessToken,
@@ -194,10 +258,7 @@ async fn read_submission(response: reqwest::Response) -> Result<VqpsSubmission, 
     if status == StatusCode::UNPROCESSABLE_ENTITY {
         Span::current().record("status", status.as_u16());
         let body = read_text(response).await?;
-        return serde_json::from_str(&body).map_err(|_| RegistryError::HttpStatus {
-            status: status.as_u16(),
-            body,
-        });
+        return serde_json::from_str(&body).map_err(|_| http_status_error(status, body.as_bytes()));
     }
     let response = ensure_success(response).await?;
     read_json(response, "vqPS submission").await
@@ -211,8 +272,8 @@ mod tests {
 
     const ID: &str = "f8a8ced4-d11e-4a05-ac76-57f95eba36cd";
 
-    fn client(server: &MockServer) -> TrustRegistryClient {
-        TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())
+    fn client(server: &MockServer) -> TrustRegistryApiClient {
+        TrustRegistryApiClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn token() -> AccessToken {
@@ -232,9 +293,10 @@ mod tests {
 
     fn request() -> VqpsSubmissionRequest {
         VqpsSubmissionRequest {
-            sub: "did:webvh:QmVerifierxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:verifier.example.com"
-                .parse()
-                .unwrap(),
+            subject:
+                "did:webvh:QmVerifierxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:verifier.example.com"
+                    .parse()
+                    .unwrap(),
             purpose_name: LocalizedText {
                 default: "Age check".into(),
                 localized: [("de-CH".to_string(), "Alterskontrolle".to_string())].into(),
@@ -363,6 +425,28 @@ mod tests {
                 other => panic!("expected HttpStatus, got {other:?}"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn the_body_of_a_422_is_shortened() {
+        let response = ResponseTemplate::new(422).set_body_string("a".repeat(100_000));
+        match submit_answered_with(response).await {
+            Err(RegistryError::HttpStatus { status: 422, body }) => assert_eq!(body.len(), 8192),
+            other => panic!("expected HttpStatus, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_id_that_would_change_the_path_is_not_sent() {
+        let server = MockServer::start().await;
+
+        let error = client(&server)
+            .fetch_vqps_submission(&token(), "../other")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, RegistryError::InvalidId { .. }));
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

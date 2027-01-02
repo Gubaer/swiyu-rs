@@ -8,7 +8,8 @@ use swiyu_core::truststatement::{
     NonComplianceTrustList, PURPOSE_DESCRIPTION_MAX_CHARS, PURPOSE_NAME_MAX_CHARS,
     StatementContentError, TrustList, TrustStatement, TrustStatementError,
 };
-use swiyu_registries::trust::TrustRegistryClient;
+use swiyu_registries::TrustRegistryClient;
+use swiyu_registries::trust::StatementFilter;
 
 use crate::cmd::block_on;
 use crate::cmd::didlog::{DIDLogSource, LogError, PersistedDIDLog};
@@ -94,10 +95,14 @@ fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError
     let trust_issuer = args.expected_issuer(StatementType::Identity)?;
     let transparency_issuer = args.expected_issuer(StatementType::VerificationQuery)?;
 
-    let client = TrustRegistryClient::new(base_url.clone())?;
+    let client = TrustRegistryClient::new(base_url)?;
     let mut statements = Vec::new();
     for &statement_type in StatementType::value_variants() {
-        let jwts = block_on(client.fetch_statements(statement_type.into(), did, false))?;
+        let jwts = block_on(client.fetch_statements(
+            statement_type.into(),
+            did,
+            StatementFilter::ActiveOnly,
+        ))?;
         statements.extend(parse_statements(statement_type, &jwts)?);
     }
 
@@ -712,7 +717,7 @@ mod tests {
     use serde_json::json;
     use swiyu_core::didlog::DIDLogVerifyError;
     use swiyu_core::statuslist::StatusValue;
-    use swiyu_registries::common::RegistryError;
+    use swiyu_registries::RegistryError;
     use wiremock::ResponseTemplate;
 
     // Bitstring slot-reading is exhaustively covered by `swiyu_core::statuslist`'s
@@ -1263,7 +1268,7 @@ mod tests {
         args.trust_registry_url = Some(server.uri());
         assert!(matches!(
             run(args),
-            Err(TrustError::Registry(RegistryError::Transport(_)))
+            Err(TrustError::Registry(RegistryError::InvalidBaseUrl { .. }))
         ));
     }
 }

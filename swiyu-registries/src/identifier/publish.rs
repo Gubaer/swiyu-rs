@@ -1,53 +1,48 @@
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success};
+use crate::common::{AccessToken, RegistryError, check_id, ensure_success};
 use crate::identifier::IdentifierRegistryClient;
 
 impl IdentifierRegistryClient {
-    /// PUTs `entry` (a single DIDLog line, no trailing newline) to
-    /// the registry under the previously allocated `identifier`.
+    /// Publishes a DID log in an identifier entry, replacing the log that is there.
     ///
-    /// Idempotent. Per HTTP semantics and the SWIYU registry
-    /// contract, retrying with the same bytes is safe; callers
-    /// driving an at-least-once retry loop can call this until it
-    /// returns `Ok` (or a non-retryable error) without server-side
-    /// duplication.
+    /// - `entry_id` is the id of an [`IdentifierEntry`] or [`Allocation`].
+    /// - `log` is the **complete** log with one line per entry, also if only one entry is new. It
+    ///   is sent as it is and not checked. Leave out the line break after the last entry.
     ///
-    /// `entry` is sent verbatim with `Content-Type:
-    /// application/jsonl+json`. The caller owns the line format —
-    /// no newline is appended.
+    /// Idempotent.
     ///
-    /// Sends `Authorization: Bearer <token>` from the supplied
-    /// [`AccessToken`](crate::common::AccessToken). The token is passed
-    /// per call rather than held on the client, so a single client can
-    /// serve every tenant in a multi-tenant process.
+    /// [`Allocation`]: crate::identifier::Allocation
+    /// [`IdentifierEntry`]: crate::identifier::IdentifierEntry
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures before a
-    ///   response is received.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response;
-    ///   4xx is non-retryable, 429 and 5xx are retryable per
-    ///   [`RegistryError::is_retryable`].
-    pub async fn publish_log_entry(
+    /// # Errors
+    ///
+    /// - [`RegistryError::InvalidId`] if `partner_id` or `entry_id` contains characters that
+    ///   an id cannot have.
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    pub async fn publish_log(
         &self,
         token: &AccessToken,
         partner_id: &str,
-        identifier: &str,
-        entry: &str,
+        entry_id: &str,
+        log: &str,
     ) -> Result<(), RegistryError> {
         let span = tracing::debug_span!(
-            "publish_log_entry",
+            "publish_log",
             partner_id = partner_id,
-            identifier = identifier,
+            entry_id = entry_id,
             status = field::Empty,
         );
         async move {
+            check_id("partner id", partner_id)?;
+            check_id("identifier entry id", entry_id)?;
             let endpoint = format!(
                 "{}/api/v1/identifier/business-entities/{}/identifier-entries/{}",
                 self.base_url(),
                 partner_id,
-                identifier,
+                entry_id,
             );
 
             let response = self
@@ -55,7 +50,7 @@ impl IdentifierRegistryClient {
                 .put(&endpoint)
                 .bearer_auth(token.as_str())
                 .header("Content-Type", "application/jsonl+json")
-                .body(entry.to_string())
+                .body(log.to_string())
                 .send()
                 .await
                 .map_err(RegistryError::Transport)?;
@@ -75,12 +70,12 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const PARTNER: &str = "4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef";
-    const IDENTIFIER: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
+    const ENTRY_ID: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
     const ENDPOINT: &str = "/api/v1/identifier/business-entities/4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef/identifier-entries/fce949f2-32c4-4915-8b60-0ee2f705231d";
-    const ENTRY: &str = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"}}"#;
+    const LOG: &str = r#"{"versionId":"1-abc","versionTime":"2026-05-04T00:00:00Z","parameters":{"method":"did:webvh:1.0"},"state":{"id":"did:webvh:QmAbcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"}}"#;
 
     fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(server.uri(), reqwest::Client::new())
+        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn token() -> AccessToken {
@@ -94,16 +89,31 @@ mod tests {
             .and(path(ENDPOINT))
             .and(header("Authorization", "Bearer test-token"))
             .and(header("Content-Type", "application/jsonl+json"))
-            .and(body_string(ENTRY))
+            .and(body_string(LOG))
             .respond_with(ResponseTemplate::new(204))
             .expect(1)
             .mount(&server)
             .await;
 
         client(&server)
-            .publish_log_entry(&token(), PARTNER, IDENTIFIER, ENTRY)
+            .publish_log(&token(), PARTNER, ENTRY_ID, LOG)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_id_that_would_change_the_path_is_not_sent() {
+        let server = MockServer::start().await;
+
+        for (partner_id, entry_id) in [("../x", ENTRY_ID), (PARTNER, "x?y")] {
+            let error = client(&server)
+                .publish_log(&token(), partner_id, entry_id, LOG)
+                .await
+                .unwrap_err();
+            assert!(matches!(error, RegistryError::InvalidId { .. }));
+        }
+
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -116,7 +126,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .publish_log_entry(&token(), PARTNER, IDENTIFIER, ENTRY)
+            .publish_log(&token(), PARTNER, ENTRY_ID, LOG)
             .await
             .unwrap_err();
         match &err {
@@ -139,7 +149,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .publish_log_entry(&token(), PARTNER, IDENTIFIER, ENTRY)
+            .publish_log(&token(), PARTNER, ENTRY_ID, LOG)
             .await
             .unwrap_err();
         assert!(matches!(err, RegistryError::HttpStatus { status: 503, .. }));

@@ -7,35 +7,24 @@ use crate::common::{RegistryError, ensure_success, read_text};
 use crate::identifier::IdentifierRegistryClient;
 
 impl IdentifierRegistryClient {
-    /// Fetches the DIDLog from the resolver URL the DID itself
-    /// encodes (via [`DID::log_url`]) and returns the body verbatim.
+    /// Fetches the DID log of any DID, from the [URL the DID contains][DID::log_url].
     ///
-    /// We resolve through the DID rather than the configured
-    /// `base_url` because the SWIYU integration registry serves the
-    /// partner-write API and the public DID-log resolver from
-    /// different hosts (`identifier-reg-api.*` vs `identifier-reg.*`).
-    /// The DID method spec already encodes the resolver location in
-    /// the DID, so the DID is the safest source of truth — and it
-    /// matches what a third-party verifier would do, which has only
-    /// the DID to work from.
+    /// The [base URL][Self::base_url] of the client is not used, because another host serves the
+    /// DID logs. No access token is sent. Idempotent.
     ///
-    /// Idempotent and **unauthenticated**: this endpoint is what any
-    /// DID verifier reads from, and the client deliberately does not
-    /// send an `Authorization` header here. Safe to retry.
+    /// The log is **not verified**, see [Verify a DID log][crate::identifier#verify-a-did-log].
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures or
-    ///   body-read failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response;
-    ///   404 (unknown identifier) is non-retryable, 429 and 5xx are
-    ///   retryable per [`RegistryError::is_retryable`].
+    /// # Errors
+    ///
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
     /// - [`RegistryError::ResponseTooLarge`] if the log exceeds 1 MiB.
     pub async fn fetch_log(&self, did: &DID) -> Result<String, RegistryError> {
         self.fetch_log_at_url(&did.log_url()).await
     }
 
     async fn fetch_log_at_url(&self, url: &str) -> Result<String, RegistryError> {
-        let span = tracing::debug_span!("fetch_log", url = url, status = field::Empty,);
+        let span = tracing::debug_span!("fetch_log", url = url, status = field::Empty);
         async move {
             let response = self
                 .http
@@ -61,7 +50,7 @@ mod tests {
     const ENDPOINT: &str = "/api/v1/did/fce949f2-32c4-4915-8b60-0ee2f705231d/did.jsonl";
 
     fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(server.uri(), reqwest::Client::new())
+        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     // The wiremock-driven tests target `fetch_log_at_url` directly

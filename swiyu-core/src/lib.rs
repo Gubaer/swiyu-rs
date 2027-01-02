@@ -69,7 +69,7 @@
 //! Keys are the types of the crates [`p256`] and [`ed25519_dalek`]. Both are re-exported, so that
 //! you can use the same versions as this crate.
 
-// Every public item is documented, see CLAUDE.md, "Public API of swiyu-core".
+// Every public item is documented, see CLAUDE.md, "Public API of the library crates".
 #![warn(missing_docs, clippy::missing_errors_doc)]
 
 mod base64url;

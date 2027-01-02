@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use reqwest::StatusCode;
+use reqwest::redirect::Policy;
 use serde::de::DeserializeOwned;
 
 use super::RegistryError;
@@ -15,13 +17,21 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 
 pub(crate) fn default_http_client(user_agent: &str) -> Result<reqwest::Client, RegistryError> {
+    client_builder(user_agent)
+        .https_only(true)
+        .build()
+        .map_err(RegistryError::Transport)
+}
+
+// Separate from `default_http_client` because tests need a client that accepts plain HTTP.
+fn client_builder(user_agent: &str) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
-        .https_only(true)
+        // A redirect would send proofs and logs to another server, whose answer would then count as
+        // the answer of the registry.
+        .redirect(Policy::none())
         .user_agent(user_agent)
-        .build()
-        .map_err(RegistryError::Transport)
 }
 
 // Records the HTTP status as the `status` field of the current span and turns a
@@ -37,20 +47,20 @@ pub(crate) async fn ensure_success(
     let body = read_at_most(response, MAX_ERROR_BODY_BYTES)
         .await
         .unwrap_or_default();
-    Err(RegistryError::HttpStatus {
-        status: status.as_u16(),
-        body: String::from_utf8_lossy(&body).into_owned(),
-    })
+    Err(http_status_error(status, &body))
 }
 
-/// Reads the response body as UTF-8 text, replacing invalid sequences.
-///
-/// # Errors
-///
-/// - [`RegistryError::ResponseTooLarge`] if the body exceeds 1 MiB. The rest of
-///   it is not downloaded.
-/// - [`RegistryError::Transport`] if reading the body fails.
-pub async fn read_text(response: reqwest::Response) -> Result<String, RegistryError> {
+pub(crate) fn http_status_error(status: StatusCode, body: &[u8]) -> RegistryError {
+    let start = &body[..body.len().min(MAX_ERROR_BODY_BYTES)];
+    RegistryError::HttpStatus {
+        status: status.as_u16(),
+        body: String::from_utf8_lossy(start).into_owned(),
+    }
+}
+
+// Reads the response body as UTF-8 text, replacing invalid sequences. Stops downloading a body that
+// is too large.
+pub(crate) async fn read_text(response: reqwest::Response) -> Result<String, RegistryError> {
     let body = read_at_most(response, MAX_RESPONSE_BYTES + 1)
         .await
         .map_err(RegistryError::Transport)?;
@@ -115,6 +125,35 @@ mod tests {
         let error = read_text(response).await.unwrap_err();
         assert!(matches!(error, RegistryError::ResponseTooLarge { .. }));
         assert!(!error.is_retryable());
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed() {
+        let target = MockServer::start().await;
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(307).insert_header("Location", target.uri()))
+            .mount(&server)
+            .await;
+
+        let client = client_builder("test").build().unwrap();
+        let response = client.put(server.uri()).body("log").send().await.unwrap();
+
+        assert!(matches!(
+            ensure_success(response).await,
+            Err(RegistryError::HttpStatus { status: 307, .. })
+        ));
+        assert!(target.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn default_client_refuses_plain_http() {
+        let server = MockServer::start().await;
+
+        let client = default_http_client("test").unwrap();
+
+        assert!(client.get(server.uri()).send().await.is_err());
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

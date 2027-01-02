@@ -7,8 +7,8 @@ use swiyu_core::did::{DID, DIDError};
 use swiyu_core::diddoc::PublicKeyMultibase;
 use swiyu_core::didlog::{DIDLogUpdateError, Genesis, VerifiedDIDLog};
 
-use swiyu_registries::common::{AccessToken, RegistryError};
-use swiyu_registries::identifier::{Allocation, IdentifierEntry, IdentifierRegistryClient};
+use swiyu_registries::identifier::{Allocation, IdentifierEntry};
+use swiyu_registries::{AccessToken, IdentifierRegistryClient, RegistryError};
 
 use super::next_keys::NextKeyError;
 use super::{
@@ -131,9 +131,9 @@ fn create(
             let allocation = obtain_identifier_entry(&args, &partner_id, &client, &token)?;
             debug!(
                 "using identifier entry {} at {}",
-                allocation.identifier, allocation.url
+                allocation.id, allocation.identifier_registry_url
             );
-            let url = allocation.url.clone();
+            let url = allocation.identifier_registry_url.clone();
             let registry_entry = RegistryEntry {
                 allocation,
                 partner_id,
@@ -176,18 +176,18 @@ fn create(
     {
         let allocation = &registry_entry.allocation;
         debug!("publishing DID log entry to registry");
-        block_on(registry_entry.client.publish_log_entry(
+        block_on(registry_entry.client.publish_log(
             &registry_entry.token,
             &registry_entry.partner_id,
-            &allocation.identifier,
+            &allocation.id,
             line.trim_end(),
         ))
         .map_err(|source| CreateError::PublishFailed {
             source,
             path: args.out.clone(),
         })?;
-        debug!("published to {}", allocation.url);
-        Some(allocation.url.as_str())
+        debug!("published to {}", allocation.identifier_registry_url);
+        Some(allocation.identifier_registry_url.as_str())
     } else {
         None
     };
@@ -225,7 +225,9 @@ fn obtain_identifier_entry(
 ) -> Result<Allocation, CreateError> {
     if args.allocate {
         debug!("allocating a new identifier entry via the SWIYU identifier registry");
-        return Ok(block_on(client.allocate_did(token, partner_id))?);
+        return Ok(block_on(
+            client.allocate_identifier_entry(token, partner_id),
+        )?);
     }
     debug!("listing identifier entries via the SWIYU identifier registry");
     let entries = block_on(client.list_identifier_entries(token, partner_id))?;
@@ -306,14 +308,14 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn entry(id: &str, status: &str, created_at: Option<&str>) -> IdentifierEntry {
-        IdentifierEntry {
-            id: id.to_string(),
-            status: status.to_string(),
-            did: None,
-            description: None,
-            identifier_registry_url: format!("https://identifier-reg.example/api/v1/did/{id}"),
-            created_at: created_at.map(str::to_string),
-        }
+        serde_json::from_value(json!({
+            "id": id,
+            "status": status,
+            "did": null,
+            "identifierRegistryUrl": format!("https://identifier-reg.example/api/v1/did/{id}"),
+            "createdAt": created_at,
+        }))
+        .unwrap()
     }
 
     fn offline_args(out: PathBuf, force: bool) -> CreateArgs {
@@ -467,9 +469,9 @@ mod tests {
             entry("undated", "NOT_INITIALIZED", None),
         ];
         let allocation = choose_identifier_entry(entries, None).unwrap();
-        assert_eq!(allocation.identifier, "older");
+        assert_eq!(allocation.id, "older");
         assert_eq!(
-            allocation.url,
+            allocation.identifier_registry_url,
             "https://identifier-reg.example/api/v1/did/older"
         );
     }
@@ -490,7 +492,7 @@ mod tests {
             entry("second", "NOT_INITIALIZED", Some("2026-11-02T10:00:00Z")),
         ];
         let allocation = choose_identifier_entry(entries, Some("second")).unwrap();
-        assert_eq!(allocation.identifier, "second");
+        assert_eq!(allocation.id, "second");
     }
 
     #[test]

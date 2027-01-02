@@ -1,62 +1,56 @@
 # swiyu-registries
 
-Async HTTP clients for the registries operated by [SWIYU](https://www.eid.admin.ch/) — the Swiss eID infrastructure. Pure-data types live in [`swiyu-core`](../swiyu-core); this crate is the one that pulls in `reqwest` and `tokio`.
+Async HTTP clients for the registries of [SWIYU](https://www.eid.admin.ch/), the trust infrastructure of the Swiss e-ID:
 
-## What's in the box
+- **Identifier Registry** (`IdentifierRegistryClient`): create and list the identifier entries of a business partner, publish DID logs and fetch them.
+- **Trust Registry, public part** (`TrustRegistryClient`): fetch trust statements and trust lists of the Trust Protocol 2.0.
+- **Trust Registry, protected API** (`TrustRegistryApiClient`): submit the proofs of possession for the trust onboarding, and publish verification query public statements.
 
-Each registry has its own submodule, gated behind a Cargo feature of the same name. Consumers opt in to the ones they need.
+The data types and everything that needs cryptography are in the crate [`swiyu-core`](https://crates.io/crates/swiyu-core).
 
-| Feature       | Module        | Client                       | What it does                                                                                    |
-|---------------|---------------|------------------------------|-------------------------------------------------------------------------------------------------|
-| `identifier`  | `identifier`  | `IdentifierRegistryClient`   | Allocate identifier entries, publish DIDLog lines, fetch DIDLogs via the public resolver URL.   |
-| `status`      | `status`      | `StatusRegistryClient`       | Create, list, and update status-list entries.                                                   |
-| `trust`       | `trust`       | `TrustRegistryClient`        | Fetch the trust statements about a DID and the two trust lists (Trust Protocol 2.0), submit trust-onboarding proofs of possession, submit verification query public statements and follow their publication. |
-
-The `identifier` feature is enabled by default.
-
-```toml
-[dependencies]
-swiyu-registries = { version = "0.5", features = ["identifier", "status"] }
-```
-
-## Design
-
-- **One client per registry.** `IdentifierRegistryClient` and `StatusRegistryClient` are independent; they share only the `common` module (errors, `AccessToken`).
-- **Multi-tenant friendly.** Clients hold a `base_url` and a configured `reqwest::Client`. The bearer token is passed per call as an `AccessToken`, not held on the client — one instance can serve every tenant in a process.
-- **Hardened defaults.** `new` builds a `reqwest::Client` with HTTPS-only, a 30 s request timeout, a 10 s connect timeout, and an identifying user agent. `with_http` injects a pre-built client for tests against `wiremock` or for sharing a connection pool across registries.
-- **Explicit retry classification.** Every fallible call returns `RegistryError`. `RegistryError::is_retryable()` separates transient failures (transport errors, HTTP 429, HTTP 5xx) from permanent ones, so callers can drive backoff loops without re-classifying each variant by hand.
-- **Idempotency is documented per method.** For example, `allocate_did` is *not* idempotent (the registry mints a fresh identifier on every POST), while `publish_log_entry` and `fetch_log` are. See the rustdoc on each method for the exact contract.
+This is an independent open source project. It is not an official product of the Swiss Confederation and is not endorsed by it.
 
 ## Example
 
+Fetch the log of a DID and verify it:
+
 ```rust
-use swiyu_registries::common::AccessToken;
-use swiyu_registries::identifier::IdentifierRegistryClient;
+use std::error::Error;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+use swiyu_registries::IdentifierRegistryClient;
+use swiyu_registries::swiyu_core::{DID, DIDLog, VerifiedDIDLog};
+
+async fn resolve(did: &DID) -> Result<VerifiedDIDLog, Box<dyn Error>> {
     let client = IdentifierRegistryClient::new(
-        "https://identifier-reg-api.trust-infra.swiyu-int.admin.ch".to_string(),
+        "https://identifier-reg-api.trust-infra.swiyu-int.admin.ch",
     )?;
-    let token = AccessToken::new("…bearer token from your OAuth2 flow…".to_string());
-
-    let allocation = client.allocate_did(&token, "your-partner-id").await?;
-    println!("allocated {} at {}", allocation.identifier, allocation.url);
-
-    Ok(())
+    let log: DIDLog = client.fetch_log(did).await?.parse()?;
+    Ok(log.verify(did)?)
 }
 ```
 
+The [documentation](https://docs.rs/swiyu-registries) has more examples: publishing a DID log, verifying trust statements, publishing a verification query public statement, and the trust onboarding.
+
+## What the caller has to do
+
+- **Verify what was fetched.** DID logs, statements and trust lists are returned as the registry sent them. Verify them with `swiyu-core` before you trust the content.
+- **Get the access tokens.** The protected APIs need an OAuth2 access token, which you pass with each call. The crate neither requests nor refreshes tokens.
+- **Retry.** The clients do not retry. `RegistryError::is_retryable` tells temporary failures from permanent ones, and the documentation of each method says whether it is idempotent.
+
+By default, the clients only use HTTPS, do not follow redirects, and time out after 30 seconds. They need a [Tokio](https://tokio.rs) runtime.
+
 ## Status
 
-Work in progress. APIs are not yet stable.
+The current version targets the Beta Sandbox of the SWIYU infrastructure (`*.swiyu-int.admin.ch`). When a production infrastructure becomes available, it may use other versions of the APIs.
 
-| Registry              | End-to-end verified against SWIYU integration environment |
-|-----------------------|-----------------------------------------------------------|
-| Identifier Registry   | yes                                                       |
-| Status Registry       | partial — exercised in unit tests against `wiremock`      |
-| Trust Registry        | partial — onboarding endpoint reached (no open submission yet); statement fetch in unit tests only |
+The API is not stable yet: before 1.0, a new minor version can contain breaking changes. The [changelog](https://github.com/Gubaer/swiyu-rs/blob/master/swiyu-registries/CHANGELOG.md) lists them.
+
+The crate has not been audited by an independent party.
+
+## Minimum supported Rust version
+
+Rust 1.89. Raising it is not considered a breaking change, but comes with a new minor version.
 
 ## License
 
-MIT.
+Licensed under the [MIT License](https://github.com/Gubaer/swiyu-rs/blob/master/swiyu-registries/LICENSE).

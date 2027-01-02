@@ -4,7 +4,7 @@ use tracing::Instrument;
 use tracing::field;
 
 use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
-use crate::trust::TrustRegistryClient;
+use crate::trust::TrustRegistryApiClient;
 
 const PROOF_OF_POSSESSIONS_PATH: &str =
     "/api/v1/trust/trust-onboarding-submission/proof-of-possessions";
@@ -12,20 +12,22 @@ const PROOF_OF_POSSESSIONS_PATH: &str =
 const STATUS_VALID: &str = "VALID";
 const STATUS_UNSUBMITTED: &str = "UNSUBMITTED";
 
-/// One DID of an open trust onboarding submission, with the nonce its proof
-/// of possession must carry. The DIDs are the ones selected in the SWIYU
-/// Service Portal.
+/// A DID for which the trust onboarding needs a proof of possession. The DIDs are selected in the
+/// SWIYU Service Portal.
+///
+/// See the [module][crate::trust#trust-onboarding] for an example.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct ProofOfPossessionChallenge {
-    /// Kept as a string so one DID of another method does not break the whole
-    /// list.
+    /// The DID. A string, because it may use a DID method that [`DID`] does not support.
     pub did: String,
+    /// The nonce that the proof must contain.
     pub nonce: String,
-    /// `NOT_SUPPLIED` until a proof is accepted, then `VALID`. Kept as a
-    /// string so an unknown status does not break the call.
+    /// The status, as sent by the registry. Known values: `NOT_SUPPLIED`, and `VALID` once the
+    /// registry accepted a proof.
     pub status: String,
-    /// When the registry accepted the proof; `None` before that.
+    /// When the registry accepted the proof, as ISO 8601 timestamp. `None` before that.
     pub verified_at: Option<String>,
 }
 
@@ -36,29 +38,32 @@ impl ProofOfPossessionChallenge {
     }
 }
 
-/// The parts of a trust onboarding submission a caller needs to report the
-/// outcome. The registry returns more (organisation, contact person,
-/// signatories); those are personal data and deliberately not modelled.
+/// The application of a business partner for the trust onboarding.
+///
+/// The registry also sends the names and contact data of persons. They are left out on purpose.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct TrustOnboardingSubmission {
+    /// The id of the application.
     pub id: String,
-    /// `UNSUBMITTED` until the application is submitted in the Service
-    /// Portal; accepting the proofs of possession does not submit it.
+    /// The status, as sent by the registry. It is `UNSUBMITTED` until the application is submitted
+    /// in the SWIYU Service Portal. Sending the proofs of possession does not submit it.
     pub status: String,
+    /// When the application was submitted, as ISO 8601 timestamp. `None` before that.
     pub submitted_at: Option<String>,
+    /// The DIDs of the application, and whether their proofs were accepted.
     pub proof_of_possessions: Vec<ProofOfPossessionChallenge>,
 }
 
 impl TrustOnboardingSubmission {
-    /// Whether the application still waits to be submitted in the Service
-    /// Portal.
+    /// Whether the application still has to be submitted in the SWIYU Service Portal.
     pub fn is_unsubmitted(&self) -> bool {
         self.status == STATUS_UNSUBMITTED
     }
 
     /// Whether the registry accepted a proof of possession for `did`.
-    pub fn accepted_proof_for(&self, did: &DID) -> bool {
+    pub fn has_accepted_proof_for(&self, did: &DID) -> bool {
         let did = did.to_string();
         self.proof_of_possessions
             .iter()
@@ -66,19 +71,16 @@ impl TrustOnboardingSubmission {
     }
 }
 
-impl TrustRegistryClient {
-    /// Fetches the proof-of-possession challenges of the business partner's
-    /// open trust onboarding submission: one per DID selected in the Service
-    /// Portal. The business partner is identified by the access token.
+impl TrustRegistryApiClient {
+    /// Fetches the DIDs of the open trust onboarding application, with the nonces for their proofs
+    /// of possession. Idempotent: the nonces stay the same.
     ///
-    /// Idempotent: the registry returns the same nonce on repeated calls,
-    /// with the current status.
+    /// # Errors
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Json`] if the body is not a JSON array of
-    ///   challenges.
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if the response exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not a list of challenges.
     pub async fn fetch_onboarding_challenges(
         &self,
         token: &AccessToken,
@@ -100,15 +102,21 @@ impl TrustRegistryClient {
         .await
     }
 
-    /// Submits the proofs of possession (compact JWTs) for the open trust
-    /// onboarding submission. The registry expects all of them in one
-    /// request and verifies them synchronously; the returned submission
-    /// carries the per-DID result.
+    /// Submits the proofs of possession, as signed JWTs, for the open trust onboarding application.
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Json`] if the body is not a submission object.
+    /// The registry expects the proofs for all DIDs in one call. An `Ok` does not mean that it
+    /// accepted them: check each DID with
+    /// [`has_accepted_proof_for`][TrustOnboardingSubmission::has_accepted_proof_for].
+    ///
+    /// If the response is lost, [`fetch_onboarding_challenges`][Self::fetch_onboarding_challenges]
+    /// tells which proofs were accepted.
+    ///
+    /// # Errors
+    ///
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if the response exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not an application.
     pub async fn submit_proofs_of_possession(
         &self,
         token: &AccessToken,
@@ -148,8 +156,8 @@ mod tests {
     use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn client(server: &MockServer) -> TrustRegistryClient {
-        TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())
+    fn client(server: &MockServer) -> TrustRegistryApiClient {
+        TrustRegistryApiClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn token() -> AccessToken {
@@ -298,21 +306,21 @@ mod tests {
         };
         assert!(submission.is_unsubmitted());
         assert!(
-            submission.accepted_proof_for(
+            submission.has_accepted_proof_for(
                 &"did:webvh:Qm1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
                     .parse()
                     .unwrap()
             )
         );
         assert!(
-            !submission.accepted_proof_for(
+            !submission.has_accepted_proof_for(
                 &"did:webvh:Qm2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
                     .parse()
                     .unwrap()
             )
         );
         assert!(
-            !submission.accepted_proof_for(
+            !submission.has_accepted_proof_for(
                 &"did:webvh:Qm3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:example.com"
                     .parse()
                     .unwrap()

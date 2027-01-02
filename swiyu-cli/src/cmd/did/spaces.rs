@@ -1,4 +1,4 @@
-use swiyu_registries::common::RegistryError;
+use swiyu_registries::RegistryError;
 use swiyu_registries::identifier::IdentifierEntry;
 
 use super::{RegistryArgsError, require_registry_credentials};
@@ -95,6 +95,7 @@ fn render_spaces(entries: &[IdentifierEntry]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn entry(
         id: &str,
@@ -102,14 +103,14 @@ mod tests {
         created_at: Option<&str>,
         did: Option<&str>,
     ) -> IdentifierEntry {
-        IdentifierEntry {
-            id: id.to_string(),
-            status: status.to_string(),
-            did: did.map(str::to_string),
-            description: None,
-            identifier_registry_url: format!("https://identifier-reg.example/api/v1/did/{id}"),
-            created_at: created_at.map(str::to_string),
-        }
+        serde_json::from_value(json!({
+            "id": id,
+            "status": status,
+            "did": did,
+            "identifierRegistryUrl": format!("https://identifier-reg.example/api/v1/did/{id}"),
+            "createdAt": created_at,
+        }))
+        .unwrap()
     }
 
     #[test]

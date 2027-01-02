@@ -4,13 +4,15 @@ use std::time::Duration;
 use reqwest::redirect::Policy;
 use serde::Deserialize;
 use serde_json::Value;
-use swiyu_registries::common::read_text;
 use zeroize::Zeroizing;
 
 use super::OAuth2Error;
 use super::credentials::ClientCredentials;
 
 const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+// Far more than a token response needs, but keeps a misbehaving server from filling the memory.
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
 pub(super) struct GrantResponse {
     pub(super) access_token: Zeroizing<String>,
@@ -47,7 +49,7 @@ pub(super) async fn refresh_token_grant(
         .map_err(OAuth2Error::Transport)?;
 
     let status = response.status();
-    let body = read_text(response).await.map_err(OAuth2Error::Response)?;
+    let body = read_body(response).await?;
 
     if status.is_success() {
         return GrantResponse::from_str(&body).map_err(OAuth2Error::Decode);
@@ -62,6 +64,19 @@ pub(super) async fn refresh_token_grant(
         status: status.as_u16(),
         body,
     })
+}
+
+async fn read_body(mut response: reqwest::Response) -> Result<String, OAuth2Error> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(OAuth2Error::Transport)? {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_RESPONSE_BYTES {
+            return Err(OAuth2Error::ResponseTooLarge {
+                max_bytes: MAX_RESPONSE_BYTES,
+            });
+        }
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 // The token endpoint's JSON response, before the tokens are moved into
@@ -108,7 +123,6 @@ fn format_oauth_error(status: u16, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use swiyu_registries::common::RegistryError;
     use wiremock::matchers::{body_string_contains, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -226,10 +240,7 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert!(matches!(
-            error,
-            OAuth2Error::Response(RegistryError::ResponseTooLarge { .. })
-        ));
+        assert!(matches!(error, OAuth2Error::ResponseTooLarge { .. }));
     }
 
     #[tokio::test]

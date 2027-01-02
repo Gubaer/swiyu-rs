@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use swiyu_core::did::{DID, DIDError};
 use swiyu_core::truststatement::{StatementContentError, TrustStatementError};
-use swiyu_registries::common::{AccessToken, RegistryError};
-use swiyu_registries::trust::{TrustRegistryClient, VqpsPublicationResult, VqpsSubmission};
+use swiyu_registries::trust::{VqpsPublicationResult, VqpsSubmission};
+use swiyu_registries::{AccessToken, RegistryError, TrustRegistryApiClient};
 
 use crate::cmd::block_on;
 use crate::cmd::file::OutputError;
@@ -93,7 +93,7 @@ pub enum VqpsError {
 // Polls the submission until it is published or has failed. `poll_interval` is a parameter so that
 // tests do not have to wait.
 fn wait_for_publication(
-    client: &TrustRegistryClient,
+    client: &TrustRegistryApiClient,
     token: &AccessToken,
     submission: VqpsSubmission,
     timeout: Duration,
@@ -156,8 +156,7 @@ fn print_outcome(submission: &VqpsSubmission) {
 #[cfg(test)]
 mod test_support {
     use serde_json::{Value, json};
-    use swiyu_registries::common::AccessToken;
-    use swiyu_registries::trust::TrustRegistryClient;
+    use swiyu_registries::{AccessToken, TrustRegistryApiClient};
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -169,8 +168,8 @@ mod test_support {
         AccessToken::new("test-token".into())
     }
 
-    pub(super) fn client(server: &MockServer) -> TrustRegistryClient {
-        TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())
+    pub(super) fn client(server: &MockServer) -> TrustRegistryApiClient {
+        TrustRegistryApiClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     pub(super) fn submission_json(status: &str) -> Value {

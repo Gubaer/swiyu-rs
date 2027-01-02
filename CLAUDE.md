@@ -95,7 +95,7 @@ Write code for human readers first. A future engineer should be able to understa
 
 ## Comments
 
-Write comments only when the *why* is not obvious from the code itself. Do not restate what the code does. Do not write module-level or function-level doc comments unless the item is part of a public API intended for external consumers. The public API of `swiyu-core` is one; see "Public API of swiyu-core".
+Write comments only when the *why* is not obvious from the code itself. Do not restate what the code does. Do not write module-level or function-level doc comments unless the item is part of a public API intended for external consumers. The public APIs of `swiyu-core` and `swiyu-registries` are; see "Public API of the library crates".
 
 Comments of every kind (`//`, `///`, `//!`, including a `//` comment trailing code) are wrapped so that no line, indentation included, exceeds 100 characters — the same limit rustfmt applies to code. rustfmt does not wrap comments, so wrap them by hand. Code inside a doc comment is split like ordinary code rather than broken mid-expression. The clap help texts in `main.rs` are doc comments too; clap joins consecutive lines into one paragraph, so wrapping does not change `--help`.
 
@@ -109,15 +109,15 @@ Do not reference `specs/` files (e.g. `specs/impl-issuer.md`) in source comments
 
 Test files (under `tests/` and `examples/`) may carry a module-level `//!` header that describes the test scope, setup, and what's mocked vs real — this is the file's only documentation surface for human readers orienting themselves. Keep it short and focused on context a newcomer needs (which middleware is exercised, which boundaries are mocked, what each test seeds). Do not write `///` doc comments on private test fixtures or helper fns.
 
-## Public API of swiyu-core
+## Public API of the library crates
 
-`swiyu-core` is meant to be published on crates.io. Its public API follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/); go through their [checklist](https://rust-lang.github.io/api-guidelines/checklist.html) when you add or change a public item. Where the guidelines and this file disagree, this file wins. `DID` instead of `Did` is a decided deviation, see "Naming". Other existing deviations are decisions for the user: report them, do not change them in passing.
+`swiyu-core` and `swiyu-registries` are meant to be published on crates.io. Their public API follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/); go through their [checklist](https://rust-lang.github.io/api-guidelines/checklist.html) when you add or change a public item. Where the guidelines and this file disagree, this file wins. `DID` instead of `Did` is a decided deviation, see "Naming". Other existing deviations are decisions for the user: report them, do not change them in passing.
 
 The documentation follows the chapter [Documentation](https://rust-lang.github.io/api-guidelines/documentation.html):
 
-- Every public item has a doc comment: modules, types, variants, fields, functions and methods. `missing_docs` and `clippy::missing_errors_doc`, switched on in `swiyu-core/src/lib.rs`, enforce it. Write what a reader cannot see from the name and the type, in one line if that is enough.
+- Every public item has a doc comment: modules, types, variants, fields, functions and methods. `missing_docs` and `clippy::missing_errors_doc`, switched on in the `src/lib.rs` of each crate, enforce it. Write what a reader cannot see from the name and the type, in one line if that is enough.
 - Every module and every type a user starts with has an example that shows why one would use it, or a link to one (C-EXAMPLE), usually ``See the [module][self] for an example.``
-- Examples use `?`, never `unwrap` or `expect`, inside a hidden `fn main() -> Result<(), Box<dyn Error>>` (C-QUESTION-MARK). They run as tests: no `ignore`.
+- Examples use `?`, never `unwrap` or `expect`, inside a hidden `fn main() -> Result<(), Box<dyn Error>>` (C-QUESTION-MARK). They run as tests: no `ignore`. An example that calls a registry is an `async fn` that is compiled but not called, or is marked `no_run`.
 - A function that returns a `Result` has an `# Errors` section, one that can panic a `# Panics` section (C-FAILURE). Do not add `# Panics` for an `expect` that cannot fail.
 - Say what the function does not check, above all that parsing does not verify a signature.
 - Write for users of the crate: do not mention `swiyu-cli`, "this codebase" or how the code came about. Implementation notes are `//` comments (C-HIDDEN).

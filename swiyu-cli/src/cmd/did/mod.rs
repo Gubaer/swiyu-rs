@@ -192,12 +192,7 @@ struct PublishTarget {
 impl PublishTarget {
     fn upload(&self, log: &str, connect: ConnectIdentifierRegistry) -> Result<(), SwiyuError> {
         let (client, token) = connect(&self.registry_url)?;
-        block_on(client.publish_log_entry(
-            &token,
-            &self.partner_id,
-            &self.identifier,
-            log.trim_end(),
-        ))?;
+        block_on(client.publish_log(&token, &self.partner_id, &self.identifier, log.trim_end()))?;
         Ok(())
     }
 }

@@ -2,16 +2,26 @@ use std::fmt;
 
 use zeroize::Zeroizing;
 
-/// Bearer token used to authenticate with a SWIYU registry.
+/// An access token for the protected API of a registry, sent as bearer token.
 ///
-/// The token is wrapped in `zeroize::Zeroizing` so its memory is
-/// overwritten on drop, and `Debug` is overridden to mask the value
-/// — `AccessToken` instances can appear in logs and span fields
-/// without leaking the secret.
+/// SWIYU issues it through OAuth2; getting and refreshing it is up to the caller. `Debug` does not
+/// show the token, and its memory is overwritten when it is dropped. Copies made while sending a
+/// request are not.
+///
+/// # Examples
+///
+/// ```
+/// use swiyu_registries::AccessToken;
+///
+/// let token = AccessToken::new("secret".to_string());
+/// assert_eq!(format!("{token:?}"), "AccessToken(***)");
+/// ```
 #[derive(Clone)]
 pub struct AccessToken(Zeroizing<String>);
 
 impl AccessToken {
+    /// Wraps a token. It is not checked; a registry answers an invalid or expired one with HTTP
+    /// 401.
     pub fn new(token: String) -> Self {
         Self(Zeroizing::new(token))
     }

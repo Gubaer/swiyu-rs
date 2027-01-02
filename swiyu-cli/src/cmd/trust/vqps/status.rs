@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use swiyu_registries::common::AccessToken;
-use swiyu_registries::trust::{TrustRegistryClient, VqpsSubmission};
+use swiyu_registries::trust::VqpsSubmission;
+use swiyu_registries::{AccessToken, TrustRegistryApiClient};
 
 use crate::cmd::{block_on, file};
 use crate::swiyu;
@@ -40,7 +40,7 @@ pub fn cmd_status(args: StatusArgs) -> Result<(), VqpsError> {
 }
 
 fn show_submission(
-    client: &TrustRegistryClient,
+    client: &TrustRegistryApiClient,
     token: &AccessToken,
     id: &str,
     wait_timeout: Option<Duration>,

@@ -2,25 +2,29 @@ use serde::Deserialize;
 use tracing::Instrument;
 use tracing::field;
 
-use crate::common::{AccessToken, RegistryError, ensure_success, read_json};
+use crate::common::{AccessToken, RegistryError, check_id, ensure_success, read_json};
 use crate::identifier::{IdentifierEntry, IdentifierRegistryClient};
 
-/// Result of a successful identifier-entry allocation.
+/// An identifier entry into which a DID log can be published.
+///
+/// Returned by [`allocate_identifier_entry`][IdentifierRegistryClient::allocate_identifier_entry].
+/// An [`IdentifierEntry`] from the list can be converted into one.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Allocation {
-    /// The registry-published URL where the DIDLog will be served.
-    pub url: String,
-    /// The UUID extracted from `url`, used as the path segment for
-    /// subsequent `publish_log_entry` and `fetch_log` calls.
-    pub identifier: String,
+    /// The id of the entry, for [`publish_log`][IdentifierRegistryClient::publish_log].
+    pub id: String,
+    /// The public URL of the entry, from which the DID is derived. The DID log is served there, as
+    /// `did.jsonl`.
+    pub identifier_registry_url: String,
 }
 
 // An entry the registry created earlier is used like a freshly allocated one.
 impl From<IdentifierEntry> for Allocation {
     fn from(entry: IdentifierEntry) -> Self {
         Allocation {
-            url: entry.identifier_registry_url,
-            identifier: entry.id,
+            id: entry.id,
+            identifier_registry_url: entry.identifier_registry_url,
         }
     }
 }
@@ -32,46 +36,32 @@ struct AllocationResponse {
 }
 
 impl IdentifierRegistryClient {
-    /// Allocates a new identifier entry for `partner_id` and
-    /// returns the registry-published DIDLog URL together with the
-    /// UUID extracted from it.
+    /// Creates a new identifier entry for the business partner. Entries count against the quota of
+    /// the business partner.
     ///
-    /// **Not idempotent.** The registry mints a fresh identifier on
-    /// every successful POST. If the response is lost — request
-    /// future cancelled, or transport failure after the server has
-    /// committed — the allocation exists at the registry but the
-    /// caller does not learn its identifier. Retrying issues a
-    /// second allocation. Callers that need at-least-once
-    /// semantics across retries must persist their intent before
-    /// the call and check it before retrying; the client does not
-    /// deduplicate.
+    /// **Not idempotent**: every call creates another entry. After [`RegistryError::Transport`] or
+    /// a 5xx, the entry may exist; look for it with
+    /// [`list_identifier_entries`][Self::list_identifier_entries] before you try again.
     ///
-    /// Sends `Authorization: Bearer <token>` from the supplied
-    /// [`AccessToken`](crate::common::AccessToken). The token is passed
-    /// per call rather than held on the client, so a single client can
-    /// serve every tenant in a multi-tenant process.
+    /// # Errors
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures before a
-    ///   response is received.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response;
-    ///   401 is non-retryable, 429 and 5xx are retryable per
-    ///   [`RegistryError::is_retryable`].
-    /// - [`RegistryError::Json`] if the response body is not
-    ///   JSON or is missing `identifierRegistryUrl`.
-    /// - [`RegistryError::NoIdentifierInUrl`] if the URL does not
-    ///   contain an extractable identifier segment.
-    pub async fn allocate_did(
+    /// - [`RegistryError::InvalidId`] if `partner_id` contains characters that an id cannot have.
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::Json`] if the response is not the expected JSON.
+    /// - [`RegistryError::NoIdentifierInUrl`] if the response does not say the id of the new entry.
+    pub async fn allocate_identifier_entry(
         &self,
         token: &AccessToken,
         partner_id: &str,
     ) -> Result<Allocation, RegistryError> {
         let span = tracing::debug_span!(
-            "allocate_did",
+            "allocate_identifier_entry",
             partner_id = partner_id,
             status = field::Empty,
         );
         async move {
+            check_id("partner id", partner_id)?;
             let endpoint = format!(
                 "{}/api/v1/identifier/business-entities/{}/identifier-entries",
                 self.base_url(),
@@ -89,10 +79,13 @@ impl IdentifierRegistryClient {
 
             let body: AllocationResponse =
                 read_json(response, "identifier entry allocation").await?;
-            let url = body.identifier_registry_url;
-            match extract_identifier(&url) {
-                Some(identifier) => Ok(Allocation { url, identifier }),
-                None => Err(RegistryError::NoIdentifierInUrl(url)),
+            let identifier_registry_url = body.identifier_registry_url;
+            match extract_identifier(&identifier_registry_url) {
+                Some(id) => Ok(Allocation {
+                    id,
+                    identifier_registry_url,
+                }),
+                None => Err(RegistryError::NoIdentifierInUrl(identifier_registry_url)),
             }
         }
         .instrument(span)
@@ -124,7 +117,7 @@ mod tests {
     const UUID: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
 
     fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(server.uri(), reqwest::Client::new())
+        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn token() -> AccessToken {
@@ -146,11 +139,24 @@ mod tests {
             .await;
 
         let allocation = client(&server)
-            .allocate_did(&token(), PARTNER)
+            .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap();
-        assert_eq!(allocation.url, url);
-        assert_eq!(allocation.identifier, UUID);
+        assert_eq!(allocation.identifier_registry_url, url);
+        assert_eq!(allocation.id, UUID);
+    }
+
+    #[tokio::test]
+    async fn an_id_that_would_change_the_path_is_not_sent() {
+        let server = MockServer::start().await;
+
+        let error = client(&server)
+            .allocate_identifier_entry(&token(), "../../admin")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, RegistryError::InvalidId { .. }));
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -163,7 +169,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .allocate_did(&token(), PARTNER)
+            .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
         match err {
@@ -189,7 +195,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .allocate_did(&token(), PARTNER)
+            .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
         assert!(
@@ -208,7 +214,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .allocate_did(&token(), PARTNER)
+            .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
         match &err {
@@ -231,7 +237,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .allocate_did(&token(), PARTNER)
+            .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
         assert!(matches!(err, RegistryError::HttpStatus { status: 429, .. }));
@@ -248,7 +254,7 @@ mod tests {
             .await;
 
         let err = client(&server)
-            .allocate_did(&token(), PARTNER)
+            .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
         assert!(matches!(err, RegistryError::HttpStatus { status: 503, .. }));

@@ -2,10 +2,8 @@ use std::num::NonZeroU64;
 use std::str::FromStr;
 
 use swiyu_core::did::{DID, DIDError};
-use swiyu_registries::common::{AccessToken, RegistryError};
-use swiyu_registries::trust::{
-    ProofOfPossessionChallenge, TrustOnboardingSubmission, TrustRegistryClient,
-};
+use swiyu_registries::trust::{ProofOfPossessionChallenge, TrustOnboardingSubmission};
+use swiyu_registries::{AccessToken, RegistryError, TrustRegistryApiClient};
 
 use crate::cmd::block_on;
 use crate::cmd::pop::{PopJwtError, create_pop_jwt};
@@ -70,7 +68,7 @@ pub fn cmd_onboard(store: &KeyStore, args: OnboardArgs) -> Result<(), OnboardErr
 // parameter because the real one fetches the DID log over HTTPS, which tests cannot do.
 fn onboard(
     store: &KeyStore,
-    client: &TrustRegistryClient,
+    client: &TrustRegistryApiClient,
     token: &AccessToken,
     dry_run: bool,
     create_proof: impl Fn(&KeyStoreEntry, &str) -> Result<String, PopJwtError>,
@@ -115,7 +113,7 @@ fn onboard(
 
     let mut rejected = Vec::new();
     for (_, entry) in &pending {
-        if !submission.accepted_proof_for(entry.did()) {
+        if !submission.has_accepted_proof_for(entry.did()) {
             rejected.push(entry.did().to_string());
         }
     }
@@ -195,12 +193,12 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn challenge(did: &str, status: &str) -> ProofOfPossessionChallenge {
-        ProofOfPossessionChallenge {
-            did: did.to_string(),
-            nonce: format!("nonce-for-{did}"),
-            status: status.to_string(),
-            verified_at: None,
-        }
+        serde_json::from_value(json!({
+            "did": did,
+            "nonce": format!("nonce-for-{did}"),
+            "status": status,
+        }))
+        .unwrap()
     }
 
     fn store_with(did: &str) -> (tempfile::TempDir, KeyStore) {
@@ -329,7 +327,7 @@ mod tests {
         server: &MockServer,
         dry_run: bool,
     ) -> Result<(), OnboardError> {
-        let client = TrustRegistryClient::with_http(server.uri(), Client::new());
+        let client = TrustRegistryApiClient::with_http(&server.uri(), Client::new()).unwrap();
         let token = AccessToken::new("test-token".to_string());
         let ttl = NonZeroU64::new(3600).unwrap();
         onboard(store, &client, &token, dry_run, |entry, nonce| {

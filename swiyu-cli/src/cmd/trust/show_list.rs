@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use swiyu_core::did::DID;
 use swiyu_core::jws::CompactJws;
 use swiyu_core::truststatement::TrustList;
-use swiyu_registries::trust::TrustRegistryClient;
+use swiyu_registries::TrustRegistryClient;
 
 use crate::cmd::{block_on, http};
 use crate::terminal;
@@ -46,7 +46,7 @@ pub fn cmd_show_list(args: ShowListArgs) -> Result<ShowListOutcome, TrustError> 
     let base_url = args
         .trust_registry_url
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
-    let client = TrustRegistryClient::new(base_url)?;
+    let client = TrustRegistryClient::new(&base_url)?;
 
     match args.output {
         ShowListOutput::Verified => {
@@ -142,7 +142,7 @@ mod tests {
     }
 
     fn client(server: &MockServer) -> TrustRegistryClient {
-        TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())
+        TrustRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn protected_issuance_jwt() -> String {

@@ -17,7 +17,7 @@ use swiyu_core::did::DID;
 use swiyu_core::didlog::{DocumentError, IssuerSignatureError};
 use swiyu_core::statuslist::{StatusListError, StatusListJwtError};
 use swiyu_core::truststatement::{TrustStatement, TrustStatementError};
-use swiyu_registries::common::RegistryError;
+use swiyu_registries::RegistryError;
 use swiyu_registries::trust::SubjectStatementType;
 
 use crate::cmd::didlog::LogError;

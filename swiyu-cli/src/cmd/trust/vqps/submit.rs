@@ -7,10 +7,10 @@ use serde::de::IgnoredAny;
 use serde_json::Value;
 use swiyu_core::did::DID;
 use swiyu_core::truststatement::{DcqlQuery, LocalizedText, VerificationQueryPublicStatement};
-use swiyu_registries::common::{AccessToken, RegistryError};
 use swiyu_registries::trust::{
-    SubjectStatementType, TrustRegistryClient, VqpsSubmission, VqpsSubmissionRequest,
+    StatementFilter, SubjectStatementType, VqpsSubmission, VqpsSubmissionRequest,
 };
+use swiyu_registries::{AccessToken, RegistryError, TrustRegistryApiClient, TrustRegistryClient};
 
 use crate::cmd::{block_on, file};
 use crate::keystore::{DIDTarget, KeyStore};
@@ -62,7 +62,7 @@ impl VqpsDraft {
             },
             None => None,
         };
-        let sub = match (did, sub) {
+        let subject = match (did, sub) {
             (Some(did), Some(sub)) if did != sub => {
                 return Err(VqpsError::SubjectMismatch {
                     did: Box::new(did),
@@ -83,7 +83,7 @@ impl VqpsDraft {
             &self.query,
         )?;
         Ok(VqpsSubmissionRequest {
-            sub,
+            subject,
             purpose_name: self.purpose_name,
             purpose_description: self.purpose_description,
             scope: self.scope,
@@ -161,7 +161,7 @@ fn warn_about_same_scope(trust_registry_url: Option<String>, request: &VqpsSubmi
         return;
     };
     let same_scope =
-        TrustRegistryClient::new(url).and_then(|client| find_same_scope(&client, request));
+        TrustRegistryClient::new(&url).and_then(|client| find_same_scope(&client, request));
     match same_scope {
         Ok(statements) => {
             for statement in statements {
@@ -188,8 +188,8 @@ fn find_same_scope(
 ) -> Result<Vec<VerificationQueryPublicStatement>, RegistryError> {
     let jwts = block_on(client.fetch_statements(
         SubjectStatementType::VerificationQuery,
-        &request.sub,
-        false,
+        &request.subject,
+        StatementFilter::ActiveOnly,
     ))?;
     let mut same_scope = Vec::new();
     for jwt in jwts {
@@ -205,7 +205,7 @@ fn find_same_scope(
 
 // Prints the submission id at once, so that it is known whatever happens while waiting.
 fn submit(
-    client: &TrustRegistryClient,
+    client: &TrustRegistryApiClient,
     token: &AccessToken,
     request: &VqpsSubmissionRequest,
 ) -> Result<VqpsSubmission, VqpsError> {
@@ -213,7 +213,7 @@ fn submit(
         RegistryError::HttpStatus { status, .. } if status < 500 => VqpsError::Registry(error),
         _ => VqpsError::SubmissionUnclear(error),
     })?;
-    println!("Submitted vqPS for {}", request.sub);
+    println!("Submitted vqPS for {}", request.subject);
     print_field(
         "submission:",
         &format!("{} (version {})", submission.id, submission.version),
@@ -237,7 +237,7 @@ fn published_jwt<'s>(
                 source,
             })?;
     for (claim, is_equal) in [
-        ("sub", *statement.subject() == request.sub),
+        ("sub", *statement.subject() == request.subject),
         ("scope", statement.request().scope == request.scope),
         ("query", statement.request().query.raw == request.query.raw),
     ] {
@@ -302,15 +302,17 @@ mod tests {
         let mut without_sub = draft_json();
         without_sub.as_object_mut().unwrap().remove("sub");
 
-        assert_eq!(request().sub, did(SUBJECT));
+        assert_eq!(request().subject, did(SUBJECT));
         assert_eq!(
-            request_from(draft_json(), Some(did(SUBJECT))).unwrap().sub,
+            request_from(draft_json(), Some(did(SUBJECT)))
+                .unwrap()
+                .subject,
             did(SUBJECT)
         );
         assert_eq!(
             request_from(without_sub.clone(), Some(did(OTHER_DID)))
                 .unwrap()
-                .sub,
+                .subject,
             did(OTHER_DID)
         );
         assert!(matches!(
@@ -373,8 +375,10 @@ mod tests {
             "page": { "number": 0, "totalPages": 1 }
         });
         let server = serve(ResponseTemplate::new(200).set_body_json(page), 1);
+        let public_client =
+            TrustRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap();
 
-        let same_scope = find_same_scope(&client(&server), &request()).unwrap();
+        let same_scope = find_same_scope(&public_client, &request()).unwrap();
 
         assert_eq!(same_scope.len(), 1);
         assert_eq!(same_scope[0].request().scope, SCOPE);

@@ -11,13 +11,38 @@ use crate::trust::TrustRegistryClient;
 const PROTECTED_ISSUANCE_TRUST_LIST_PATH: &str = "/api/v2/protected-issuance-trust-list";
 const NON_COMPLIANCE_TRUST_LIST_PATH: &str = "/api/v2/non-compliance-trust-list";
 
-/// The statement types the registry lists per subject DID.
+/// The types of statements about a DID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SubjectStatementType {
+    /// Who is behind the DID, see
+    /// [`IdentityTrustStatement`][swiyu_core::truststatement::IdentityTrustStatement].
     Identity,
+    /// What the verifier asks holders for, see [`VerificationQueryPublicStatement`][statement].
+    ///
+    /// [statement]: swiyu_core::truststatement::VerificationQueryPublicStatement
     VerificationQuery,
+    /// That the verifier may request protected fields, see
+    /// [`ProtectedVerificationAuthorization`][statement].
+    ///
+    /// [statement]: swiyu_core::truststatement::ProtectedVerificationAuthorization
     VerificationAuthorization,
+    /// That the issuer may issue a protected credential type, see
+    /// [`ProtectedIssuanceAuthorization`][statement].
+    ///
+    /// [statement]: swiyu_core::truststatement::ProtectedIssuanceAuthorization
     IssuanceAuthorization,
+}
+
+/// Which statements [`fetch_statements`][TrustRegistryClient::fetch_statements] returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StatementFilter {
+    /// Only the statements that are active according to the registry. This does not replace
+    /// verifying them.
+    ActiveOnly,
+    /// Also the statements that are not active, such as expired ones.
+    IncludeInactive,
 }
 
 impl SubjectStatementType {
@@ -36,33 +61,24 @@ impl SubjectStatementType {
 }
 
 impl TrustRegistryClient {
-    /// Fetches the statements (Trust Protocol 2.0) of one type the registry
-    /// holds for `subject`, following the registry's pagination. They are
-    /// returned as the raw JWT strings because callers need the original
-    /// string: to print it as-is, and to verify the signature over its exact
-    /// signing input.
+    /// Fetches all statements of one type about `subject`, as signed JWTs. The result is empty if
+    /// there are none. Idempotent.
     ///
-    /// The registry only returns statements it deems active, unless
-    /// `include_inactive` is set. A DID without statements yields an empty
-    /// `Vec`.
+    /// The statements are **not verified**, see
+    /// [Verify trust statements][crate::trust#verify-trust-statements].
     ///
-    /// Idempotent and **unauthenticated**: any verifier may read this
-    /// endpoint, and the client deliberately sends no `Authorization`
-    /// header. Safe to retry.
+    /// # Errors
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures or
-    ///   body-read failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response, including
-    ///   404; 429 and 5xx are retryable per [`RegistryError::is_retryable`].
-    /// - [`RegistryError::Json`] when a page is not a list of JWT strings.
-    /// - [`RegistryError::TooManyPages`] if the registry reports more than
-    ///   50 pages.
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if a page exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not a list of JWTs.
+    /// - [`RegistryError::TooManyPages`] if the registry reports more than 50 pages.
     pub async fn fetch_statements(
         &self,
         statement_type: SubjectStatementType,
         subject: &DID,
-        include_inactive: bool,
+        filter: StatementFilter,
     ) -> Result<Vec<String>, RegistryError> {
         let subject = subject.to_string();
         let span = tracing::debug_span!(
@@ -73,7 +89,7 @@ impl TrustRegistryClient {
         );
         async move {
             fetch_all_pages("trust statements", async |page_number| {
-                self.fetch_statement_page(statement_type, &subject, include_inactive, page_number)
+                self.fetch_statement_page(statement_type, &subject, filter, page_number)
                     .await
             })
             .await
@@ -82,20 +98,38 @@ impl TrustRegistryClient {
         .await
     }
 
-    /// Fetches the current protected issuance trust list (Trust Protocol 2.0) as
-    /// the raw JWT string. Idempotent and **unauthenticated**.
+    /// Fetches the list of the credential types that need an authorization to be issued, as a
+    /// signed JWT. Idempotent.
     ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
+    /// The list is **not verified**. Parse it as a [`ProtectedIssuanceTrustList`][list] and
+    /// verify it with [`TrustList::verify`][verify].
+    ///
+    /// [list]: swiyu_core::truststatement::ProtectedIssuanceTrustList
+    /// [verify]: swiyu_core::truststatement::TrustList::verify
+    ///
+    /// # Errors
+    ///
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
     /// - [`RegistryError::ResponseTooLarge`] if the list exceeds 1 MiB.
     pub async fn fetch_protected_issuance_trust_list(&self) -> Result<String, RegistryError> {
         self.fetch_trust_list(PROTECTED_ISSUANCE_TRUST_LIST_PATH)
             .await
     }
 
-    /// Fetches the current non-compliance trust list, like
-    /// [`fetch_protected_issuance_trust_list`][Self::fetch_protected_issuance_trust_list].
+    /// Fetches the list of the known bad actors, as a signed JWT. Idempotent.
+    ///
+    /// The list is **not verified**. Parse it as a [`NonComplianceTrustList`][list] and
+    /// verify it with [`TrustList::verify`][verify].
+    ///
+    /// [list]: swiyu_core::truststatement::NonComplianceTrustList
+    /// [verify]: swiyu_core::truststatement::TrustList::verify
+    ///
+    /// # Errors
+    ///
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if the list exceeds 1 MiB.
     pub async fn fetch_non_compliance_trust_list(&self) -> Result<String, RegistryError> {
         self.fetch_trust_list(NON_COMPLIANCE_TRUST_LIST_PATH).await
     }
@@ -120,13 +154,13 @@ impl TrustRegistryClient {
         &self,
         statement_type: SubjectStatementType,
         subject: &str,
-        include_inactive: bool,
+        filter: StatementFilter,
         page_number: u32,
     ) -> Result<ListPage<String>, RegistryError> {
         let endpoint = format!("{}{}", self.base_url, statement_type.path());
         let page_number = page_number.to_string();
         let mut query = vec![("sub", subject), ("page", page_number.as_str())];
-        if include_inactive {
+        if filter == StatementFilter::IncludeInactive {
             query.push(("filterActive", "false"));
         }
         let response = self
@@ -154,7 +188,7 @@ mod tests {
         "did:webvh:Qm123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:host.example.com:api:v1:did:abc";
 
     fn client(server: &MockServer) -> TrustRegistryClient {
-        TrustRegistryClient::with_http(server.uri(), reqwest::Client::new())
+        TrustRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn subject() -> DID {
@@ -190,7 +224,11 @@ mod tests {
         mount_page(&server, "0", page(&["jwt-one", "jwt-two"], 0, 1)).await;
 
         let statements = client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap();
         assert_eq!(statements, vec!["jwt-one", "jwt-two"]);
@@ -203,7 +241,11 @@ mod tests {
         mount_page(&server, "1", page(&["jwt-two"], 1, 2)).await;
 
         let statements = client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap();
         assert_eq!(statements, vec!["jwt-one", "jwt-two"]);
@@ -235,7 +277,7 @@ mod tests {
                 .await;
 
             let statements = client(&server)
-                .fetch_statements(statement_type, &subject(), false)
+                .fetch_statements(statement_type, &subject(), StatementFilter::ActiveOnly)
                 .await
                 .unwrap();
             assert_eq!(statements, vec!["jwt"]);
@@ -292,9 +334,12 @@ mod tests {
             .mount(&server)
             .await;
 
-        for (include_inactive, expected) in [(false, vec![]), (true, vec!["expired"])] {
+        for (filter, expected) in [
+            (StatementFilter::ActiveOnly, vec![]),
+            (StatementFilter::IncludeInactive, vec!["expired"]),
+        ] {
             let statements = client(&server)
-                .fetch_statements(SubjectStatementType::Identity, &subject(), include_inactive)
+                .fetch_statements(SubjectStatementType::Identity, &subject(), filter)
                 .await
                 .unwrap();
             assert_eq!(statements, expected);
@@ -307,7 +352,11 @@ mod tests {
         mount_page(&server, "0", page(&[], 0, 0)).await;
 
         let statements = client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap();
         assert!(statements.is_empty());
@@ -324,7 +373,11 @@ mod tests {
             .await;
 
         let error = client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -343,7 +396,11 @@ mod tests {
             .await;
 
         let error = client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap_err();
         assert!(matches!(error, RegistryError::Json { .. }));
@@ -360,7 +417,11 @@ mod tests {
             .await;
 
         let error = client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -376,7 +437,11 @@ mod tests {
         mount_page(&server, "0", page(&[], 0, 0)).await;
 
         client(&server)
-            .fetch_statements(SubjectStatementType::Identity, &subject(), false)
+            .fetch_statements(
+                SubjectStatementType::Identity,
+                &subject(),
+                StatementFilter::ActiveOnly,
+            )
             .await
             .unwrap();
 

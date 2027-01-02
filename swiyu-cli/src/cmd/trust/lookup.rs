@@ -7,7 +7,8 @@ use swiyu_core::truststatement::{
     CredentialQuery, IdentityTrustStatement, LocalizedText, TrustStatement,
     VerificationQueryPublicStatement,
 };
-use swiyu_registries::trust::TrustRegistryClient;
+use swiyu_registries::TrustRegistryClient;
+use swiyu_registries::trust::StatementFilter;
 
 use crate::cmd::block_on;
 use crate::keystore::{DIDTarget, KeyStore};
@@ -46,15 +47,19 @@ pub fn cmd_lookup(store: &KeyStore, args: LookupArgs) -> Result<LookupOutcome, L
         .trust_registry_url
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
     let did = store.resolve_did(&args.did)?;
-    let client = TrustRegistryClient::new(base_url)?;
+    let client = TrustRegistryClient::new(&base_url)?;
 
+    let filter = if args.include_inactive {
+        StatementFilter::IncludeInactive
+    } else {
+        StatementFilter::ActiveOnly
+    };
     let mut fetched = Vec::new();
     for &statement_type in StatementType::value_variants() {
         if !args.statement_types.is_empty() && !args.statement_types.contains(&statement_type) {
             continue;
         }
-        let mut jwts =
-            block_on(client.fetch_statements(statement_type.into(), &did, args.include_inactive))?;
+        let mut jwts = block_on(client.fetch_statements(statement_type.into(), &did, filter))?;
         if let Some(scope) = &args.scope
             && statement_type == StatementType::VerificationQuery
         {

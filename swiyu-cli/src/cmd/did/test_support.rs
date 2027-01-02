@@ -3,8 +3,7 @@
 use std::path::Path;
 
 use reqwest::Client;
-use swiyu_registries::common::AccessToken;
-use swiyu_registries::identifier::IdentifierRegistryClient;
+use swiyu_registries::{AccessToken, IdentifierRegistryClient};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -69,7 +68,7 @@ pub(crate) fn deactivate_did(store: &KeyStore, log_path: &Path) {
 pub(crate) fn connect_mock(
     registry_url: &str,
 ) -> Result<(IdentifierRegistryClient, AccessToken), SwiyuError> {
-    let client = IdentifierRegistryClient::with_http(registry_url.to_string(), Client::new());
+    let client = IdentifierRegistryClient::with_http(registry_url, Client::new())?;
     Ok((client, AccessToken::new("test-token".to_string())))
 }
 

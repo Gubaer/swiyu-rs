@@ -5,42 +5,45 @@ use tracing::Instrument;
 use tracing::field;
 
 use crate::common::{
-    AccessToken, ListPage, RegistryError, ensure_success, fetch_all_pages, read_json,
+    AccessToken, ListPage, RegistryError, check_id, ensure_success, fetch_all_pages, read_json,
 };
 use crate::identifier::IdentifierRegistryClient;
 
 const STATUS_NOT_INITIALIZED: &str = "NOT_INITIALIZED";
 
-/// One identifier entry (DID space) of a business partner, as listed by the
-/// registry.
+/// An identifier entry of a business partner. It holds at most one DID.
+///
+/// See the [module][crate::identifier] for an example.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct IdentifierEntry {
-    /// The entry's UUID, used as the path segment for
-    /// [`IdentifierRegistryClient::publish_log_entry`].
+    /// The id of the entry, for [`publish_log`][IdentifierRegistryClient::publish_log].
     pub id: String,
-    /// `NOT_INITIALIZED` until a DID log is uploaded, then `INITIALIZED`;
-    /// `USER_DEACTIVATED` once the DID is deactivated. A deactivated DID keeps
-    /// its entry, so the entry cannot take a new DID.
-    /// Kept as a string so an unknown future status does not break listing.
+    /// The status, as sent by the registry. Known values:
+    ///
+    /// - `NOT_INITIALIZED`: no DID log has been published yet.
+    /// - `INITIALIZED`: the entry holds a DID.
+    /// - `USER_DEACTIVATED`: the DID is deactivated. The entry cannot take a new one.
     pub status: String,
-    /// The DID published in this entry; `None` while no log is uploaded.
+    /// The DID in this entry, `None` before its log is published.
     pub did: Option<String>,
+    /// The description of the entry.
     pub description: Option<String>,
-    /// The public URL the DID log is served from (append `/did.jsonl`).
+    /// The public URL of the entry, from which the DID is derived. The DID log is served there, as
+    /// `did.jsonl`.
     pub identifier_registry_url: String,
-    /// ISO-8601 creation timestamp.
+    /// When the entry was created, as ISO 8601 timestamp.
     pub created_at: Option<String>,
 }
 
 impl IdentifierEntry {
-    /// Whether no DID log has been uploaded to this entry yet.
+    /// Whether the entry is free: no DID log has been published in it yet.
     pub fn is_not_initialized(&self) -> bool {
         self.status == STATUS_NOT_INITIALIZED
     }
 
-    /// Orders entries by creation time, oldest first; entries without a
-    /// timestamp come last.
+    /// Orders entries by creation time, the oldest first. Entries without a timestamp come last.
     pub fn cmp_by_creation(&self, other: &Self) -> Ordering {
         // ISO-8601 timestamps sort chronologically as strings.
         match (&self.created_at, &other.created_at) {
@@ -53,26 +56,16 @@ impl IdentifierEntry {
 }
 
 impl IdentifierRegistryClient {
-    /// Lists all identifier entries of `partner_id`, following the
-    /// registry's pagination.
+    /// Lists all identifier entries of the business partner. Idempotent.
     ///
-    /// The registry creates one entry automatically when a business
-    /// partner registers; further entries come from
-    /// [`IdentifierRegistryClient::allocate_did`].
+    /// # Errors
     ///
-    /// Sends `Authorization: Bearer <token>` from the supplied
-    /// [`AccessToken`](crate::common::AccessToken). The token is passed
-    /// per call rather than held on the client, so a single client can
-    /// serve every tenant in a multi-tenant process.
-    ///
-    /// Errors:
-    /// - [`RegistryError::Transport`] for network failures before a
-    ///   response is received.
-    /// - [`RegistryError::HttpStatus`] for any non-2xx response.
-    /// - [`RegistryError::Json`] if a page is not the expected JSON
-    ///   envelope.
-    /// - [`RegistryError::TooManyPages`] if the registry reports more than
-    ///   50 pages.
+    /// - [`RegistryError::InvalidId`] if `partner_id` contains characters that an id cannot have.
+    /// - [`RegistryError::Transport`] if the request cannot be sent or the response not be read.
+    /// - [`RegistryError::HttpStatus`] if the registry does not answer with a 2xx status.
+    /// - [`RegistryError::ResponseTooLarge`] if a page exceeds 1 MiB.
+    /// - [`RegistryError::Json`] if the response is not a list of entries.
+    /// - [`RegistryError::TooManyPages`] if the registry reports more than 50 pages.
     pub async fn list_identifier_entries(
         &self,
         token: &AccessToken,
@@ -84,6 +77,7 @@ impl IdentifierRegistryClient {
             status = field::Empty,
         );
         async move {
+            check_id("partner id", partner_id)?;
             fetch_all_pages("identifier entries", async |page_number| {
                 self.fetch_entry_page(token, partner_id, page_number).await
             })
@@ -132,7 +126,7 @@ mod tests {
         "/api/v1/identifier/business-entities/4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef/identifier/";
 
     fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(server.uri(), reqwest::Client::new())
+        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
     }
 
     fn token() -> AccessToken {

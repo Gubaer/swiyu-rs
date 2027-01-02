@@ -2,31 +2,26 @@
 name = "swiyu-registries"
 version = "0.6.0"
 edition = "2024"
+rust-version = "1.89"
+description = "Async HTTP clients for the registries of SWIYU, the trust infrastructure of the Swiss e-ID: publish and fetch DID logs and trust statements"
+repository = "https://github.com/Gubaer/swiyu-rs"
+readme = "README.md"
 license = "MIT"
-
-# Async HTTP clients for the SWIYU-operated registries (Identifier
-# Registry, and later Status Registry, Trust Registry). Pure-data
-# types continue to live in swiyu-core; this crate is the place that
-# pulls in reqwest and tokio.
-
-[features]
-default = ["identifier"]
-identifier = []
-status = []
-trust = []
+keywords = ["swiyu", "did", "webvh", "e-id", "ssi"]
+categories = ["api-bindings", "authentication"]
+exclude = ["/specs"]
 
 [dependencies]
-swiyu-core = { path = "../swiyu-core" }
+swiyu-core = { version = "0.8.0", path = "../swiyu-core" }
 reqwest = { version = "0.13.5", features = ["json", "query", "rustls"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros"] }
 tracing = "0.1"
 zeroize = "1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 wiremock = "0.6"
 
 [lints]
