@@ -147,16 +147,9 @@ impl TrustRegistryApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{token, trust_api_client};
     use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn client(server: &MockServer) -> TrustRegistryApiClient {
-        TrustRegistryApiClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
-    }
-
-    fn token() -> AccessToken {
-        AccessToken::new("test-token".to_string())
-    }
 
     #[tokio::test]
     async fn challenges_are_parsed() {
@@ -182,7 +175,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let challenges = client(&server)
+        let challenges = trust_api_client(&server)
             .fetch_onboarding_challenges(&token())
             .await
             .unwrap();
@@ -227,7 +220,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let submission = client(&server)
+        let submission = trust_api_client(&server)
             .submit_proofs_of_possession(&token(), &["jwt-1".into(), "jwt-2".into()])
             .await
             .unwrap();
@@ -246,7 +239,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
+        let error = trust_api_client(&server)
             .submit_proofs_of_possession(&token(), &["jwt".into()])
             .await
             .unwrap_err();
@@ -265,7 +258,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let error = client(&server)
+        let error = trust_api_client(&server)
             .fetch_onboarding_challenges(&token())
             .await
             .unwrap_err();
@@ -334,7 +327,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let challenges = client(&server)
+        let challenges = trust_api_client(&server)
             .fetch_onboarding_challenges(&token())
             .await
             .unwrap();

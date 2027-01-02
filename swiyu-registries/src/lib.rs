@@ -113,6 +113,9 @@ mod common;
 pub mod identifier;
 pub mod trust;
 
+#[cfg(test)]
+mod test_support;
+
 pub use common::{AccessToken, RegistryError};
 pub use identifier::IdentifierRegistryClient;
 pub use trust::{TrustRegistryApiClient, TrustRegistryClient};

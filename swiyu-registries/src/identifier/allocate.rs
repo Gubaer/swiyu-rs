@@ -108,20 +108,12 @@ fn extract_identifier(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PARTNER, identifier_client, token};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const PARTNER: &str = "4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef";
     const ENDPOINT: &str = "/api/v1/identifier/business-entities/4e1a7d46-b6dc-48fe-a2fd-56cbb68e7eef/identifier-entries";
     const UUID: &str = "fce949f2-32c4-4915-8b60-0ee2f705231d";
-
-    fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
-    }
-
-    fn token() -> AccessToken {
-        AccessToken::new("test-token".to_string())
-    }
 
     #[tokio::test]
     async fn happy_path_returns_allocation() {
@@ -138,7 +130,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let allocation = client(&server)
+        let allocation = identifier_client(&server)
             .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap();
@@ -150,7 +142,7 @@ mod tests {
     async fn an_id_that_would_change_the_path_is_not_sent() {
         let server = MockServer::start().await;
 
-        let error = client(&server)
+        let error = identifier_client(&server)
             .allocate_identifier_entry(&token(), "../../admin")
             .await
             .unwrap_err();
@@ -168,7 +160,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
@@ -194,7 +186,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
@@ -213,7 +205,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
@@ -236,7 +228,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();
@@ -253,7 +245,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = client(&server)
+        let err = identifier_client(&server)
             .allocate_identifier_entry(&token(), PARTNER)
             .await
             .unwrap_err();

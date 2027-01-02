@@ -39,14 +39,11 @@ impl IdentifierRegistryClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::identifier_client;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const ENDPOINT: &str = "/api/v1/did/fce949f2-32c4-4915-8b60-0ee2f705231d/did.jsonl";
-
-    fn client(server: &MockServer) -> IdentifierRegistryClient {
-        IdentifierRegistryClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
-    }
 
     // The wiremock-driven tests target `fetch_log_at_url` directly
     // because `fetch_log(&DID)` builds an `https://` URL out of the
@@ -66,7 +63,10 @@ mod tests {
             .await;
 
         let url = format!("{}{}", server.uri(), ENDPOINT);
-        let result = client(&server).fetch_log_at_url(&url).await.unwrap();
+        let result = identifier_client(&server)
+            .fetch_log_at_url(&url)
+            .await
+            .unwrap();
         assert_eq!(result, body);
     }
 
@@ -80,7 +80,10 @@ mod tests {
             .await;
 
         let url = format!("{}{}", server.uri(), ENDPOINT);
-        let err = client(&server).fetch_log_at_url(&url).await.unwrap_err();
+        let err = identifier_client(&server)
+            .fetch_log_at_url(&url)
+            .await
+            .unwrap_err();
         match &err {
             RegistryError::HttpStatus { status, body } => {
                 assert_eq!(*status, 404);
@@ -101,7 +104,10 @@ mod tests {
             .await;
 
         let url = format!("{}{}", server.uri(), ENDPOINT);
-        client(&server).fetch_log_at_url(&url).await.unwrap();
+        identifier_client(&server)
+            .fetch_log_at_url(&url)
+            .await
+            .unwrap();
 
         let received = server
             .received_requests()

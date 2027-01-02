@@ -261,18 +261,11 @@ async fn request_submission(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{token, trust_api_client};
     use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const ID: &str = "f8a8ced4-d11e-4a05-ac76-57f95eba36cd";
-
-    fn client(server: &MockServer) -> TrustRegistryApiClient {
-        TrustRegistryApiClient::with_http(&server.uri(), reqwest::Client::new()).unwrap()
-    }
-
-    fn token() -> AccessToken {
-        AccessToken::new("test-token".to_string())
-    }
 
     fn query() -> Value {
         json!({
@@ -334,7 +327,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let submission = client(&server)
+        let submission = trust_api_client(&server)
             .submit_vqps(&token(), &request())
             .await
             .unwrap();
@@ -361,7 +354,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let submission = client(&server)
+        let submission = trust_api_client(&server)
             .fetch_vqps_submission(&token(), ID)
             .await
             .unwrap();
@@ -381,7 +374,9 @@ mod tests {
             .respond_with(response)
             .mount(&server)
             .await;
-        client(&server).submit_vqps(&token(), &request()).await
+        trust_api_client(&server)
+            .submit_vqps(&token(), &request())
+            .await
     }
 
     #[tokio::test]
@@ -434,7 +429,7 @@ mod tests {
     async fn an_id_that_would_change_the_path_is_not_sent() {
         let server = MockServer::start().await;
 
-        let error = client(&server)
+        let error = trust_api_client(&server)
             .fetch_vqps_submission(&token(), "../other")
             .await
             .unwrap_err();
@@ -465,7 +460,7 @@ mod tests {
                 .await;
         }
 
-        let submissions = client(&server)
+        let submissions = trust_api_client(&server)
             .fetch_vqps_submissions(&token())
             .await
             .unwrap();
