@@ -7,6 +7,7 @@ All notable changes to `swiyu-core` are listed here. The format is based on [Kee
 ### Added
 
 - `CompactJwsError::UnsupportedCriticalExtension`.
+- `MultibaseError::TooLong`.
 - `PublicKeyMultibase` implements `From<&ed25519_dalek::VerifyingKey>`.
 
 ### Changed

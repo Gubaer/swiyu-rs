@@ -131,7 +131,7 @@ mod tests {
     fn verify(document: &Value, proof: &Value) {
         let mut config = proof.clone();
         config.as_object_mut().unwrap().remove("proofValue");
-        let signature = decode_base58btc(proof["proofValue"].as_str().unwrap()).unwrap();
+        let signature = decode_base58btc(proof["proofValue"].as_str().unwrap(), 89).unwrap();
         let signature = ed25519_dalek::Signature::from_bytes(&signature.try_into().unwrap());
         signing_key()
             .verifying_key()

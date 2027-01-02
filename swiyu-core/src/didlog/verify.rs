@@ -24,7 +24,8 @@ pub use crate::proof::ProofError;
 const CLOCK_TOLERANCE: Duration = Duration::minutes(5);
 
 // The longest encoding of an Ed25519 signature: `z` and 88 base58 characters for 64 bytes. An
-// Ed25519 key is shorter.
+// Ed25519 key is shorter. The entry hash does not cover the proof, so anyone who can change the log
+// could put a much longer text there.
 const MAX_MULTIBASE_LENGTH: usize = 89;
 
 /// The rule of did:webvh 1.0 or of the Swiss profile that a DID log breaks, see [`DIDLog::verify`].
@@ -558,17 +559,16 @@ fn verify_proof(
         });
     }
 
-    check_multibase_length(entry_index, "the key of verificationMethod", &multikey)?;
-    let verifying_key = PublicKeyMultibase::from_str(&multikey)
-        .and_then(|multibase| VerifyingKey::try_from(&multibase))
+    let verifying_key = decode_base58btc(&multikey, MAX_MULTIBASE_LENGTH)
+        .map_err(DIDDocError::Multibase)
+        .and_then(|key| VerifyingKey::try_from(&PublicKeyMultibase::new(key)))
         .map_err(|source| InvalidProofKey {
             entry: entry_index,
             source,
         })?;
 
     let proof_value = proof::string_field(proof, "proofValue").map_err(invalid_proof)?;
-    check_multibase_length(entry_index, "proofValue", &proof_value)?;
-    let signature_bytes = decode_base58btc(&proof_value)
+    let signature_bytes = decode_base58btc(&proof_value, MAX_MULTIBASE_LENGTH)
         .map_err(|source| invalid_proof(ProofError::InvalidProofValue(source)))?;
     let signature = Signature::from_slice(&signature_bytes).map_err(|_| MalformedProof {
         entry: entry_index,
@@ -590,26 +590,6 @@ fn verify_proof(
     Ok(())
 }
 
-// Decoding base58 takes quadratic time: minutes for a text as long as the largest accepted log. The
-// entry hash does not cover the proof, so anyone who can change the log could put such a text
-// there.
-fn check_multibase_length(
-    entry_index: usize,
-    field: &str,
-    text: &str,
-) -> Result<(), DIDLogVerifyError> {
-    if text.len() > MAX_MULTIBASE_LENGTH {
-        return Err(DIDLogVerifyError::MalformedProof {
-            entry: entry_index,
-            message: format!(
-                "{field} has {} characters, at most {MAX_MULTIBASE_LENGTH} are possible",
-                text.len()
-            ),
-        });
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use ed25519_dalek::{Signer, SigningKey};
@@ -617,7 +597,7 @@ mod tests {
 
     use super::*;
     use crate::didlog::entry_edits::{finish_genesis_entry, finish_update_entry};
-    use crate::multibase::encode_base58btc;
+    use crate::multibase::{MultibaseError, encode_base58btc};
     use crate::test_support::p256_public_key;
 
     // A 2-entry log (genesis plus one rotation of all keys) created by
@@ -721,7 +701,13 @@ mod tests {
             .verify(&valid_did())
             .unwrap_err();
         assert!(
-            matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
+            matches!(
+                error,
+                DIDLogVerifyError::InvalidProof {
+                    entry: 0,
+                    source: ProofError::InvalidProofValue(MultibaseError::TooLong { .. })
+                }
+            ),
             "got {error:?}"
         );
     }
@@ -1381,7 +1367,13 @@ mod tests {
         let did = placeholder_did().with_scid(scid).unwrap();
         let error = verify_genesis(&entry, &did).unwrap_err();
         assert!(
-            matches!(error, DIDLogVerifyError::MalformedProof { entry: 0, .. }),
+            matches!(
+                error,
+                DIDLogVerifyError::InvalidProofKey {
+                    entry: 0,
+                    source: DIDDocError::Multibase(MultibaseError::TooLong { .. })
+                }
+            ),
             "got {error:?}"
         );
     }
