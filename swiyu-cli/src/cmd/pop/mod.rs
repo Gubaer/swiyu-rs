@@ -61,7 +61,7 @@ pub(crate) fn create_pop_jwt(
     let payload = json!({
         "iss": entry.did().to_string(),
         "iat": now,
-        "exp": now + ttl.get(),
+        "exp": now.saturating_add(ttl.get()),
         "nonce": nonce,
     });
     Ok(signer.sign_compact(&kid, &payload))

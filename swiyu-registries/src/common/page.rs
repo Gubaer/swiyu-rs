@@ -24,7 +24,7 @@ pub(crate) struct PageInfo {
 impl PageInfo {
     // An empty list reports zero pages, hence `>=`.
     pub(crate) fn is_last(&self) -> bool {
-        self.number + 1 >= self.total_pages
+        self.number.saturating_add(1) >= self.total_pages
     }
 }
 
@@ -77,6 +77,11 @@ mod tests {
     #[test]
     fn empty_list_has_no_further_page() {
         assert!(page(0, 0).is_last());
+    }
+
+    #[test]
+    fn highest_page_number_does_not_overflow() {
+        assert!(page(u32::MAX, 1).is_last());
     }
 
     #[tokio::test]

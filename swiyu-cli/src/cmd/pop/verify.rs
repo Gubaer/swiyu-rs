@@ -610,6 +610,20 @@ mod tests {
     }
 
     #[test]
+    fn highest_lifetime_does_not_overflow() {
+        let (_dir, store, log_path, entry) = make_real_did();
+        let jwt = produce_jwt(
+            &store,
+            &entry,
+            Some(&log_path),
+            KeyRole::Assertion,
+            "nonce",
+            u64::MAX,
+        );
+        cmd_verify_pop(&store, args(&jwt)).expect("must verify");
+    }
+
+    #[test]
     fn p256_roundtrip_authentication_role() {
         let (_dir, store, log_path, entry) = make_real_did();
         let jwt = produce_jwt(

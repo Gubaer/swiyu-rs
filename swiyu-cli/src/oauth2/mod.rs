@@ -146,7 +146,7 @@ async fn access_token_via_cache(
             seed_sha256,
             refresh_token: rotated_refresh_token,
             access_token: response.access_token.to_string(),
-            access_token_expires_at: now + response.expires_in.unwrap_or(0),
+            access_token_expires_at: now.saturating_add(response.expires_in.unwrap_or(0)),
         },
     );
     // The access token is good for this run even if saving fails, so report the
@@ -208,6 +208,31 @@ mod tests {
     async fn first_run_uses_bootstrap_and_caches_rotated_token() {
         let server = MockServer::start().await;
         mount_grant(&server, "seed", "rotated-1", 1).await;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("tokens.json");
+
+        access_token_via_cache(&credentials(server.uri(), "seed"), &path, NOW)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            cached_refresh_token(&path, "seed").as_deref(),
+            Some("rotated-1")
+        );
+    }
+
+    // The refresh token that was sent is used up, so the rotated one must be saved in any case.
+    #[tokio::test]
+    async fn excessive_lifetime_does_not_lose_the_rotated_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "access",
+                "refresh_token": "rotated-1",
+                "expires_in": u64::MAX,
+            })))
+            .mount(&server)
+            .await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("tokens.json");
 

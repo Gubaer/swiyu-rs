@@ -17,8 +17,9 @@ pub(crate) fn now() -> u64 {
 // (e.g. `2026-04-29T18:23:00Z`). Falls back to the raw integer rendered as a
 // string if the timestamp is out of range.
 pub(crate) fn iso8601(unix_secs: u64) -> String {
-    OffsetDateTime::from_unix_timestamp(unix_secs as i64)
+    i64::try_from(unix_secs)
         .ok()
+        .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs).ok())
         .and_then(|time| time.format(&Rfc3339).ok())
         .unwrap_or_else(|| unix_secs.to_string())
 }
@@ -37,5 +38,6 @@ mod tests {
     fn iso8601_falls_back_to_the_number_when_out_of_range() {
         // One second after the year 9999.
         assert_eq!(iso8601(253_402_300_800), "253402300800");
+        assert_eq!(iso8601(u64::MAX), u64::MAX.to_string());
     }
 }
