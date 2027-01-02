@@ -251,13 +251,24 @@ pub(crate) fn sign(signing_input: &str, key: &SigningKey) -> Vec<u8> {
 }
 
 pub(crate) fn signed_statement(status_list_url: &str, key: &SigningKey) -> IdentityTrustStatement {
+    build_signed_identity_statement_jwt(SUBJECT, status_list_url, key)
+        .parse()
+        .unwrap()
+}
+
+// Like `build_identity_statement_jwt`, but signed with `key`.
+pub(crate) fn build_signed_identity_statement_jwt(
+    subject: &str,
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
     let overrides = json!({
         "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } }
     });
-    let jwt = build_identity_statement_jwt(SUBJECT, overrides);
+    let jwt = build_identity_statement_jwt(subject, overrides);
     let (signing_input, _junk_signature) = jwt.rsplit_once('.').unwrap();
     let signature = URL_SAFE_NO_PAD.encode(sign(signing_input, key));
-    format!("{signing_input}.{signature}").parse().unwrap()
+    format!("{signing_input}.{signature}")
 }
 
 pub(crate) fn status_list_header() -> Value {
