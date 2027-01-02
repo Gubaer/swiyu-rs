@@ -123,9 +123,9 @@ pub(crate) fn write_log(
 
 // Recovery path when a registry publish fails and there is no local log file
 // to retry from.
-pub(crate) fn write_pending_log(content: &str) -> Result<PathBuf, WriteLogError> {
+pub(crate) fn write_pending_log(directory: &Path, content: &str) -> Result<PathBuf, WriteLogError> {
     for n in 1..=MAX_PENDING_INDEX {
-        let path = PathBuf::from(format!("did-pending-{n}.jsonl"));
+        let path = directory.join(format!("did-pending-{n}.jsonl"));
         if path.exists() {
             continue;
         }
@@ -200,5 +200,29 @@ mod tests {
     #[test]
     fn log_without_out_and_source_is_not_written() {
         assert_eq!(write_log("content", None, None, false).unwrap(), None);
+    }
+
+    #[test]
+    fn pending_log_gets_the_first_free_name_and_overwrites_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = write_pending_log(directory.path(), "first").unwrap();
+        let second = write_pending_log(directory.path(), "second").unwrap();
+
+        assert_eq!(first, directory.path().join("did-pending-1.jsonl"));
+        assert_eq!(second, directory.path().join("did-pending-2.jsonl"));
+        assert_eq!(fs::read_to_string(&first).unwrap(), "first");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "second");
+    }
+
+    #[test]
+    fn pending_log_is_refused_if_every_name_is_taken() {
+        let directory = tempfile::tempdir().unwrap();
+        for n in 1..=MAX_PENDING_INDEX {
+            fs::write(directory.path().join(format!("did-pending-{n}.jsonl")), "").unwrap();
+        }
+        assert!(matches!(
+            write_pending_log(directory.path(), "content"),
+            Err(WriteLogError::PendingExhausted { .. })
+        ));
     }
 }

@@ -214,6 +214,8 @@ pub(super) struct LogUpdate {
     publish_target: Option<PublishTarget>,
     out: Option<PathBuf>,
     force: bool,
+    // Where the log goes if the upload fails and it is in no other file.
+    fallback_directory: PathBuf,
 }
 
 impl LogUpdate {
@@ -276,6 +278,8 @@ impl LogUpdate {
             publish_target,
             out: args.out,
             force: args.force,
+            // The current directory. Empty, so that messages show the bare file name.
+            fallback_directory: PathBuf::new(),
         })
     }
 
@@ -399,7 +403,7 @@ impl LogUpdate {
                 },
                 None => LogUpdateError::PublishFailedPending {
                     source,
-                    path: file::write_pending_log(&text)?,
+                    path: file::write_pending_log(&self.fallback_directory, &text)?,
                 },
             });
         }
@@ -409,10 +413,14 @@ impl LogUpdate {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{local_update_args, store_and_log_path, store_with_did};
+    use super::test_support::{
+        connect_mock, local_update_args, mock_registry, publishing_update_args, store_and_log_path,
+        store_with_did, uploaded_log,
+    };
     use super::*;
     use std::fs;
     use std::str::FromStr;
+    use swiyu_core::didlog::DIDLog;
 
     #[test]
     fn update_that_would_be_discarded_is_refused() {
@@ -469,5 +477,37 @@ mod tests {
             LogUpdate::prepare(&other_store, local_update_args(&log_path)),
             Err(LogUpdateError::KeyStoreMiss(_))
         ));
+    }
+
+    #[test]
+    fn a_log_that_is_in_no_file_is_kept_if_the_upload_fails() {
+        let (directory, store, log_path) = store_with_did();
+        let server = mock_registry(500);
+        let args = publishing_update_args(&log_path, server.uri());
+        let mut update = LogUpdate::prepare(&store, args).unwrap();
+        // As if the log had been fetched with --did, which needs HTTPS.
+        update.source_path = None;
+        update.fallback_directory = directory.path().to_path_buf();
+        let signing_key = update
+            .key_store_entry()
+            .load_eddsa(KeyRole::Authorized, None)
+            .unwrap();
+        update.deactivate(&signing_key).unwrap();
+        update.save().unwrap();
+
+        let Err(LogUpdateError::PublishFailedPending { path, .. }) = update.publish(connect_mock)
+        else {
+            panic!("the upload must fail and name the fallback file");
+        };
+
+        assert_eq!(path, directory.path().join("did-pending-1.jsonl"));
+        let kept = fs::read_to_string(&path).unwrap();
+        assert_eq!(kept.trim_end(), uploaded_log(&server));
+        let log = kept
+            .parse::<DIDLog>()
+            .unwrap()
+            .verify(update.did())
+            .unwrap();
+        assert!(log.is_deactivated());
     }
 }

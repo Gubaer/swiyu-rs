@@ -13,6 +13,10 @@ name = "swiyu-cli"
 path = "src/main.rs"
 required-features = ["cli"]
 
+[[test]]
+name = "cli"
+required-features = ["cli"]
+
 [features]
 default = ["cli"]
 # Everything the `swiyu-cli` binary needs beyond the key store / crypto core:

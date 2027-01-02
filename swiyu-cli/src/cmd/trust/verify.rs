@@ -73,7 +73,11 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
         (None, None) => None,
     };
     match (jwt, did) {
-        (Some(jwt), did) => verify_jwt(jwt.trim(), did.as_ref(), &args),
+        (Some(jwt), did) => {
+            let mut context = VerifyContext::new(http::https_client()?);
+            let now = unix_time::now();
+            verify_jwt(jwt.trim(), did.as_ref(), &args, now, &mut context)
+        }
         (None, Some(did)) => verify_did(&did, &args),
         (None, None) => Err(TrustError::NothingToVerify),
     }
@@ -189,6 +193,8 @@ fn verify_jwt(
     jwt: &str,
     subject: Option<&DID>,
     args: &VerifyArgs,
+    now: u64,
+    context: &mut VerifyContext,
 ) -> Result<VerifyOutcome, VerifyError> {
     let statement: TrustStatement = match jwt.parse() {
         Ok(statement) => statement,
@@ -198,19 +204,12 @@ fn verify_jwt(
             if subject.is_some() {
                 return Err(TrustError::ListHasNoSubject);
             }
-            return verify_list(&list, args);
+            return verify_list(&list, args, now, context);
         }
         Err(error) => return Err(TrustError::Jwt(error)),
     };
     let expected_issuer = args.expected_issuer((&statement).into())?;
-    let mut context = VerifyContext::new(http::https_client()?);
-    let report = verify_one(
-        &statement,
-        expected_issuer,
-        subject,
-        unix_time::now(),
-        &mut context,
-    )?;
+    let report = verify_one(&statement, expected_issuer, subject, now, context)?;
 
     println!("Expected issuer:      {expected_issuer}");
     println!();
@@ -225,10 +224,14 @@ fn verify_jwt(
     }
 }
 
-fn verify_list(list: &TrustList, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError> {
+fn verify_list(
+    list: &TrustList,
+    args: &VerifyArgs,
+    now: u64,
+    context: &mut VerifyContext,
+) -> Result<VerifyOutcome, VerifyError> {
     let trust_issuer = args.expected_issuer(StatementType::Identity)?;
-    let mut context = VerifyContext::new(http::https_client()?);
-    let checks = check_list(list, trust_issuer, unix_time::now(), &mut context)?;
+    let checks = check_list(list, trust_issuer, now, context)?;
 
     println!("Expected issuer:      {trust_issuer}");
     println!();
@@ -1124,9 +1127,8 @@ mod tests {
         }
     }
 
-    // The list names another issuer than expected, so nothing is fetched.
     #[test]
-    fn a_trust_list_can_be_verified_as_jwt() {
+    fn a_trust_list_is_not_about_a_did() {
         let key = generate_ecdsa_key_pair().0;
         let mut args = verify_args();
         args.jwt = Some(build_non_compliance_list_jwt(
@@ -1134,14 +1136,7 @@ mod tests {
             "https://status.example.com/1.jwt",
             &key,
         ));
-        args.trust_issuer = Some(did(OTHER_ISSUER));
-        assert!(matches!(
-            verify_jwt(args.jwt.as_deref().unwrap(), Some(&did(SUBJECT)), &args),
-            Err(TrustError::ListHasNoSubject)
-        ));
-
-        args.did = None;
-        assert_eq!(run(args).unwrap(), VerifyOutcome::Untrusted);
+        assert!(matches!(run(args), Err(TrustError::ListHasNoSubject)));
     }
 
     #[test]
@@ -1409,5 +1404,78 @@ mod tests {
             verify_subject(&without_list, &mut context, load_did_log),
             Err(TrustError::List { .. })
         ));
+    }
+
+    fn verify_single_jwt(
+        jwt: &str,
+        subject: Option<&DID>,
+        context: &mut VerifyContext,
+    ) -> VerifyOutcome {
+        verify_jwt(jwt, subject, &verify_args(), NOW, context).unwrap()
+    }
+
+    // Each untrusted case differs from a trusted one in a single point.
+    #[test]
+    fn a_single_statement_is_trusted_only_if_every_check_passes() {
+        let (key, mut context) = trusted_issuer();
+        let status_list = serve_status_list(StatusValue::Valid, &key);
+        let revoked_list = serve_status_list(StatusValue::Revoked, &key);
+        let forger = generate_ecdsa_key_pair().0;
+        let url = status_list.uri();
+        let identity = build_signed_identity_statement_jwt(SUBJECT, &url, &key);
+        let query = build_verification_query_jwt("age", json!({}), &key);
+        let forged = build_signed_identity_statement_jwt(SUBJECT, &url, &forger);
+        let revoked = build_signed_identity_statement_jwt(SUBJECT, &revoked_list.uri(), &key);
+        let expired = build_verification_query_jwt("age", json!({ "exp": NOW - 1 }), &key);
+        let subject = did(SUBJECT);
+        let other_subject = did(OTHER_SUBJECT);
+
+        for (jwt, subject) in [
+            (&identity, None),
+            (&identity, Some(&subject)),
+            (&query, None),
+        ] {
+            assert_eq!(
+                verify_single_jwt(jwt, subject, &mut context),
+                VerifyOutcome::Trusted,
+                "{jwt}"
+            );
+        }
+        for (jwt, subject) in [
+            (&identity, Some(&other_subject)),
+            (&forged, None),
+            (&revoked, None),
+            (&expired, None),
+        ] {
+            assert_eq!(
+                verify_single_jwt(jwt, subject, &mut context),
+                VerifyOutcome::Untrusted,
+                "{jwt}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_trust_list_is_trusted_only_if_every_check_passes() {
+        let (key, mut context) = trusted_issuer();
+        let status_list = serve_status_list(StatusValue::Valid, &key);
+        let revoked_list = serve_status_list(StatusValue::Revoked, &key);
+        let forger = generate_ecdsa_key_pair().0;
+        let url = status_list.uri();
+        let valid = build_non_compliance_list_jwt(&[OTHER_SUBJECT], &url, &key);
+        let forged = build_non_compliance_list_jwt(&[OTHER_SUBJECT], &url, &forger);
+        let revoked = build_non_compliance_list_jwt(&[OTHER_SUBJECT], &revoked_list.uri(), &key);
+
+        for (jwt, expected_outcome) in [
+            (&valid, VerifyOutcome::Trusted),
+            (&forged, VerifyOutcome::Untrusted),
+            (&revoked, VerifyOutcome::Untrusted),
+        ] {
+            assert_eq!(
+                verify_single_jwt(jwt, None, &mut context),
+                expected_outcome,
+                "{jwt}"
+            );
+        }
     }
 }
