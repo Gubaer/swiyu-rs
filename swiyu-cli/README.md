@@ -303,6 +303,40 @@ swiyu-cli trust vqps submissions
 
 A published vqPS is public and cannot be revoked; it only expires.
 
+## Smoke test
+
+[`smoke-test.py`](./smoke-test.py) runs the real program against the SWIYU Sandbox, whereas the unit tests use simulated registries. It prints one line per check and exits with `0` if no check failed, otherwise with `1`. It needs Python 3.11 or newer and no other packages; [uv][uv-installation] provides a suitable Python if there is none.
+
+Without options, it runs the commands that only read public data. They need no login and no configuration:
+
+```sh
+cargo build -p swiyu-cli
+
+# with uv
+uv run swiyu-cli/smoke-test.py
+
+# or without uv
+python3 swiyu-cli/smoke-test.py
+```
+
+With `--lifecycle`, it also logs in, creates a DID, rotates its keys and deactivates it. This needs `SWIYU_PARTNER_ID` and the API credentials (see [Configuration](#configuration)):
+
+```sh
+# with uv, which loads the .env file
+uv run --env-file swiyu-cli/.env swiyu-cli/smoke-test.py --lifecycle
+
+# or without uv: the script does not read .env files itself
+set -a; source swiyu-cli/.env; set +a
+python3 swiyu-cli/smoke-test.py --lifecycle
+```
+
+> [!CAUTION]
+> Every run with `--lifecycle` uses up one DID space of the business partner for good.
+
+The smoke test uses a temporary key store, so yours stays untouched, but your normal token cache. If it is interrupted or a check fails, it still tries to deactivate the DID. If that fails, it keeps the temporary key store and prints the commands to deactivate the DID by hand.
+
+`--swiyu-cli PATH` tests another program than the one in `target/debug`. `--help` lists all options.
+
 ## Configuration
 
 See [`.env.example`](./.env.example).
@@ -324,3 +358,4 @@ was cross-checked against it during development.
 [swiyu-did-toolbox]: https://github.com/swiyu-admin-ch/didtoolbox-java
 [swiyu]: https://www.eid.admin.ch/
 [direnv]: https://direnv.net/
+[uv-installation]: https://docs.astral.sh/uv/getting-started/installation/
