@@ -79,18 +79,41 @@ pub fn cmd_verify(store: &KeyStore, args: VerifyArgs) -> Result<VerifyOutcome, V
     }
 }
 
-// Verifies everything the trust registry says about `did`. Of the statements, only the identity
-// trust statements decide whether the entity is trusted: the others say what it asks for or may do,
-// not who it is.
 fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError> {
     let base_url = args
         .trust_registry_url
         .as_ref()
         .ok_or(TrustError::TrustRegistryUrlMissing)?;
+    let client = TrustRegistryClient::new(base_url)?;
+    let mut context = VerifyContext::new(http::https_client()?);
+    let load_did_log = |did: &DID| PersistedDIDLog::load_verified(DIDLogSource::Did(did.clone()));
+    verify_statements_about(
+        did,
+        args,
+        &client,
+        &mut context,
+        unix_time::now(),
+        load_did_log,
+    )
+}
+
+// Verifies everything the trust registry says about `did`. Of the statements, only the identity
+// trust statements decide whether the entity is trusted: the others say what it asks for or may do,
+// not who it is.
+//
+// `load_did_log` loads the log of `did`. It is a parameter because the real one fetches the log
+// over HTTPS, which tests cannot do.
+fn verify_statements_about(
+    did: &DID,
+    args: &VerifyArgs,
+    client: &TrustRegistryClient,
+    context: &mut VerifyContext,
+    now: u64,
+    load_did_log: impl Fn(&DID) -> Result<VerifiedDIDLog, LogError>,
+) -> Result<VerifyOutcome, VerifyError> {
     let trust_issuer = args.expected_issuer(StatementType::Identity)?;
     let transparency_issuer = args.expected_issuer(StatementType::VerificationQuery)?;
 
-    let client = TrustRegistryClient::new(base_url)?;
     let mut statements = Vec::new();
     for &statement_type in StatementType::value_variants() {
         let jwts = block_on(client.fetch_statements(
@@ -105,12 +128,9 @@ fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError
     let did_status_check = if statements.is_empty() {
         None
     } else {
-        let subject_log = PersistedDIDLog::load_verified(DIDLogSource::Did(did.clone()));
-        Some(check_did_status(did, subject_log)?)
+        Some(check_did_status(did, load_did_log(did))?)
     };
 
-    let mut context = VerifyContext::new(http::https_client()?);
-    let now = unix_time::now();
     let mut reports = Vec::with_capacity(statements.len());
     for statement in &statements {
         let expected_issuer = args.expected_issuer(statement.into())?;
@@ -119,14 +139,13 @@ fn verify_did(did: &DID, args: &VerifyArgs) -> Result<VerifyOutcome, VerifyError
             expected_issuer,
             Some(did),
             now,
-            &mut context,
+            context,
         )?);
     }
 
-    let non_compliance_list = fetch_non_compliance_list(&client)?;
-    let compliance_check =
-        check_compliance(did, &non_compliance_list, trust_issuer, now, &mut context)?;
-    let protected_types = protected_types(&client, &reports, trust_issuer, now, &mut context);
+    let non_compliance_list = fetch_non_compliance_list(client)?;
+    let compliance_check = check_compliance(did, &non_compliance_list, trust_issuer, now, context)?;
+    let protected_types = protected_types(client, &reports, trust_issuer, now, context);
 
     println!("Trust registry statements for {did}");
     println!("Trust issuer:         {trust_issuer}");
@@ -663,8 +682,9 @@ mod tests {
     use super::super::test_support::{
         ISSUER, NOW, OTHER_ISSUER, OTHER_SUBJECT, SUBJECT, build_identity_statement_jwt,
         build_issuance_authorization_jwt, build_non_compliance_list_jwt,
-        build_verification_authorization_jwt, build_verification_query_jwt, did, issuer_update_key,
-        serve, serve_status_list, signed_statement, statement, trusted_issuer,
+        build_signed_identity_statement_jwt, build_verification_authorization_jwt,
+        build_verification_query_jwt, did, issuer_update_key, serve, serve_status_list,
+        signed_statement, statement, trusted_issuer,
     };
     use super::*;
     use crate::cmd::http::FetchError;
@@ -676,7 +696,8 @@ mod tests {
     use swiyu_core::didlog::DIDLogVerifyError;
     use swiyu_core::statuslist::StatusValue;
     use swiyu_registries::RegistryError;
-    use wiremock::ResponseTemplate;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     // Bitstring slot-reading is exhaustively covered by `swiyu_core::statuslist`'s
     // unit tests; we don't duplicate that surface here.
@@ -1243,6 +1264,150 @@ mod tests {
         assert!(matches!(
             run(args),
             Err(TrustError::Registry(RegistryError::InvalidBaseUrl { .. }))
+        ));
+    }
+
+    const IDENTITY_PATH: &str = "/api/v2/identity-trust-statement/";
+    const QUERY_PATH: &str = "/api/v2/verification-query-public-statement/";
+
+    // A trust registry that has this non-compliance trust list and, if given, the statement about
+    // `SUBJECT` at the endpoint for its type.
+    fn trust_registry(statement: Option<(&str, &str)>, non_compliance_list: &str) -> MockServer {
+        let server = block_on(MockServer::start());
+        for endpoint in [
+            IDENTITY_PATH,
+            QUERY_PATH,
+            "/api/v2/protected-verification-authorization-trust-statement/",
+            "/api/v2/protected-issuance-authorization-trust-statement/",
+        ] {
+            let jwts = match statement {
+                Some((statement_endpoint, jwt)) if statement_endpoint == endpoint => vec![jwt],
+                _ => vec![],
+            };
+            let page = json!({ "content": jwts, "page": { "number": 0, "totalPages": 1 } });
+            let mock = Mock::given(method("GET"))
+                .and(path(endpoint))
+                .and(query_param("sub", SUBJECT))
+                .respond_with(ResponseTemplate::new(200).set_body_json(page));
+            block_on(mock.mount(&server));
+        }
+        let mock = Mock::given(method("GET"))
+            .and(path("/api/v2/non-compliance-trust-list"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(non_compliance_list));
+        block_on(mock.mount(&server));
+        server
+    }
+
+    fn verify_subject(
+        registry: &MockServer,
+        context: &mut VerifyContext,
+        load_did_log: impl Fn(&DID) -> Result<VerifiedDIDLog, LogError>,
+    ) -> Result<VerifyOutcome, VerifyError> {
+        let client =
+            TrustRegistryClient::with_http(&registry.uri(), reqwest::Client::new()).unwrap();
+        verify_statements_about(
+            &did(SUBJECT),
+            &verify_args(),
+            &client,
+            context,
+            NOW,
+            load_did_log,
+        )
+    }
+
+    // `SUBJECT` has no DID log of its own. That of `ISSUER` stands in for it, because only its
+    // status matters.
+    fn subject_log(requested: &DID, is_deactivated: bool) -> Result<VerifiedDIDLog, LogError> {
+        assert_eq!(*requested, did(SUBJECT));
+        let (_key, context) = trusted_issuer();
+        let mut log = context.issuer_logs[&did(ISSUER)].clone();
+        if is_deactivated {
+            log.deactivate(&issuer_update_key()).unwrap();
+        }
+        Ok(log)
+    }
+
+    // Each untrusted case differs from the trusted one in a single point.
+    #[test]
+    fn a_did_is_trusted_only_if_nothing_speaks_against_it() {
+        let (key, mut context) = trusted_issuer();
+        let status_list = serve_status_list(StatusValue::Valid, &key);
+        let url = status_list.uri();
+        let forger = generate_ecdsa_key_pair().0;
+
+        let identity = build_signed_identity_statement_jwt(SUBJECT, &url, &key);
+        let forged = build_signed_identity_statement_jwt(SUBJECT, &url, &forger);
+        let about_another_did = build_signed_identity_statement_jwt(OTHER_SUBJECT, &url, &key);
+        let query = build_verification_query_jwt("age", json!({}), &key);
+        let other_did_listed = build_non_compliance_list_jwt(&[OTHER_SUBJECT], &url, &key);
+        let subject_listed = build_non_compliance_list_jwt(&[SUBJECT], &url, &key);
+
+        let mut outcome = |statement: (&str, &str), list: &str, is_deactivated: bool| {
+            let registry = trust_registry(Some(statement), list);
+            let load_did_log = |requested: &DID| subject_log(requested, is_deactivated);
+            verify_subject(&registry, &mut context, load_did_log).unwrap()
+        };
+
+        assert_eq!(
+            outcome((IDENTITY_PATH, &identity), &other_did_listed, false),
+            VerifyOutcome::Trusted
+        );
+        assert_eq!(
+            outcome((IDENTITY_PATH, &identity), &other_did_listed, true),
+            VerifyOutcome::Untrusted
+        );
+        assert_eq!(
+            outcome((IDENTITY_PATH, &identity), &subject_listed, false),
+            VerifyOutcome::Untrusted
+        );
+        for (endpoint, jwt) in [
+            (IDENTITY_PATH, &forged),
+            (IDENTITY_PATH, &about_another_did),
+            (QUERY_PATH, &query),
+        ] {
+            assert_eq!(
+                outcome((endpoint, jwt), &other_did_listed, false),
+                VerifyOutcome::Untrusted,
+                "{jwt}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_did_without_statements_is_untrusted_and_its_log_is_not_loaded() {
+        let (key, mut context) = trusted_issuer();
+        let status_list = serve_status_list(StatusValue::Valid, &key);
+        let list = build_non_compliance_list_jwt(&[], &status_list.uri(), &key);
+        let registry = trust_registry(None, &list);
+
+        let outcome = verify_subject(&registry, &mut context, |_| {
+            panic!("the DID log is not needed")
+        });
+
+        assert_eq!(outcome.unwrap(), VerifyOutcome::Untrusted);
+    }
+
+    // "Untrusted" would be a statement about the DID, although the registry did not answer.
+    #[test]
+    fn missing_answers_are_errors_not_verdicts() {
+        let (key, mut context) = trusted_issuer();
+        let load_did_log = |requested: &DID| subject_log(requested, false);
+
+        let unavailable = serve(ResponseTemplate::new(503), 1);
+        assert!(matches!(
+            verify_subject(&unavailable, &mut context, load_did_log),
+            Err(TrustError::Registry(RegistryError::HttpStatus {
+                status: 503,
+                ..
+            }))
+        ));
+
+        let status_list = serve_status_list(StatusValue::Valid, &key);
+        let identity = build_signed_identity_statement_jwt(SUBJECT, &status_list.uri(), &key);
+        let without_list = trust_registry(Some((IDENTITY_PATH, &identity)), "");
+        assert!(matches!(
+            verify_subject(&without_list, &mut context, load_did_log),
+            Err(TrustError::List { .. })
         ));
     }
 }

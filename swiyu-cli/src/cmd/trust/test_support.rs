@@ -253,12 +253,22 @@ pub(crate) fn trusted_issuer() -> (SigningKey, VerifyContext) {
 }
 
 pub(crate) fn signed_statement(status_list_url: &str, key: &SigningKey) -> IdentityTrustStatement {
+    build_signed_identity_statement_jwt(SUBJECT, status_list_url, key)
+        .parse()
+        .unwrap()
+}
+
+// Like `build_identity_statement_jwt`, but signed with `key` and with the status list at
+// `status_list_url`.
+pub(crate) fn build_signed_identity_statement_jwt(
+    subject: &str,
+    status_list_url: &str,
+    key: &SigningKey,
+) -> String {
     let overrides = json!({
         "status": { "status_list": { "idx": STATUS_INDEX, "uri": status_list_url } }
     });
-    signed_identity_statement_jwt(SUBJECT, overrides, key)
-        .parse()
-        .unwrap()
+    signed_identity_statement_jwt(subject, overrides, key)
 }
 
 pub(crate) fn status_list_header() -> Value {
