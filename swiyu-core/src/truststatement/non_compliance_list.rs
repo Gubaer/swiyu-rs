@@ -94,16 +94,10 @@ impl FromStr for NonComplianceTrustList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use crate::test_support::unsigned_statement;
     use serde_json::{Value, json};
 
     fn parse(non_compliant_actors: Value) -> Result<NonComplianceTrustList, TrustStatementError> {
-        let header = json!({
-            "typ": NON_COMPLIANCE_TRUST_LIST_TYP,
-            "profile_version": "swiss-profile-trust:1.0.0",
-            "alg": "ES256",
-            "kid": "did:webvh:Qmissuerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:trust.example.com#assert-key-01",
-        });
         let payload = json!({
             "jti": "07f289d5-8b1f-4604-bf72-53bdcb71ee05",
             "iat": 1690360968u64,
@@ -111,8 +105,7 @@ mod tests {
             "status": { "status_list": { "idx": 3, "uri": "https://status.example.com/1.jwt" } },
             "non_compliant_actors": non_compliant_actors,
         });
-        let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
-        format!("{}.{}.c2ln", encode(&header), encode(&payload)).parse()
+        unsigned_statement(NON_COMPLIANCE_TRUST_LIST_TYP, &payload).parse()
     }
 
     fn entry(actor: &str) -> Value {

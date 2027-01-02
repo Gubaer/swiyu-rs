@@ -450,6 +450,7 @@ impl SigningKey {
 mod tests {
     use super::*;
 
+    use crate::test_support::compact_jwt;
     use ed25519_dalek::SigningKey as Ed25519SigningKey;
     use p256::ecdsa::SigningKey as EcdsaSigningKey;
     use serde_json::json;
@@ -624,18 +625,9 @@ mod tests {
         assert!(matches!(err, JwsVerifyError::MalformedJwk(_)));
     }
 
-    fn compact(header: &Value, payload: &Value, signature: &[u8]) -> String {
-        format!(
-            "{}.{}.{}",
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap()),
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap()),
-            URL_SAFE_NO_PAD.encode(signature)
-        )
-    }
-
     #[test]
     fn compact_jws_decodes_all_three_parts() {
-        let text = compact(&json!({"alg": "ES256"}), &json!({"sub": "x"}), &[7; 64]);
+        let text = compact_jwt(&json!({"alg": "ES256"}), &json!({"sub": "x"}), &[7; 64]);
         let jws: CompactJws = text.parse().unwrap();
         assert_eq!(jws.header["alg"], "ES256");
         assert_eq!(jws.payload["sub"], "x");
@@ -672,7 +664,7 @@ mod tests {
 
     #[test]
     fn compact_jws_rejects_a_payload_that_is_not_an_object() {
-        let text = compact(&json!({}), &json!([1, 2]), &[0; 64]);
+        let text = compact_jwt(&json!({}), &json!([1, 2]), &[0; 64]);
         assert!(matches!(
             text.parse::<CompactJws>(),
             Err(CompactJwsError::Json {
